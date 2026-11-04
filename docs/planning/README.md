@@ -15,6 +15,7 @@ Research date: 2026-11-04. Documents distinguish source observations, recommenda
 - [Release plan and open decisions](./07-release-plan.md).
 - [Collections proposal](./08-collections-proposal.md).
 - [Baseline repair and verification](./09-baseline-verification.md).
+- [Implemented collections and verification](./10-collections-implementation.md).
 - [Research work log](./todos/001-complete-p1-portfolio-research.md).
 - [Captured Awwwards entry evidence](./evidence/awwwards-entries.json).
 

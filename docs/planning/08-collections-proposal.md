@@ -1,6 +1,6 @@
 # Collections proposal
 
-This is a proposal for discussion, not an implemented schema. It builds on the confirmed goal of attracting freelance clients through the developer portfolio, with personal writing and photography added later.
+This document records the original proposal. The first-release collections and globals were subsequently implemented with user authorization. See [implementation details and verification](./10-collections-implementation.md) for the delivered scope. Personal writing, photography series, and testimonials remain later work.
 
 ## Organizing decision
 
