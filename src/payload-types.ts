@@ -69,6 +69,9 @@ export interface Config {
   collections: {
     users: User;
     media: Media;
+    sites: Site;
+    projects: Project;
+    inquiries: Inquiry;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -78,6 +81,9 @@ export interface Config {
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
+    sites: SitesSelect<false> | SitesSelect<true>;
+    projects: ProjectsSelect<false> | ProjectsSelect<true>;
+    inquiries: InquiriesSelect<false> | InquiriesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -87,8 +93,14 @@ export interface Config {
     defaultIDType: number;
   };
   fallbackLocale: null;
-  globals: {};
-  globalsSelect: {};
+  globals: {
+    profile: Profile;
+    developerHomepage: DeveloperHomepage;
+  };
+  globalsSelect: {
+    profile: ProfileSelect<false> | ProfileSelect<true>;
+    developerHomepage: DeveloperHomepageSelect<false> | DeveloperHomepageSelect<true>;
+  };
   locale: null;
   widgets: {
     collections: CollectionsWidget;
@@ -123,6 +135,7 @@ export interface UserAuthOperations {
  */
 export interface User {
   id: number;
+  name?: string | null;
   updatedAt: string;
   createdAt: string;
   email: string;
@@ -148,7 +161,18 @@ export interface User {
  */
 export interface Media {
   id: number;
+  /**
+   * Describe the image, video, or document. Put video narration in the feature transcript.
+   */
   alt: string;
+  caption?: string | null;
+  credit?: string | null;
+  sourceURL?: string | null;
+  /**
+   * These files and metadata are public. Keep confidential originals elsewhere.
+   */
+  rights?: string | null;
+  durationSeconds?: number | null;
   updatedAt: string;
   createdAt: string;
   url?: string | null;
@@ -158,6 +182,119 @@ export interface Media {
   filesize?: number | null;
   width?: number | null;
   height?: number | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sites".
+ */
+export interface Site {
+  id: number;
+  /**
+   * Permanent website identity. Publishing does not configure DNS or routing.
+   */
+  key: 'developer' | 'personal' | 'photography';
+  name: string;
+  enabled?: boolean | null;
+  domain?: string | null;
+  navigation?:
+    | {
+        label: string;
+        href: string;
+        id?: string | null;
+      }[]
+    | null;
+  seo?: {
+    title?: string | null;
+    description?: string | null;
+    image?: (number | null) | Media;
+  };
+  updatedAt: string;
+  createdAt: string;
+  _status?: ('draft' | 'published') | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "projects".
+ */
+export interface Project {
+  id: number;
+  title: string;
+  slug: string;
+  summary: string;
+  client?: string | null;
+  engagement: 'freelance' | 'employment' | 'collaboration' | 'personal';
+  role: string;
+  collaborators?: string | null;
+  year?: number | null;
+  cover: number | Media;
+  previewVideo?: (number | null) | Media;
+  services?:
+    | {
+        name: string;
+        id?: string | null;
+      }[]
+    | null;
+  technologies?:
+    | {
+        name: string;
+        id?: string | null;
+      }[]
+    | null;
+  outcomes?:
+    | {
+        statement: string;
+        id?: string | null;
+      }[]
+    | null;
+  liveURL?: string | null;
+  repositoryURL?: string | null;
+  body: {
+    root: {
+      type: string;
+      children: {
+        type: any;
+        version: number;
+        [k: string]: unknown;
+      }[];
+      direction: ('ltr' | 'rtl') | null;
+      format: 'left' | 'start' | 'center' | 'right' | 'end' | 'justify' | '';
+      indent: number;
+      version: number;
+    };
+    [k: string]: unknown;
+  };
+  /**
+   * Private approval records and evidence. Never returned to public readers.
+   */
+  editorialNotes?: string | null;
+  seo?: {
+    title?: string | null;
+    description?: string | null;
+    image?: (number | null) | Media;
+  };
+  updatedAt: string;
+  createdAt: string;
+  _status?: ('draft' | 'published') | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "inquiries".
+ */
+export interface Inquiry {
+  id: number;
+  name: string;
+  email: string;
+  message: string;
+  company?: string | null;
+  service?: string | null;
+  timing?: string | null;
+  budget?: string | null;
+  sourceSite?: (number | null) | Site;
+  sourceProject?: (number | null) | Project;
+  status: 'new' | 'contacted' | 'qualified' | 'closed' | 'spam';
+  notes?: string | null;
+  updatedAt: string;
+  createdAt: string;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -190,6 +327,18 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'media';
         value: number | Media;
+      } | null)
+    | ({
+        relationTo: 'sites';
+        value: number | Site;
+      } | null)
+    | ({
+        relationTo: 'projects';
+        value: number | Project;
+      } | null)
+    | ({
+        relationTo: 'inquiries';
+        value: number | Inquiry;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -238,6 +387,7 @@ export interface PayloadMigration {
  * via the `definition` "users_select".
  */
 export interface UsersSelect<T extends boolean = true> {
+  name?: T;
   updatedAt?: T;
   createdAt?: T;
   email?: T;
@@ -261,6 +411,11 @@ export interface UsersSelect<T extends boolean = true> {
  */
 export interface MediaSelect<T extends boolean = true> {
   alt?: T;
+  caption?: T;
+  credit?: T;
+  sourceURL?: T;
+  rights?: T;
+  durationSeconds?: T;
   updatedAt?: T;
   createdAt?: T;
   url?: T;
@@ -270,6 +425,100 @@ export interface MediaSelect<T extends boolean = true> {
   filesize?: T;
   width?: T;
   height?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sites_select".
+ */
+export interface SitesSelect<T extends boolean = true> {
+  key?: T;
+  name?: T;
+  enabled?: T;
+  domain?: T;
+  navigation?:
+    | T
+    | {
+        label?: T;
+        href?: T;
+        id?: T;
+      };
+  seo?:
+    | T
+    | {
+        title?: T;
+        description?: T;
+        image?: T;
+      };
+  updatedAt?: T;
+  createdAt?: T;
+  _status?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "projects_select".
+ */
+export interface ProjectsSelect<T extends boolean = true> {
+  title?: T;
+  slug?: T;
+  summary?: T;
+  client?: T;
+  engagement?: T;
+  role?: T;
+  collaborators?: T;
+  year?: T;
+  cover?: T;
+  previewVideo?: T;
+  services?:
+    | T
+    | {
+        name?: T;
+        id?: T;
+      };
+  technologies?:
+    | T
+    | {
+        name?: T;
+        id?: T;
+      };
+  outcomes?:
+    | T
+    | {
+        statement?: T;
+        id?: T;
+      };
+  liveURL?: T;
+  repositoryURL?: T;
+  body?: T;
+  editorialNotes?: T;
+  seo?:
+    | T
+    | {
+        title?: T;
+        description?: T;
+        image?: T;
+      };
+  updatedAt?: T;
+  createdAt?: T;
+  _status?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "inquiries_select".
+ */
+export interface InquiriesSelect<T extends boolean = true> {
+  name?: T;
+  email?: T;
+  message?: T;
+  company?: T;
+  service?: T;
+  timing?: T;
+  budget?: T;
+  sourceSite?: T;
+  sourceProject?: T;
+  status?: T;
+  notes?: T;
+  updatedAt?: T;
+  createdAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -313,6 +562,144 @@ export interface PayloadMigrationsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "profile".
+ */
+export interface Profile {
+  id: number;
+  name: string;
+  bio?: string | null;
+  portrait?: (number | null) | Media;
+  email?: string | null;
+  location?: string | null;
+  timeZone?: string | null;
+  resume?: (number | null) | Media;
+  socialLinks?:
+    | {
+        label: string;
+        url: string;
+        id?: string | null;
+      }[]
+    | null;
+  _status?: ('draft' | 'published') | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "developerHomepage".
+ */
+export interface DeveloperHomepage {
+  id: number;
+  headline: string;
+  introduction: string;
+  primaryAction: {
+    label: string;
+    href: string;
+  };
+  /**
+   * Order projects deliberately. Public reads never include draft project content.
+   */
+  selectedProjects?: (number | Project)[] | null;
+  services?:
+    | {
+        title: string;
+        description: string;
+        id?: string | null;
+      }[]
+    | null;
+  experience?:
+    | {
+        company: string;
+        role: string;
+        period?: string | null;
+        summary?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  /**
+   * Only publish availability you can maintain.
+   */
+  availability?: string | null;
+  contactIntroduction?: string | null;
+  seo?: {
+    title?: string | null;
+    description?: string | null;
+    image?: (number | null) | Media;
+  };
+  _status?: ('draft' | 'published') | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "profile_select".
+ */
+export interface ProfileSelect<T extends boolean = true> {
+  name?: T;
+  bio?: T;
+  portrait?: T;
+  email?: T;
+  location?: T;
+  timeZone?: T;
+  resume?: T;
+  socialLinks?:
+    | T
+    | {
+        label?: T;
+        url?: T;
+        id?: T;
+      };
+  _status?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "developerHomepage_select".
+ */
+export interface DeveloperHomepageSelect<T extends boolean = true> {
+  headline?: T;
+  introduction?: T;
+  primaryAction?:
+    | T
+    | {
+        label?: T;
+        href?: T;
+      };
+  selectedProjects?: T;
+  services?:
+    | T
+    | {
+        title?: T;
+        description?: T;
+        id?: T;
+      };
+  experience?:
+    | T
+    | {
+        company?: T;
+        role?: T;
+        period?: T;
+        summary?: T;
+        id?: T;
+      };
+  availability?: T;
+  contactIntroduction?: T;
+  seo?:
+    | T
+    | {
+        title?: T;
+        description?: T;
+        image?: T;
+      };
+  _status?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "collections_widget".
  */
 export interface CollectionsWidget {
@@ -320,6 +707,78 @@ export interface CollectionsWidget {
     [k: string]: unknown;
   };
   width: 'full';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "FeatureVideoBlock".
+ */
+export interface FeatureVideoBlock {
+  title: string;
+  explanation: string;
+  video: number | Media;
+  poster: number | Media;
+  mobileVideo?: (number | null) | Media;
+  /**
+   * Autoplay must be muted and respect reduced motion and manual pause.
+   */
+  playback: 'autoplayWhenVisible' | 'clickToPlay';
+  loop?: boolean | null;
+  /**
+   * Include speech and important visual details.
+   */
+  transcript?: string | null;
+  presentation?: ('plain' | 'browser' | 'device') | null;
+  id?: string | null;
+  blockName?: string | null;
+  blockType: 'featureVideo';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ProjectImageBlock".
+ */
+export interface ProjectImageBlock {
+  image: number | Media;
+  caption?: string | null;
+  id?: string | null;
+  blockName?: string | null;
+  blockType: 'image';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ProjectGalleryBlock".
+ */
+export interface ProjectGalleryBlock {
+  images: {
+    image: number | Media;
+    caption?: string | null;
+    id?: string | null;
+  }[];
+  id?: string | null;
+  blockName?: string | null;
+  blockType: 'gallery';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ProjectCalloutBlock".
+ */
+export interface ProjectCalloutBlock {
+  title?: string | null;
+  text: string;
+  id?: string | null;
+  blockName?: string | null;
+  blockType: 'callout';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "ProjectTextMediaBlock".
+ */
+export interface ProjectTextMediaBlock {
+  title?: string | null;
+  text: string;
+  image: number | Media;
+  id?: string | null;
+  blockName?: string | null;
+  blockType: 'textMedia';
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema

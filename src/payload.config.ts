@@ -11,6 +11,11 @@ import { PHASE_PRODUCTION_BUILD } from 'next/constants'
 
 import { Users } from './collections/Users'
 import { Media } from './collections/Media'
+import { Sites } from './collections/Sites'
+import { Projects } from './collections/Projects'
+import { Inquiries } from './collections/Inquiries'
+import { Profile } from './globals/Profile'
+import { DeveloperHomepage } from './globals/DeveloperHomepage'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -52,13 +57,14 @@ export default buildConfig({
       baseDir: path.resolve(dirname),
     },
   },
-  collections: [Users, Media],
+  collections: [Users, Media, Sites, Projects, Inquiries],
+  globals: [Profile, DeveloperHomepage],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: {
     outputFile: path.resolve(dirname, 'payload-types.ts'),
   },
-  db: sqliteD1Adapter({ binding: cloudflare.env.D1 }),
+  db: sqliteD1Adapter({ binding: cloudflare.env.D1, push: false }),
   logger: isProduction ? cloudflareLogger : undefined,
   plugins: [
     r2Storage({
@@ -76,7 +82,7 @@ function getCloudflareContextFromWrangler(): Promise<CloudflareContext> {
         environment: process.env.CLOUDFLARE_ENV,
         remoteBindings: !isBuild && isProduction && process.env.CLOUDFLARE_ENV !== 'local',
         // Build workers must not open the same local SQLite files.
-        persist: isBuild ? false : undefined,
+        persist: isBuild || process.env.NODE_ENV === 'test' ? false : undefined,
       } satisfies GetPlatformProxyOptions),
   )
 }
