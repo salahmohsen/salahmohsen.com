@@ -42,6 +42,28 @@
     // },
   ],
 
+  "env": {
+    "local": {
+      "name": "salahmohsen-local",
+      "services": [],
+      "d1_databases": [
+        {
+          "binding": "D1",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "database_name": "salahmohsen-local",
+          "remote": false,
+        },
+      ],
+      "r2_buckets": [
+        {
+          "binding": "R2",
+          "bucket_name": "salahmohsen-local",
+          "remote": false,
+        },
+      ],
+    },
+  },
+
   // Here's how to configure an additional environment
   // It can be deployed with `CLOUDFLARE_ENV=staging pnpm run deploy`
   // "env": {
