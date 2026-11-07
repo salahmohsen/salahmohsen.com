@@ -47,6 +47,23 @@
   // Set a secret interactively with: pnpm exec wrangler secret put <NAME> --env <ENVIRONMENT>
   // Keep secret values out of this file.
   "env": {
+    "staging": {
+      "name": "salahmohsen-staging",
+      "services": [],
+      "routes": [{ "pattern": "staging.salahmohsen.com", "custom_domain": true }],
+      "d1_databases": [
+        {
+          "binding": "D1",
+          "database_id": "0403519d-ee88-4b13-bc9d-aea7b7ae9ea0",
+          "database_name": "salahmohsen-staging",
+          "remote": true,
+        },
+      ],
+      "r2_buckets": [{ "binding": "R2", "bucket_name": "salahmohsen-staging" }],
+      "vars": {
+        "SITE_URL": "https://staging.salahmohsen.com",
+      },
+    },
     "local": {
       "name": "salahmohsen-local",
       "services": [],
