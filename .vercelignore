@@ -1,0 +1,6 @@
+.open-next
+.wrangler
+media
+tests
+docs
+.env*
