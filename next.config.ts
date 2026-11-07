@@ -1,7 +1,11 @@
 import { withPayload } from '@payloadcms/next/withPayload'
+import { legacyRedirects } from './src/lib/redirects'
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  async redirects() {
+    return legacyRedirects.map((redirect) => ({ ...redirect, permanent: true }))
+  },
   images: {
     localPatterns: [
       {

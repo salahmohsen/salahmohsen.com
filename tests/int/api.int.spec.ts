@@ -4,7 +4,9 @@ import { sql } from '@payloadcms/db-d1-sqlite'
 import config from '@/payload.config'
 import { migrations } from '@/migrations'
 import type { Media, Project, User } from '@/payload-types'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { submitInquiry } from '@/lib/inquiry'
+import { seedPlaceholderContent } from '@/seed/placeholder'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 let payload: Payload
 let owner: User
@@ -386,5 +388,135 @@ describe('content access and publishing', () => {
     })
     expect(homepage.headline).toBe('Build with Salah')
     expect(JSON.stringify(homepage)).not.toContain('Confidential project')
+  })
+})
+
+describe('public inquiries', () => {
+  const valid = { name: 'Ada', email: 'ada@example.com', message: 'I need a website.' }
+  const turnstile = (success: boolean) =>
+    vi.fn(async () => Response.json({ success })) as unknown as typeof fetch
+  const count = async () => (await payload.count({ collection: 'inquiries' })).totalDocs
+
+  it('stores a valid submission when the spam check passes', async () => {
+    const before = await count()
+    const result = await submitInquiry(payload, valid, {
+      turnstileToken: 't',
+      fetch: turnstile(true),
+      env: { TURNSTILE_SECRET_KEY: 's' },
+    })
+    expect(result.status).toBe(200)
+    expect(await count()).toBe(before + 1)
+  })
+
+  it('rejects invalid input without storing', async () => {
+    const before = await count()
+    const result = await submitInquiry(payload, { name: '', email: 'nope', message: '' }, {})
+    expect(result.status).toBe(400)
+    expect(await count()).toBe(before)
+  })
+
+  it('rejects failed spam checks and drops honeypot hits silently', async () => {
+    const before = await count()
+    const failed = await submitInquiry(payload, valid, {
+      turnstileToken: 't',
+      fetch: turnstile(false),
+      env: { TURNSTILE_SECRET_KEY: 's' },
+    })
+    expect(failed.status).toBe(403)
+    const bot = await submitInquiry(payload, { ...valid, website: 'http://spam' }, {})
+    expect(bot.status).toBe(200)
+    expect(await count()).toBe(before)
+  })
+
+  it('fails closed in production without a Turnstile secret', async () => {
+    const result = await submitInquiry(payload, valid, { production: true, env: {} })
+    expect(result.status).toBe(503)
+  })
+
+  it('keeps the inquiry when the notification fails', async () => {
+    const before = await count()
+    const result = await submitInquiry(payload, valid, {
+      turnstileToken: 't',
+      fetch: vi.fn(async (url: string | URL | Request) =>
+        String(url).includes('resend')
+          ? new Response('no', { status: 500 })
+          : Response.json({ success: true }),
+      ) as unknown as typeof fetch,
+      env: {
+        TURNSTILE_SECRET_KEY: 's',
+        RESEND_API_KEY: 'k',
+        INQUIRY_NOTIFY_TO: 'me@example.com',
+        INQUIRY_NOTIFY_FROM: 'site@example.com',
+      },
+    })
+    expect(result.status).toBe(200)
+    expect(await count()).toBe(before + 1)
+  })
+
+  it('links a published project and ignores unknown or draft ones', async () => {
+    const published = await payload.create({
+      collection: 'projects',
+      data: { ...project(), _status: 'published' },
+    })
+    await submitInquiry(payload, { ...valid, project: published.slug }, {})
+    await submitInquiry(payload, { ...valid, project: 'does-not-exist' }, {})
+    const { docs } = await payload.find({
+      collection: 'inquiries',
+      where: { sourceProject: { equals: published.id } },
+    })
+    expect(docs).toHaveLength(1)
+  })
+})
+
+describe('placeholder seed', () => {
+  it('is idempotent and publishes readable content', async () => {
+    await seedPlaceholderContent(payload)
+    const again = await seedPlaceholderContent(payload)
+    expect(again.created).toBe(0)
+    const { docs } = await payload.find({
+      collection: 'projects',
+      overrideAccess: false,
+      where: { slug: { like: 'placeholder-project' } },
+    })
+    expect(docs).toHaveLength(2)
+  })
+})
+
+describe('public portfolio content helpers', () => {
+  it('omits draft-only projects and editorial notes from lists and slug reads', async () => {
+    vi.doMock('server-only', () => ({}))
+    const { getProjectBySlug, getPublishedProjects } = await import('@/lib/content')
+    const published = await payload.create({
+      collection: 'projects',
+      data: { ...project(), editorialNotes: 'Confidential approval evidence', _status: 'published' },
+    })
+    const draft = await payload.create({
+      collection: 'projects',
+      draft: true,
+      data: { ...project(), editorialNotes: 'Draft-only private evidence' },
+    })
+    await payload.update({
+      collection: 'projects',
+      id: published.id,
+      draft: true,
+      data: { title: 'Unreleased replacement title', _status: 'draft' },
+    })
+
+    const projects = await getPublishedProjects()
+    expect(projects.some((item) => item.id === published.id)).toBe(true)
+    expect(projects.some((item) => item.id === draft.id)).toBe(false)
+    for (const item of projects) {
+      expect(item).not.toHaveProperty('editorialNotes')
+      expect(item._status).toBe('published')
+    }
+    expect(projects.find((item) => item.id === published.id)?.title).toBe(published.title)
+    for (const draftMode of [false, true]) {
+      const item = await getProjectBySlug(published.slug, { draft: draftMode })
+      expect(item?.id).toBe(published.id)
+      expect(item?.title).toBe(published.title)
+      expect(item).not.toHaveProperty('editorialNotes')
+      expect(await getProjectBySlug(draft.slug, { draft: draftMode })).toBeNull()
+    }
+    expect(await getProjectBySlug(`missing-${randomUUID()}`, { draft: false })).toBeNull()
   })
 })
