@@ -8,7 +8,13 @@ import { projectEditor } from '../lexical/projectEditor'
 
 export const Projects: CollectionConfig = {
   slug: 'projects',
-  admin: { useAsTitle: 'title', group: 'Portfolio', defaultColumns: ['title', 'year', '_status'] },
+  admin: {
+    useAsTitle: 'title',
+    group: 'Portfolio',
+    defaultColumns: ['title', 'year', '_status'],
+    preview: (doc) =>
+      doc?.slug ? `/preview?collection=projects&slug=${encodeURIComponent(String(doc.slug))}` : null,
+  },
   access: editorialAccess,
   versions: { drafts: true, maxPerDoc: 30 },
   hooks: { beforeChange: [validateProjectPublication] },
