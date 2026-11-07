@@ -37,8 +37,9 @@ export default buildConfig({
     migrationDir: path.resolve(dirname, 'migrations'),
   }),
   plugins:
-    process.env.NODE_ENV === 'test'
-      ? []
+    process.env.NODE_ENV === 'test' ||
+    (process.env.NODE_ENV !== 'production' && !process.env.R2_ENDPOINT)
+      ? [] // local disk uploads; production always uses R2
       : [
           s3Storage({
             collections: {

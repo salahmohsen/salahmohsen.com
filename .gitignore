@@ -52,3 +52,4 @@ node_modules/
 # OpenNext
 .open-next
 .wrangler
+.env*
