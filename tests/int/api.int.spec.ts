@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { createLocalReq, getPayload, type Payload } from 'payload'
-import { sql } from '@payloadcms/db-d1-sqlite'
+import { getPayload, type Payload } from 'payload'
+import { Pool } from 'pg'
+import { readFile, rm } from 'node:fs/promises'
+import path from 'node:path'
 import config from '@/payload.config'
-import { migrations } from '@/migrations'
 import type { Media, Project, User } from '@/payload-types'
 import { submitInquiry } from '@/lib/inquiry'
 import { seedPlaceholderContent } from '@/seed/placeholder'
@@ -55,18 +56,14 @@ const project = () => ({
 })
 
 beforeAll(async () => {
-  if (process.env.CLOUDFLARE_ENV !== 'local') throw new Error('Run with CLOUDFLARE_ENV=local.')
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+  try {
+    await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
+  } finally {
+    await pool.end()
+  }
   payload = await getPayload({ config })
-  const req = await createLocalReq({}, payload)
-  await migrations[0].up({ db: payload.db.drizzle, payload, req })
-  await payload.db.drizzle.run(
-    sql`INSERT INTO media (id, alt, filename, mime_type) VALUES (1000, 'Legacy image', 'legacy.png', 'image/png')`,
-  )
-  await payload.db.drizzle.run(sql`INSERT INTO payload_locked_documents (id) VALUES (1000)`)
-  await payload.db.drizzle.run(
-    sql`INSERT INTO payload_locked_documents_rels (parent_id, path, media_id) VALUES (1000, 'document', 1000)`,
-  )
-  await migrations[1].up({ db: payload.db.drizzle, payload, req })
+  await payload.db.migrate()
   owner = await payload.create({
     collection: 'users',
     data: { email: 'owner@example.invalid', password: randomUUID() },
@@ -90,19 +87,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await payload?.destroy()
+  await rm(process.env.TEST_MEDIA_DIR!, { recursive: true, force: true })
 })
 
 describe('content access and publishing', () => {
-  it('preserves original media through the migration', async () => {
-    const legacy = await payload.findByID({ collection: 'media', id: 1000 })
-    expect(legacy.alt).toBe('Legacy image')
-    expect(legacy.filename).toBe('legacy.png')
-    expect(legacy.caption).toBeNull()
-    expect(
-      await payload.db.drizzle.all(
-        sql`SELECT media_id FROM payload_locked_documents_rels WHERE parent_id = 1000`,
-      ),
-    ).toEqual([{ media_id: 1000 }])
+  it('stores uploads on temporary local disk without S3', async () => {
+    const stored = await readFile(path.join(process.env.TEST_MEDIA_DIR!, poster.filename!))
+    expect(stored.length).toBe(poster.filesize)
+    expect(stored.subarray(1, 4).toString()).toBe('PNG')
+    expect(poster.url).toContain('/api/media/file/')
   })
 
   it('hides draft projects even when draft reads are requested', async () => {
@@ -488,7 +481,11 @@ describe('public portfolio content helpers', () => {
     const { getProjectBySlug, getPublishedProjects } = await import('@/lib/content')
     const published = await payload.create({
       collection: 'projects',
-      data: { ...project(), editorialNotes: 'Confidential approval evidence', _status: 'published' },
+      data: {
+        ...project(),
+        editorialNotes: 'Confidential approval evidence',
+        _status: 'published',
+      },
     })
     const draft = await payload.create({
       collection: 'projects',
