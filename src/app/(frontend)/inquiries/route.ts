@@ -31,7 +31,10 @@ export async function POST(request: Request) {
   const token = raw['cf-turnstile-response'] ?? raw.turnstileToken
   const result = await submitInquiry(payload, raw, {
     turnstileToken: typeof token === 'string' ? token : undefined,
-    ip: request.headers.get('cf-connecting-ip') ?? undefined,
+    ip:
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      undefined,
     production: process.env.NODE_ENV === 'production',
   })
   return json(result.body, result.status)
