@@ -35,8 +35,9 @@ export const Media: CollectionConfig = {
     { name: 'durationSeconds', type: 'number', min: 0 },
   ],
   upload: {
+    staticDir: process.env.NODE_ENV === 'test' ? process.env.TEST_MEDIA_DIR : undefined,
     mimeTypes: [...imageTypes, ...videoTypes, 'application/pdf'],
-    // These are not supported on Workers yet due to lack of sharp
+    // Preserve the existing editorial workflow; no cropping UI is needed.
     crop: false,
     focalPoint: false,
   },

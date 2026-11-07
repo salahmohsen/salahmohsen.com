@@ -1,36 +1,28 @@
 {
   "name": "salahmohsen.com",
   "version": "1.0.0",
-  "description": "A personal website built with Payload CMS, Next.js, and Cloudflare Workers.",
+  "description": "A personal website built with Payload CMS, Next.js, Postgres, and R2.",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=8000\" next build --webpack",
-    "deploy": "pnpm run deploy:database && pnpm run deploy:app",
-    "deploy:app": "opennextjs-cloudflare build --env=$CLOUDFLARE_ENV && opennextjs-cloudflare deploy --env=$CLOUDFLARE_ENV",
-    "deploy:database": "cross-env NODE_ENV=production PAYLOAD_SECRET=ignore payload migrate && wrangler d1 execute D1 --command 'PRAGMA optimize' --env=$CLOUDFLARE_ENV --remote",
     "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev",
-    "devsafe": "rm -rf .next && rm -rf .open-next && cross-env NODE_OPTIONS=--no-deprecation next dev",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
-    "generate:types": "pnpm run generate:types:cloudflare && pnpm run generate:types:payload",
-    "generate:types:cloudflare": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
     "generate:types:payload": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
     "ii": "pnpm install --ignore-workspace",
     "lint": "cross-env NODE_OPTIONS=--no-deprecation eslint .",
     "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
-    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview --env=$CLOUDFLARE_ENV",
-    "seed:local": "cross-env CLOUDFLARE_ENV=local NODE_OPTIONS=--no-deprecation payload run scripts/seed-local.ts",
+    "seed:local": "cross-env NODE_OPTIONS=--no-deprecation payload run scripts/seed-local.ts",
     "start": "cross-env NODE_OPTIONS=--no-deprecation next start",
     "test": "pnpm run test:int && pnpm run test:e2e",
     "test:e2e": "cross-env NODE_OPTIONS=\"--no-deprecation --import=tsx/esm\" playwright test --config=playwright.config.ts",
-    "test:int": "cross-env NODE_OPTIONS=--no-deprecation vitest run --config ./vitest.config.mts"
+    "test:int": "cross-env NODE_OPTIONS=--no-deprecation vitest run --config ./vitest.config.mts",
+    "migrate": "payload migrate"
   },
   "dependencies": {
-    "@opennextjs/cloudflare": "1.20.16",
-    "@payloadcms/db-d1-sqlite": "3.82.1",
     "@payloadcms/next": "3.82.1",
     "@payloadcms/richtext-lexical": "3.82.1",
-    "@payloadcms/storage-r2": "3.82.1",
     "@payloadcms/ui": "3.82.1",
     "cross-env": "10.1.0",
     "dotenv": "16.4.7",
@@ -38,7 +30,9 @@
     "next": "16.4.5",
     "payload": "3.82.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "@payloadcms/db-postgres": "3.82.1",
+    "@payloadcms/storage-s3": "3.82.1"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
@@ -55,7 +49,8 @@
     "typescript": "6.0.3",
     "vite-tsconfig-paths": "6.0.5",
     "vitest": "5.0.1",
-    "wrangler": "~4.148.0"
+    "pg": "8.16.3",
+    "@types/pg": "8.15.5"
   },
   "engines": {
     "node": ">=24.22.1",
@@ -66,13 +61,10 @@
       "sharp",
       "esbuild",
       "unrs-resolver"
-    ]
-  },
-  "cloudflare": {
-    "bindings": {
-      "PAYLOAD_SECRET": {
-        "description": "Generate a random string using `openssl rand -hex 32`"
-      }
+    ],
+    "overrides": {
+      "@aws-sdk/client-s3": "3.984.0",
+      "@aws-sdk/lib-storage": "3.984.0"
     }
   }
 }
