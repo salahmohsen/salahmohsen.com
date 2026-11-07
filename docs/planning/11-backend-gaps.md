@@ -10,7 +10,7 @@ The library trims string fields and requires name, email, and message. Name allo
 
 The honeypot field is `website`. After field validation, a nonempty trimmed string in this field returns the normal success response without storing an inquiry or sending a notification. Invalid required fields still return validation errors before the honeypot is considered.
 
-The route reads the Turnstile token from `cf-turnstile-response`, falling back to `turnstileToken`, and passes `cf-connecting-ip` when present. With a configured secret, the library verifies the token through Cloudflare Siteverify. A missing token, unsuccessful verification, or verification exception returns 403. An absent secret allows local nonproduction submissions but returns 503 in production. The honeypot response precedes this check.
+The route reads the Turnstile token from `cf-turnstile-response`, falling back to `turnstileToken`, and passes the first `x-forwarded-for` address, falling back to `x-real-ip`, when present. With a configured secret, the library verifies the token through Cloudflare Siteverify. A missing token, unsuccessful verification, or verification exception returns 403. An absent secret allows local nonproduction submissions but returns 503 in production. The honeypot response precedes this check.
 
 Accepted inquiries are stored with status `new` using trusted system access. The Inquiries collection remains closed to anonymous access. Source-site lookup selects the publicly readable developer site. A supplied project slug is resolved through public project access; unknown or inaccessible projects do not prevent storage.
 
@@ -42,21 +42,23 @@ Visit `/preview?exit=1` to disable draft mode and redirect to `/`. The exit bran
 
 ## Local placeholder seed
 
-`pnpm seed:local` sets `CLOUDFLARE_ENV=local` and runs `scripts/seed-local.ts` through Payload. The script refuses to seed unless that environment is exactly `local`. The named local Wrangler environment uses nonremote D1 and R2 bindings. Normal development seeding uses local persistent state; the verification below uses nonpersistent test bindings instead.
+`pnpm seed:local` runs `scripts/seed-local.ts` through Payload. It refuses production mode and requires a Postgres DATABASE_URL whose host is localhost or a loopback address. Apply the Postgres migrations first. See [the migration record](./12-vercel-neon-migration.md).
 
-The seed creates two published placeholder projects with a placeholder cover and clearly labelled content. It skips projects with the existing placeholder slugs and returns without further changes when both already exist. When it creates missing projects, it also updates the developer homepage and profile globals. This is development fixture content, not approved portfolio copy. Apply local migrations before normal seeding, as described in [the collection implementation record](./10-collections-implementation.md).
+The seed creates two published placeholder projects with a placeholder cover and clearly labelled content. It skips projects with the existing placeholder slugs and returns without further changes when both already exist. When it creates missing projects, it also updates the developer homepage and profile globals. This is development fixture content, not approved portfolio copy. Apply local migrations before normal seeding, as described in [the migration record](./12-vercel-neon-migration.md).
 
 ## Environment configuration
 
-`.env.example` lists configuration names without real credentials. Worker secrets are `PAYLOAD_SECRET`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY`. Plain variables are `INQUIRY_NOTIFY_TO`, `INQUIRY_NOTIFY_FROM`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, and `SITE_URL`.
+`.env.example` lists configuration names without real credentials. Configure these as environment variables in Vercel, scoped separately for preview and production. Database and storage variables are documented in [the migration record](./12-vercel-neon-migration.md). Server credentials must not be exposed with a NEXT_PUBLIC_ prefix.
 
 Payload needs its own secret. Production inquiry acceptance needs the Turnstile secret. Notifications need the Resend key and both notification addresses; they are optional for storing inquiries. The public Turnstile site key is intended for the browser widget. `SITE_URL` supplies the canonical site URL, including scheme. Neither the public site key nor SITE_URL is read by the inspected inquiry handler.
 
 Cloudflare's public Turnstile test site key is `1x00000000000000000000AA`, and its public test secret is `1x0000000000000000000000000000000AA`. Use these only for local development. The checks below left Turnstile and notification configuration empty and made no provider requests.
 
-The command shape for configuring a deployed Worker secret is `pnpm exec wrangler secret put <NAME> --env <ENVIRONMENT>`. This is an operator instruction, not a command executed during verification. Do not place secret values in `wrangler.jsonc`. The public browser key must also be available when building browser code that reads it.
+The public browser key must be available when building browser code that reads it. Wrangler secret commands no longer apply.
 
-## Route verification
+## Historical route verification on D1
+
+The following records the earlier D1 checks, not the current runtime. Current Postgres verification is recorded in [document 12](./12-vercel-neon-migration.md).
 
 A temporary HTTP harness imported the actual inquiry route's `POST` export, initialized Payload, and applied both checked-in migrations to the same disposable D1 binding. It listened on loopback and forwarded HTTP requests to that handler. This exercised the route and storage path, not just `submitInquiry`. It did not start Next or the compiled Worker.
 
@@ -80,4 +82,4 @@ The existing integration suite also passed all 17 tests in 6.54 seconds with `NO
 
 There is no rate limiting beyond Turnstile. The size guard relies on Content-Length and does not independently bound the consumed body when that header is absent or inaccurate. Origin validation compares host and port rather than the full origin. Notification failures are only logged; there is no retry queue or delivery-status record.
 
-There are no configured staging resources in the checked-in Wrangler configuration. Localization remains undecided. The project detail page is still missing. Real Turnstile verification, real Resend delivery, deployed Worker environment injection, and browser draft preview remain unverified. These local checks do not establish production readiness.
+No staging resources were provisioned during this migration. Localization remains undecided. The project detail page is still missing. Real Turnstile verification, real Resend delivery, Vercel environment injection, and browser draft preview remain unverified. These local checks do not establish production readiness.

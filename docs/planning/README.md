@@ -17,6 +17,7 @@ Research date: 2026-11-04. Documents distinguish source observations, recommenda
 - [Baseline repair and verification](./09-baseline-verification.md).
 - [Implemented collections and verification](./10-collections-implementation.md).
 - [Inquiry, draft preview, seed, and remaining backend gaps](./11-backend-gaps.md).
+- [Vercel, Neon, and R2 migration](./12-vercel-neon-migration.md).
 - [Research work log](./todos/001-complete-p1-portfolio-research.md).
 - [Captured Awwwards entry evidence](./evidence/awwwards-entries.json).
 
