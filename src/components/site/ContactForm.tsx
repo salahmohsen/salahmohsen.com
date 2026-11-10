@@ -2,7 +2,12 @@
 
 import Script from 'next/script'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Arrow } from './Arrow'
+import { Alert } from '@/components/arc/alert/alert'
+import { Button } from '@/components/arc/button/button'
+import { Input } from '@/components/arc/input/input'
+import { Select } from '@/components/arc/select/select'
+import { Textarea } from '@/components/arc/textarea/textarea'
+import styles from './ContactForm.module.css'
 
 declare global {
   interface Window {
@@ -104,7 +109,7 @@ export function ContactForm({
   const sending = state.kind === 'sending'
 
   return (
-    <form className="form" onSubmit={onSubmit} noValidate>
+    <form className={styles.form} onSubmit={onSubmit} noValidate>
       {siteKey ? (
         <Script
           src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
@@ -113,53 +118,26 @@ export function ContactForm({
         />
       ) : null}
 
-      <div className="form__row">
-        <Field name="name" label="Your name" error={fields.name} autoComplete="name" required />
-        <Field
-          name="email"
-          label="Email"
-          type="email"
-          error={fields.email}
-          autoComplete="email"
-          required
+      <div className={styles.row}>
+        <Input name="name" label="Your name" error={fields.name} autoComplete="name" required />
+        <Input name="email" label="Email" type="email" error={fields.email} autoComplete="email" required />
+      </div>
+      <div className={styles.row}>
+        <Input name="company" label="Company (optional)" error={fields.company} autoComplete="organization" />
+        <Select
+          name="service"
+          label="What do you need? (optional)"
+          placeholder="Not sure yet"
+          options={services.map((service) => ({ value: service, label: service }))}
         />
       </div>
-      <div className="form__row">
-        <Field name="company" label="Company" optional error={fields.company} autoComplete="organization" />
-        <div className="field">
-          <label htmlFor="service">
-            What do you need? <small>(optional)</small>
-          </label>
-          <select id="service" name="service" defaultValue="">
-            <option value="">Not sure yet</option>
-            {services.map((service) => (
-              <option key={service}>{service}</option>
-            ))}
-          </select>
-        </div>
+      <div className={styles.row}>
+        <Input name="timing" label="Ideal timing (optional)" error={fields.timing} />
+        <Input name="budget" label="Budget range (optional)" error={fields.budget} />
       </div>
-      <div className="form__row">
-        <Field name="timing" label="Ideal timing" optional error={fields.timing} />
-        <Field name="budget" label="Budget range" optional error={fields.budget} />
-      </div>
-      <div className="field">
-        <label htmlFor="message">About the project</label>
-        <textarea
-          id="message"
-          name="message"
-          required
-          aria-invalid={fields.message ? true : undefined}
-          aria-describedby={fields.message ? 'message-error' : undefined}
-        />
-        {fields.message ? (
-          <p className="field__error" id="message-error">
-            {fields.message}
-          </p>
-        ) : null}
-      </div>
+      <Textarea name="message" label="About the project" error={fields.message} required />
 
-      {/* Honeypot: people never see or fill this. */}
-      <div className="hp" aria-hidden="true">
+      <div className={styles.honeypot} aria-hidden="true">
         <label>
           Website
           <input name="website" tabIndex={-1} autoComplete="off" />
@@ -168,67 +146,22 @@ export function ContactForm({
 
       {siteKey ? <div ref={box} /> : null}
 
-      <div ref={status} tabIndex={-1} role="status" aria-live="polite">
+      <div ref={status} tabIndex={-1} role="status" aria-live="polite" className={styles.status}>
         {state.kind === 'success' ? (
-          <p className="form__status form__status--ok">
-            Message received. I read every inquiry and reply by email.
-          </p>
+          <Alert tone="success" title="Message received">
+            I read every inquiry and reply by email.
+          </Alert>
         ) : null}
         {state.kind === 'error' ? (
-          <p className="form__status form__status--error">{state.message}</p>
+          <Alert tone="danger" title="Not sent">
+            {state.message}
+          </Alert>
         ) : null}
       </div>
 
-      <button
-        className="btn btn--lapis"
-        type="submit"
-        disabled={sending || (Boolean(siteKey) && !token)}
-      >
-        {sending ? 'Sending…' : state.kind === 'error' ? 'Send again' : 'Send inquiry'}
-        <Arrow />
-      </button>
+      <Button type="submit" loading={sending} disabled={sending || (Boolean(siteKey) && !token)}>
+        {state.kind === 'error' ? 'Send again' : 'Send inquiry'}
+      </Button>
     </form>
-  )
-}
-
-function Field({
-  name,
-  label,
-  type = 'text',
-  error,
-  optional,
-  required,
-  autoComplete,
-}: {
-  name: string
-  label: string
-  type?: string
-  error?: string
-  optional?: boolean
-  required?: boolean
-  autoComplete?: string
-}) {
-  const errorId = `${name}-error`
-  return (
-    <div className="field">
-      <label htmlFor={name}>
-        {label}
-        {optional ? <small> (optional)</small> : null}
-      </label>
-      <input
-        id={name}
-        name={name}
-        type={type}
-        required={required}
-        autoComplete={autoComplete}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-      />
-      {error ? (
-        <p className="field__error" id={errorId}>
-          {error}
-        </p>
-      ) : null}
-    </div>
   )
 }

@@ -1,27 +1,32 @@
 import type { Metadata, Viewport } from 'next'
-import { Bricolage_Grotesque, Cairo, Instrument_Sans, JetBrains_Mono } from 'next/font/google'
+import { Cairo, Geist, Inter, JetBrains_Mono } from 'next/font/google'
 import React from 'react'
 import { RevealScript } from '@/components/site/RevealScript'
-import { SiteFooter } from '@/components/site/SiteFooter'
-import { SiteHeader } from '@/components/site/SiteHeader'
+import { SiteFooter } from '@/components/arc/blocks/site-footer/site-footer'
+import { SiteHeader } from '@/components/arc/blocks/site-header/site-header'
 import { getHomeContent } from '@/lib/home'
 import '@/components/arc/foundation.css'
 import './site.css'
 
-const display = Bricolage_Grotesque({
-  subsets: ['latin'],
-  variable: '--font-display',
-  axes: ['wdth', 'opsz'],
-  display: 'swap',
-})
+const display = Geist({ subsets: ['latin'], variable: '--font-geist', display: 'swap' })
 const arabic = Cairo({
   subsets: ['arabic', 'latin'],
   variable: '--font-arabic',
   weight: ['400', '600', '800', '900'],
   display: 'swap',
 })
-const body = Instrument_Sans({ subsets: ['latin'], variable: '--font-body', display: 'swap' })
+const body = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
 const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', display: 'swap' })
+
+const brand = {
+  name: 'Salah Mohsen',
+  href: '/',
+  mark: (
+    <span lang="ar" dir="rtl" aria-hidden="true">
+      ص
+    </span>
+  ),
+}
 
 const base = process.env.SITE_URL || 'https://salahmohsen.com'
 
@@ -42,13 +47,29 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <a className="skip" href="#main">
           Skip to content
         </a>
-        <SiteHeader action={home.primaryAction} />
+        <SiteHeader
+          brand={brand}
+          items={[
+            { value: 'work', label: 'Work', href: '/#work' },
+            { value: 'services', label: 'Services', href: '/#services' },
+            { value: 'about', label: 'About', href: '/#about' },
+            { value: 'contact', label: 'Contact', href: '/#contact' },
+          ]}
+          secondaryAction={null}
+          primaryAction={home.primaryAction}
+        />
         <main id="main">{children}</main>
         <SiteFooter
-          email={home.profile.email}
-          location={home.profile.location}
-          links={home.profile.socialLinks}
-          resumeUrl={home.profile.resume?.url ?? null}
+          variant="minimal"
+          brand={brand}
+          tagline={home.profile.location ?? undefined}
+          newsletter={null}
+          status={null}
+          links={[
+            ...(home.profile.email ? [{ label: home.profile.email, href: `mailto:${home.profile.email}` }] : []),
+            ...(home.profile.resume?.url ? [{ label: 'Résumé (PDF)', href: home.profile.resume.url }] : []),
+          ]}
+          socials={home.profile.socialLinks.map((link) => ({ label: link.label, href: link.url, external: true }))}
         />
         <RevealScript />
       </body>

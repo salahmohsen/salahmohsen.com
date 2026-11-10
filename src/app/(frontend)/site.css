@@ -10,9 +10,9 @@
   --saffron: #f2b636;
   --night: #0b1e26;
 
-  --font-display-stack: var(--font-display), 'Helvetica Neue', Arial, sans-serif;
+  --font-display-stack: var(--font-display);
   --font-arabic-stack: var(--font-arabic), 'Segoe UI', Tahoma, sans-serif;
-  --font-body-stack: var(--font-body), system-ui, sans-serif;
+  --font-body-stack: var(--font-body);
   --font-mono-stack: var(--font-mono), ui-monospace, monospace;
 
   --fast: 140ms;
@@ -38,9 +38,9 @@ html {
 
 body {
   margin: 0;
-  background: var(--limestone);
-  color: var(--ink);
-  font-family: var(--font-body-stack);
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
   font-size: 1.0625rem;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;

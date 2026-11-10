@@ -1,0 +1,30 @@
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.form > * {
+  min-width: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-4);
+}
+
+.row > * {
+  min-width: 0;
+}
+
+.status:empty {
+  display: none;
+}
+
+.honeypot {
+  position: absolute;
+  inset-inline-start: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}

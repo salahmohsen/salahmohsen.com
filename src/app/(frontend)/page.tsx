@@ -1,11 +1,13 @@
 import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
-import { Arrow } from '@/components/site/Arrow'
+import { Card } from '@/components/arc/card/card'
+import { HeroSection } from '@/components/arc/blocks/hero-section/hero-section'
+import { BilingualDemo } from '@/components/site/BilingualDemo'
 import { ContactForm } from '@/components/site/ContactForm'
-import { Hero } from '@/components/site/Hero'
-import { WorkCard } from '@/components/site/WorkCard'
+import { ProjectMedia } from '@/components/site/WorkCard'
 import { getHomeContent, process } from '@/lib/home'
+import styles from './home.module.css'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,80 +19,83 @@ export default async function HomePage() {
 
   return (
     <>
-      <Hero
-        headline={home.headline}
-        introduction={home.introduction}
-        action={home.primaryAction}
-        availability={home.availability}
+      <HeroSection
+        variant="split"
+        title={home.headline}
+        description={home.introduction}
+        primaryAction={home.primaryAction}
+        secondaryAction={{ label: 'Explore selected work', href: '/#work' }}
+        meta={[home.availability, profile.location].filter((item): item is string => Boolean(item))}
+        media={<BilingualDemo />}
       />
 
-      <section className="section" id="work" aria-labelledby="work-title">
-        <div className="wrap">
-          <div className="section-head" data-reveal>
-            <p className="eyebrow">Selected work</p>
-            <h2 id="work-title">Real products, with my role stated plainly.</h2>
-          </div>
+      <section className={styles.section} id="work" aria-labelledby="work-title">
+        <div className={styles.container}>
+          <h2 id="work-title" className={styles.heading}>
+            Real products, with my role stated plainly.
+          </h2>
           {home.projects.length ? (
-            <div className="work-grid">
-              {home.projects.map((project, index) => (
-                <WorkCard key={project.id} project={project} index={index} />
+            <div className={styles.work}>
+              {home.projects.map((project) => (
+                <Link key={project.id} href={`/projects/${project.slug}`} className={styles.workLink}>
+                  <Card
+                    title={project.title}
+                    description={project.summary}
+                    meta={[project.year, project.engagement, project.role].filter(Boolean).join(' · ')}
+                    media={<ProjectMedia project={project} sizes="(max-width: 52rem) 100vw, 50vw" />}
+                  />
+                </Link>
               ))}
             </div>
           ) : (
-            <p className="empty">Case studies are being written. Check back soon, or start a project below.</p>
+            <p className={styles.muted}>
+              Case studies are being written. Check back soon, or start a project below.
+            </p>
           )}
         </div>
       </section>
 
-      <section className="section section--night" id="services" aria-labelledby="services-title">
-        <div className="wrap">
-          <div className="section-head" data-reveal>
-            <p className="eyebrow">Services</p>
-            <h2 id="services-title">What you can hire me to build.</h2>
-          </div>
-          <div className="services">
-            {home.services.map((service, index) => (
-              <article
-                className="service"
-                key={service.title}
-                data-reveal
-                style={{ ['--delay' as string]: `${index * 90}ms` }}
-              >
-                <h3>{service.title}</h3>
-                <p>{service.description}</p>
-              </article>
+      <section className={styles.section} id="services" aria-labelledby="services-title">
+        <div className={styles.container}>
+          <h2 id="services-title" className={styles.heading}>
+            What you can hire me to build.
+          </h2>
+          <ul className={styles.columns}>
+            {home.services.map((service) => (
+              <li key={service.title}>
+                <h3 className={styles.subheading}>{service.title}</h3>
+                <p className={styles.muted}>{service.description}</p>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       </section>
 
-      <section className="section" aria-labelledby="process-title">
-        <div className="wrap">
-          <div className="section-head" data-reveal>
-            <p className="eyebrow">How an engagement works</p>
-            <h2 id="process-title">Four steps, and you stay in the loop for each.</h2>
-          </div>
-          <ol className="steps">
-            {process.map((step, index) => (
-              <li
-                className="step"
-                key={step.title}
-                data-reveal
-                style={{ ['--delay' as string]: `${index * 80}ms` }}
-              >
-                <h3>{step.title}</h3>
-                <p>{step.text}</p>
+      <section className={styles.section} aria-labelledby="process-title">
+        <div className={`${styles.container} ${styles.split}`}>
+          <h2 id="process-title" className={styles.heading}>
+            Four steps, and you stay in the loop for each.
+          </h2>
+          <ol className={styles.rows}>
+            {process.map((step) => (
+              <li key={step.title}>
+                <h3 className={styles.subheading}>{step.title}</h3>
+                <p className={styles.muted}>{step.text}</p>
               </li>
             ))}
           </ol>
         </div>
       </section>
 
-      <section className="section" id="about" aria-labelledby="about-title">
-        <div className="wrap about">
-          {profile.portrait?.url ? (
-            <div className="portrait" data-reveal>
+      <section className={styles.section} id="about" aria-labelledby="about-title">
+        <div className={`${styles.container} ${styles.split}`}>
+          <div className={styles.aboutHead}>
+            <h2 id="about-title" className={styles.heading}>
+              A frontend engineer who owns the details.
+            </h2>
+            {profile.portrait?.url ? (
               <Image
+                className={styles.portrait}
                 src={profile.portrait.url}
                 alt={profile.portrait.alt}
                 width={profile.portrait.width ?? 800}
@@ -98,30 +103,21 @@ export default async function HomePage() {
                 sizes="(max-width: 52rem) 80vw, 30vw"
                 unoptimized
               />
-            </div>
-          ) : (
-            <div className="section-head" data-reveal>
-              <p className="eyebrow">About</p>
-              <h2 id="about-title">A frontend engineer who owns the details.</h2>
-            </div>
-          )}
-          <div className="about__text" data-reveal>
-            {profile.portrait?.url ? <h2 className="sr-only" id="about-title">About Salah</h2> : null}
+            ) : null}
+          </div>
+          <div className={styles.aboutBody}>
             <p>
               {profile.bio ||
                 'I work across the whole frontend: structure, content models, interaction, and the quality of every state in between.'}
             </p>
             {home.experience.length ? (
-              <ul className="facts">
+              <ul className={styles.rows}>
                 {home.experience.map((item) => (
-                  <li className="fact" key={item.id ?? item.company}>
-                    <span className="eyebrow">{item.period}</span>
-                    <span>
-                      <b>
-                        {item.role}, {item.company}
-                      </b>
-                      {item.summary ? <small>{item.summary}</small> : null}
-                    </span>
+                  <li key={item.id ?? item.company}>
+                    <h3 className={styles.subheading}>
+                      {item.role}, {item.company}
+                    </h3>
+                    <p className={styles.muted}>{[item.period, item.summary].filter(Boolean).join(' · ')}</p>
                   </li>
                 ))}
               </ul>
@@ -130,26 +126,16 @@ export default async function HomePage() {
         </div>
       </section>
 
-      <section className="section section--night" id="contact" aria-labelledby="contact-title">
-        <div className="wrap contact">
-          <div className="contact__side" data-reveal>
-            <p className="eyebrow">Start a project</p>
-            <h2 id="contact-title" className="section-title">
+      <section className={styles.section} id="contact" aria-labelledby="contact-title">
+        <div className={`${styles.container} ${styles.split}`}>
+          <div className={styles.contactCopy}>
+            <h2 id="contact-title" className={styles.heading}>
               Tell me what you are building.
             </h2>
-            <p>{home.contactIntroduction}</p>
-            {profile.email ? (
-              <a className="contact__mail" href={`mailto:${profile.email}`}>
-                {profile.email}
-              </a>
-            ) : null}
-            <Link className="btn btn--ghost" href="/#work" style={{ width: 'fit-content' }}>
-              Review the work first <Arrow />
-            </Link>
+            <p className={styles.muted}>{home.contactIntroduction}</p>
+            {profile.email ? <a href={`mailto:${profile.email}`}>{profile.email}</a> : null}
           </div>
-          <div data-reveal>
-            <ContactForm services={home.services.map((service) => service.title)} />
-          </div>
+          <ContactForm services={home.services.map((service) => service.title)} />
         </div>
       </section>
     </>
