@@ -5,6 +5,7 @@ import { RevealScript } from '@/components/site/RevealScript'
 import { SiteFooter } from '@/components/site/SiteFooter'
 import { SiteHeader } from '@/components/site/SiteHeader'
 import { getHomeContent } from '@/lib/home'
+import '@/components/arc/foundation.css'
 import './site.css'
 
 const display = Bricolage_Grotesque({
