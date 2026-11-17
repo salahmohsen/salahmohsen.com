@@ -5,7 +5,7 @@ import { seedTestUser, cleanupTestUser, testUser } from '../helpers/seedUser'
 test.describe('Admin Panel', () => {
   let page: Page
 
-  test.beforeAll(async ({ browser }, testInfo) => {
+  test.beforeAll(async ({ browser }) => {
     await seedTestUser()
 
     const context = await browser.newContext()
@@ -21,8 +21,19 @@ test.describe('Admin Panel', () => {
   test('can navigate to dashboard', async () => {
     await page.goto('http://localhost:3000/admin')
     await expect(page).toHaveURL('http://localhost:3000/admin')
-    const dashboardArtifact = page.locator('span[title="Dashboard"]').first()
+    const dashboardArtifact = page.locator('.step-nav__first').first()
     await expect(dashboardArtifact).toBeVisible()
+  })
+
+  test('should load Payload admin styles and fonts', async () => {
+    await page.goto('http://localhost:3000/admin')
+
+    const payloadFontFamily = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--text-body-family').trim(),
+    )
+
+    expect(payloadFontFamily).not.toBe('')
+    await expect(page.locator('link[href*="fonts.googleapis.com"]')).toHaveCount(2)
   })
 
   test('can navigate to list view', async () => {

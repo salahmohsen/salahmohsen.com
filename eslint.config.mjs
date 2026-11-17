@@ -1,9 +1,18 @@
-import nextCoreWebVitals from 'eslint-config-next/core-web-vitals'
-import nextTypescript from 'eslint-config-next/typescript'
+import eslint from '@eslint/js'
+import tseslint from 'typescript-eslint'
 
-const eslintConfig = [
-  ...nextCoreWebVitals,
-  ...nextTypescript,
+export default [
+  {
+    ignores: [
+      '.tanstack/',
+      'dist/',
+      'src/app/_payload/importMap.js',
+      'src/payload-types.ts',
+      'src/routeTree.gen.ts',
+    ],
+  },
+  eslint.configs.recommended,
+  ...tseslint.configs.recommended,
   {
     rules: {
       '@typescript-eslint/ban-ts-comment': 'warn',
@@ -12,20 +21,15 @@ const eslintConfig = [
       '@typescript-eslint/no-unused-vars': [
         'warn',
         {
-          vars: 'all',
           args: 'after-used',
-          ignoreRestSiblings: false,
           argsIgnorePattern: '^_',
-          varsIgnorePattern: '^_',
-          destructuredArrayIgnorePattern: '^_',
           caughtErrorsIgnorePattern: '^(_|ignore)',
+          destructuredArrayIgnorePattern: '^_',
+          ignoreRestSiblings: false,
+          vars: 'all',
+          varsIgnorePattern: '^_',
         },
       ],
     },
   },
-  {
-    ignores: ['.next/', 'src/payload-types.ts', 'src/payload-generated-schema.ts'],
-  },
 ]
-
-export default eslintConfig

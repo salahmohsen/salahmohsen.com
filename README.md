@@ -1,43 +1,70 @@
-# Salah Mohsen portfolio
+# Payload TanStack Blank Template
 
-Payload CMS 3.82.1 and Next.js 16, targeting Vercel with Neon Postgres and the existing Cloudflare R2 bucket through its S3 API.
+This TanStack Start template comes configured with the bare minimum to get started on anything you need.
 
-## Local setup
+## Quick start
 
-Use Node and pnpm versions from package.json. Copy `.env.example` to `.env`, generate a local `PAYLOAD_SECRET`, and configure R2 credentials for normal development uploads. Do not commit secrets.
+This template can be deployed directly from our Cloud hosting and it will setup MongoDB and cloud S3 object storage for media.
 
-```sh
-pnpm install
-# Bind only to loopback; this is a disposable local test database.
-docker run -d --name salahmohsen-pg -p 127.0.0.1:54329:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=salahmohsen_test postgres:17
-pnpm migrate
-pnpm seed:local
-pnpm dev
-```
+## Quick Start - local setup
 
-Open http://localhost:3000/admin to create the initial owner. Seed content is labelled placeholder content. Seeding refuses production mode and database hosts other than localhost/loopback.
+To spin up this template locally, follow these steps:
 
-## Verification
+### Clone
 
-```sh
-# Deletes/recreates public on TEST_DATABASE_URL (default: local DB above).
-# The target must be localhost and its database name must end in _test.
-pnpm test:int
-npx tsc --noEmit
-pnpm build
-pnpm start
-pnpm payload migrate:status
-docker stop salahmohsen-pg
-```
+After you click the `Deploy` button above, you'll want to have standalone copy of this repo on your machine. If you've already cloned this repo, skip to [Development](#development).
 
-Integration tests disable S3 and use temporary local uploads; no R2 credentials are needed. `TEST_DATABASE_URL` overrides the test database independently of `DATABASE_URL`.
+### Development
 
-## Database and deployment
+1. First [clone the repo](#clone) if you have not done so already
+2. `cd my-project && cp .env.example .env` to copy the example environment variables. You'll need to add the `DATABASE_URL` from your Cloud project to your `.env` if you want to use S3 storage and the MongoDB database that was created for you.
 
-Automatic schema push is disabled. Generate reviewed migrations with `pnpm payload migrate:create <name>` and apply them with `pnpm migrate`. The initial Postgres migration creates a fresh database; it does not copy D1 data. SQLite migrations are archived under `docs/planning/archive/d1-migrations`.
+3. `pnpm install && pnpm dev` to install dependencies and start the dev server
+4. open `http://localhost:3000` to open the app in your browser
 
-Run migrations as a separate controlled release step before building. Builds do not migrate databases. Never migrate production without a backup branch; rehearse against a separate Neon staging branch first. Vercel environment variables must be scoped to the correct database branch. No custom vercel.json is required by this implementation.
+That's it! Changes made in `./src` will be reflected in your app. Follow the on-screen instructions to login and create your first admin user. Then check out [Production](#production) once you're ready to build and serve your app, and [Deployment](#deployment) when you're ready to go live.
 
-`pnpm build` retains Webpack because next.config.ts supplies extension aliases for Payload's TypeScript .js imports. Server uploads on Vercel have a documented 4.5 MB request limit; direct client uploads and R2 CORS are not configured here. Larger videos need that follow-up before deployment.
+#### Docker (Optional)
 
-See [the migration record](docs/planning/12-vercel-neon-migration.md) for configuration, verification, and remaining limits.
+If you prefer to use Docker for local development instead of a local MongoDB instance, the provided docker-compose.yml file can be used.
+
+To do so, follow these steps:
+
+- Modify the `DATABASE_URL` in your `.env` file to `mongodb://mongo/<dbname>`
+- Run `docker-compose up` to start the database, optionally pass `-d` to run in the background.
+
+## Production
+
+To build and serve the template in production mode, run `pnpm build && pnpm start`.
+
+## How it works
+
+The Payload config is tailored specifically to the needs of most websites. It is pre-configured in the following ways:
+
+### Collections
+
+See the [Collections](https://payloadcms.com/docs/configuration/collections) docs for details on how to extend this functionality.
+
+- #### Users (Authentication)
+
+  Users are auth-enabled collections that have access to the admin panel.
+
+  For additional help, see the official [Auth Example](https://github.com/payloadcms/payload/tree/main/examples/auth) or the [Authentication](https://payloadcms.com/docs/authentication/overview#authentication-overview) docs.
+
+- #### Media
+
+  This is the uploads enabled collection. It features pre-configured sizes, focal point and manual resizing to help you manage your pictures.
+
+### Docker
+
+Alternatively, you can use [Docker](https://www.docker.com) to spin up this template locally. To do so, follow these steps:
+
+1. Follow [steps 1 and 2 from above](#development), the docker-compose file will automatically use the `.env` file in your project root
+1. Next run `docker-compose up`
+1. Follow [steps 4 and 5 from above](#development) to login and create your first admin user
+
+That's it! The Docker instance will help you get up and running quickly while also standardizing the development environment across your teams.
+
+## Questions
+
+If you have any issues or questions, reach out to us on [Discord](https://discord.com/invite/payload) or start a [GitHub discussion](https://github.com/payloadcms/payload/discussions).
