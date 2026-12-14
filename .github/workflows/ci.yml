@@ -139,6 +139,8 @@ jobs:
         run: pnpm test:architecture
       - name: Dead code and duplication
         run: pnpm check:deadcode
+      - name: React Doctor
+        run: pnpm check:react
       - name: Agent hooks report problems to every agent
         run: pnpm test:agent-hooks
       - name: Unit, DOM and browser tests

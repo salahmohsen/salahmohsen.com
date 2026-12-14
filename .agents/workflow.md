@@ -18,9 +18,11 @@ Lint errors explain the fix. A `structure(file-location)` or `boundaries(depende
 
 ## Before you say you're done
 
-Run `pnpm check` and make it pass. It runs the doctor, typecheck, lint, dead-code and duplication checks (fallow), formatting, and the architecture and agent-hook tests. Then run the tests that cover your change (`pnpm test:unit`, `pnpm test:int`, or `pnpm test:e2e`). `pnpm report:health` lists complexity hotspots when you refactor.
+Run `pnpm check` and make it pass. It runs the doctor, typecheck, lint, dead-code and duplication checks (fallow), React Doctor, formatting, and the architecture and agent-hook tests. Then run the tests that cover your change (`pnpm test:unit`, `pnpm test:int`, or `pnpm test:e2e`). `pnpm report:health` lists complexity hotspots when you refactor.
 
 On a branch, `pnpm exec fallow audit --base main` shows what the branch adds: dead code, duplication, complexity, added suppressions and weakened tests. CI posts the same report on the pull request and fails on what the pull request introduces. The `fallow` skill (`.agents/skills/fallow/SKILL.md`) explains every fallow command.
+
+`pnpm check:react` runs React Doctor on first-party React code (vendored Arc is skipped in `doctor.config.json`) and fails on any warning. The `react-doctor` skill (`.agents/skills/react-doctor/SKILL.md`) explains its rules and fixes.
 
 Never disable a lint rule, add `fallow-ignore`, or skip a hook to get green. Fix the code. If a rule is wrong, stop and tell the user.
 

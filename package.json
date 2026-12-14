@@ -28,14 +28,15 @@
     "agents:doctor": "node scripts/agent-hooks/doctor.mjs",
     "lint:file": "oxlint --quiet",
     "test:architecture": "node --test test/architecture.test.mjs",
-    "check": "pnpm agents:doctor && pnpm typecheck && pnpm lint && pnpm check:deadcode && pnpm format:check && pnpm test:architecture && pnpm test:agent-hooks",
+    "check": "pnpm agents:doctor && pnpm typecheck && pnpm lint && pnpm check:deadcode && pnpm check:react && pnpm format:check && pnpm test:architecture && pnpm test:agent-hooks",
     "agents:setup": "node scripts/agent-hooks/doctor.mjs --fix",
     "check:deadcode": "fallow dead-code --fail-on-issues && fallow dupes --fail-on-issues",
     "report:health": "fallow health",
     "test:agent-hooks": "node --test test/agent-hooks.test.mjs",
     "new:module": "plop --plopfile plopfile.mjs module",
     "db:migrate": "cross-env NODE_OPTIONS=--no-deprecation payload migrate",
-    "db:migrate:create": "cross-env NODE_OPTIONS=--no-deprecation payload migrate:create"
+    "db:migrate:create": "cross-env NODE_OPTIONS=--no-deprecation payload migrate:create",
+    "check:react": "react-doctor --no-telemetry --no-supply-chain --yes --blocking warning"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
@@ -110,6 +111,7 @@
     "oxlint-plugin-react-doctor": "0.9.23",
     "oxlint-tsgolint": "^7.0.2009",
     "plop": "^4.0.5",
+    "react-doctor": "0.9.23",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vite-tsconfig-paths": "6.0.5",
