@@ -1,0 +1,19 @@
+import { createServerFn } from '@tanstack/react-start'
+
+import { {{pascalCase name}} } from '../collections/{{pascalCase name}}'
+
+export const get{{pascalCase name}} = createServerFn({ method: 'GET' }).handler(async () => {
+  const [{ getPayload }, { default: config }] = await Promise.all([
+    import('payload'),
+    import('@payload-config'),
+  ])
+  const payload = await getPayload({ config })
+  const { docs } = await payload.find({
+    collection: {{pascalCase name}}.slug,
+    overrideAccess: false,
+    limit: 0,
+    pagination: false,
+    select: { title: true },
+  })
+  return docs
+})

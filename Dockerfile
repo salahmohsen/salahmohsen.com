@@ -1,30 +1,27 @@
-FROM node:24.22.3-alpine AS base
+# syntax=docker/dockerfile:1
+FROM node:26.13.1-alpine AS base
+WORKDIR /app
+COPY package.json ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager")"
 
 FROM base AS deps
 RUN apk add --no-cache libc6-compat
-WORKDIR /app
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+# `prepare` runs the hook installer, which returns early without .git.
+COPY scripts/install-commit-hooks.mjs ./scripts/install-commit-hooks.mjs
+RUN --mount=type=cache,id=salahmohsen-pnpm,target=/pnpm/store,sharing=locked \
+  pnpm i --frozen-lockfile --store-dir=/pnpm/store
 
-COPY package.json yarn.lock* package-lock.json* pnpm-lock.yaml* ./
-RUN \
-  if [ -f yarn.lock ]; then yarn --frozen-lockfile; \
-  elif [ -f package-lock.json ]; then npm ci; \
-  elif [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm i --frozen-lockfile; \
-  else echo "Lockfile not found." && exit 1; \
-  fi
+FROM deps AS prod-deps
+RUN --mount=type=cache,id=salahmohsen-pnpm,target=/pnpm/store,sharing=locked \
+  pnpm i --frozen-lockfile --prod --store-dir=/pnpm/store
 
 FROM base AS builder
-WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+RUN IS_BUILD=true pnpm run build
 
-RUN \
-  if [ -f yarn.lock ]; then yarn run build; \
-  elif [ -f package-lock.json ]; then npm run build; \
-  elif [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm run build; \
-  else echo "Lockfile not found." && exit 1; \
-  fi
-
-FROM base AS runner
+FROM node:26.13.1-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -33,8 +30,8 @@ RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 payload
 RUN mkdir -p /app/media && chown payload:nodejs /app/media
 
-COPY --from=builder --chown=payload:nodejs /app/package.json ./package.json
-COPY --from=builder --chown=payload:nodejs /app/node_modules ./node_modules
+COPY --from=builder --chown=payload:nodejs /app/package.json /app/.env.schema ./
+COPY --from=prod-deps --chown=payload:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=payload:nodejs /app/dist ./dist
 
 USER payload

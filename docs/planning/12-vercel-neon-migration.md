@@ -18,22 +18,22 @@ Next redirects and extension aliases remain. The build retains `--webpack` becau
 
 Configure server values separately in Vercel preview and production environments. Never commit secret values. `.env.example` contains names and local defaults only.
 
-| Variable | Purpose |
-| --- | --- |
-| DATABASE_URL | Postgres connection string; local Docker for development, Neon for deployment |
-| PAYLOAD_SECRET | Private Payload signing/encryption secret |
-| R2_BUCKET | Existing R2 bucket name |
-| R2_ENDPOINT | Account's R2 S3 API endpoint |
-| R2_ACCESS_KEY_ID | Server-only S3 API access key for that bucket |
-| R2_SECRET_ACCESS_KEY | Server-only S3 API secret |
-| R2_PUBLIC_URL | Optional public custom domain for direct file delivery |
-| SITE_URL | Canonical public URL including scheme |
-| TURNSTILE_SECRET_KEY | Server-side Turnstile key; required for production inquiry acceptance |
-| NEXT_PUBLIC_TURNSTILE_SITE_KEY | Browser Turnstile key; provide at build time |
-| RESEND_API_KEY | Optional server-only notification key |
-| INQUIRY_NOTIFY_TO | Notification recipient |
-| INQUIRY_NOTIFY_FROM | Sender on a verified Resend domain |
-| TEST_DATABASE_URL | Test-only override; defaults to postgres://postgres:postgres@localhost:54329/salahmohsen_test |
+| Variable                       | Purpose                                                                                       |
+| ------------------------------ | --------------------------------------------------------------------------------------------- |
+| DATABASE_URL                   | Postgres connection string; local Docker for development, Neon for deployment                 |
+| PAYLOAD_SECRET                 | Private Payload signing/encryption secret                                                     |
+| R2_BUCKET                      | Existing R2 bucket name                                                                       |
+| R2_ENDPOINT                    | Account's R2 S3 API endpoint                                                                  |
+| R2_ACCESS_KEY_ID               | Server-only S3 API access key for that bucket                                                 |
+| R2_SECRET_ACCESS_KEY           | Server-only S3 API secret                                                                     |
+| R2_PUBLIC_URL                  | Optional public custom domain for direct file delivery                                        |
+| SITE_URL                       | Canonical public URL including scheme                                                         |
+| TURNSTILE_SECRET_KEY           | Server-side Turnstile key; required for production inquiry acceptance                         |
+| NEXT_PUBLIC_TURNSTILE_SITE_KEY | Browser Turnstile key; provide at build time                                                  |
+| RESEND_API_KEY                 | Optional server-only notification key                                                         |
+| INQUIRY_NOTIFY_TO              | Notification recipient                                                                        |
+| INQUIRY_NOTIFY_FROM            | Sender on a verified Resend domain                                                            |
+| TEST_DATABASE_URL              | Test-only override; defaults to postgres://postgres:postgres@localhost:54329/salahmohsen_test |
 
 ## Explicit migrations
 

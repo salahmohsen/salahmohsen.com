@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "command": "node \"$(git rev-parse --show-toplevel)/scripts/agent-hooks/lint-edited.mjs\" cursor",
+        "timeout": 60
+      }
+    ],
+    "stop": [
+      {
+        "command": "node \"$(git rev-parse --show-toplevel)/scripts/agent-hooks/check-turn.mjs\" cursor",
+        "timeout": 180
+      }
+    ]
+  }
+}

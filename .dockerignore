@@ -1,0 +1,15 @@
+node_modules
+dist
+.tanstack
+.git
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+coverage
+test-results
+playwright-report
+blob-report
+.DS_Store
+prototypes
+!.env.schema

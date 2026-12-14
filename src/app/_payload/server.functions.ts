@@ -13,7 +13,7 @@ const getConfig = async () => (await import('@payload-config')).default
 const getImportMap = async () => (await import('./importMap.js')).importMap
 
 export const loadAdminPageRSC = createServerFn({ method: 'GET' })
-  .validator((data: LoadInput): LoadInput => data ?? {})
+  .validator((data: LoadInput | undefined): LoadInput => data ?? {})
   .handler(async ({ data }) => {
     const { loadAdminPage } = await import('@payloadcms/tanstack-start/server')
     return loadAdminPage({

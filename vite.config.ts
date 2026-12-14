@@ -1,4 +1,5 @@
 import { withPayload } from '@payloadcms/tanstack-start'
+import tailwindcss from '@tailwindcss/vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import rsc from '@vitejs/plugin-rsc'
@@ -12,8 +13,29 @@ export default defineConfig(
   withPayload(
     ({ pluginOptions }) => ({
       plugins: [
+        tailwindcss(),
         rsc(pluginOptions.rsc),
-        tanstackStart(pluginOptions.tanstackStart),
+        tanstackStart({
+          ...pluginOptions.tanstackStart,
+          importProtection: {
+            client: {
+              specifiers: [
+                '@tanstack/react-start/server',
+                'payload',
+                '@payload-config',
+                '@payloadcms/db-postgres',
+              ],
+              files: [
+                '**/*.server.*',
+                '**/src/modules/*/collections/**',
+                '**/src/modules/*/server/**',
+                '**/src/core/collections/**',
+                '**/src/core/server/**',
+              ],
+              excludeFiles: ['**/*.functions.ts'],
+            },
+          },
+        }),
         viteReact(pluginOptions.react),
       ],
       resolve: {

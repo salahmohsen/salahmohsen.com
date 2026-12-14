@@ -1,0 +1,106 @@
+/* No specificity, so the caller's class can lay the row out. */
+:where(.strip) {
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* The pressed toggle inverts. Its border is also wider, which stays when forced colours drop the fills. */
+[data-look='tiles'] > .toggle {
+  --toggle-border: 1px;
+
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  margin: 0;
+  padding: calc(var(--space-2) - var(--toggle-border)) 0;
+  border: var(--toggle-border) solid var(--border-hairline, var(--border));
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+[data-look='tiles'] > .toggle[aria-pressed='true'] {
+  --toggle-border: 3px;
+
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+}
+
+@media (hover: hover) {
+  [data-look='tiles'] > .toggle[aria-pressed='false']:hover {
+    background: var(--surface-hover);
+  }
+}
+
+/*
+ * Arc's segmented control: labels on a muted track; the pressed one sits on a
+ * hairline-edged surface, with no shadow. Labels never change weight or size, only colour.
+ */
+:where(.strip[data-look='segmented']) {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-hairline, var(--border));
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+}
+
+[data-look='segmented'] > .toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--control-height-sm);
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-inner);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+[data-look='segmented'] > .toggle[aria-pressed='true'] {
+  border-color: var(--border-hairline, var(--border));
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-look='segmented'] > .toggle:hover {
+    color: var(--foreground);
+  }
+}
+
+/* Forced colours drop the surface fill: an outline marks the pressed label. */
+@media (forced-colors: active) {
+  [data-look='segmented'] > .toggle[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toggle {
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard),
+      scale var(--duration-instant) var(--ease-standard);
+  }
+
+  [data-look='tiles'] > .toggle:active {
+    scale: 0.96;
+  }
+}

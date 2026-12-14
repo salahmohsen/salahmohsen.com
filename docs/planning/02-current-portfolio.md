@@ -23,14 +23,14 @@ Existing project descriptions contain useful source material. Their claims, clie
 
 ## Change for freelance clients
 
-| Observation | Why it matters | Proposed change |
-| --- | --- | --- |
-| DEVSTACK is the header identity. | A prospective client must distinguish you from a software product. | Make Salah Mohsen the primary brand. Present DEVSTACK as one project. |
-| Skills appear before selected projects. | Clients must translate tool names into something they can hire you to deliver. | Put selected work and your offer before a compact capability section. |
-| Experience and projects carry dense technical text. | A visitor cannot scan the problem, your contribution, and the result quickly. | Use concise project cards and dedicated case-study pages. |
-| The inspected header has sign-in and repository navigation. | These actions serve a product or hiring workflow more directly than a project inquiry. | Use Work, Services, About, and a persistent Start a project link. |
-| Contact information exists inside the profile content. | Visitors need a clear next action while assessing the work. | Add a visible inquiry action in the hero, navigation, and case-study ending. |
-| Repeated technology labels appear in extracted page text. | Repeated animation tracks can create reading noise if both copies remain exposed. | Review marquee semantics. Expose one meaningful list and hide decorative copies. |
+| Observation                                                 | Why it matters                                                                         | Proposed change                                                                  |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| DEVSTACK is the header identity.                            | A prospective client must distinguish you from a software product.                     | Make Salah Mohsen the primary brand. Present DEVSTACK as one project.            |
+| Skills appear before selected projects.                     | Clients must translate tool names into something they can hire you to deliver.         | Put selected work and your offer before a compact capability section.            |
+| Experience and projects carry dense technical text.         | A visitor cannot scan the problem, your contribution, and the result quickly.          | Use concise project cards and dedicated case-study pages.                        |
+| The inspected header has sign-in and repository navigation. | These actions serve a product or hiring workflow more directly than a project inquiry. | Use Work, Services, About, and a persistent Start a project link.                |
+| Contact information exists inside the profile content.      | Visitors need a clear next action while assessing the work.                            | Add a visible inquiry action in the hero, navigation, and case-study ending.     |
+| Repeated technology labels appear in extracted page text.   | Repeated animation tracks can create reading noise if both copies remain exposed.      | Review marquee semantics. Expose one meaningful list and hide decorative copies. |
 
 The duplicate-label observation is a reason to inspect markup and screen-reader output. It is not a completed screen-reader finding.
 

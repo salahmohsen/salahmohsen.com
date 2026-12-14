@@ -80,4 +80,4 @@ The adapter warns about the older Workers compatibility date, and the generated 
 
 ## Sources
 
-Compared installed package exports and types with the [Payload v3.82.1 admin template](https://github.com/payloadcms/payload/blob/v3.82.1/templates/blank/src/app/(payload)/layout.tsx). Checked package versions against the live registry and the installed OpenNext peer ranges. Used versioned Payload and current OpenNext documentation through Context7, then verified the real compiler, builds, test, and local Worker behavior.
+Compared installed package exports and types with the [Payload v3.82.1 admin template](<https://github.com/payloadcms/payload/blob/v3.82.1/templates/blank/src/app/(payload)/layout.tsx>). Checked package versions against the live registry and the installed OpenNext peer ranges. Used versioned Payload and current OpenNext documentation through Context7, then verified the real compiler, builds, test, and local Worker behavior.

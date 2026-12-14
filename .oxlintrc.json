@@ -1,0 +1,910 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": ["./node_modules/@interfere/landmines/configs/recommended.json"],
+  "plugins": ["react", "jsx-a11y", "import", "typescript"],
+  "jsPlugins": [
+    "@shadcn/lint",
+    "eslint-plugin-boundaries",
+    "./tools/lint-structure.mjs",
+    {
+      "name": "react-hooks-js",
+      "specifier": "eslint-plugin-react-hooks"
+    },
+    {
+      "name": "react-doctor",
+      "specifier": "oxlint-plugin-react-doctor"
+    },
+    {
+      "name": "tanstack-router",
+      "specifier": "@tanstack/eslint-plugin-router"
+    }
+  ],
+  "settings": {
+    "shadcn": {
+      "ui": "@/components/arc"
+    },
+    "import/resolver": {
+      "eslint-import-resolver-typescript": {
+        "alwaysTryTypes": true
+      }
+    },
+    "boundaries/include": ["src/**/*"],
+    "boundaries/legacy-templates": false,
+    "boundaries/elements": [
+      {
+        "type": "app",
+        "pattern": "src/app",
+        "partialMatch": false
+      },
+      {
+        "type": "module-part",
+        "pattern": "src/modules/*/*",
+        "capture": ["name", "part"],
+        "partialMatch": false
+      },
+      {
+        "type": "module",
+        "pattern": "src/modules/*",
+        "capture": ["name"],
+        "partialMatch": false
+      },
+      {
+        "type": "core",
+        "pattern": "src/core",
+        "partialMatch": false
+      },
+      {
+        "type": "shared",
+        "pattern": "src/shared",
+        "partialMatch": false
+      },
+      {
+        "type": "arc",
+        "pattern": "src/components/arc",
+        "partialMatch": false
+      },
+      {
+        "type": "sdk",
+        "pattern": "src/components/sdk",
+        "partialMatch": false
+      },
+      {
+        "type": "lib",
+        "pattern": "src/lib",
+        "partialMatch": false
+      }
+    ],
+    "boundaries/files": [
+      {
+        "pattern": "src/payload.config.ts",
+        "category": "payload-config"
+      },
+      {
+        "pattern": "src/payload-types.ts",
+        "category": "payload-types"
+      },
+      {
+        "pattern": "src/{router.tsx,routeTree.gen.ts}",
+        "category": "router"
+      },
+      {
+        "pattern": "**/*.test.{ts,tsx,mjs}",
+        "category": "test"
+      }
+    ]
+  },
+  "categories": {
+    "correctness": "off"
+  },
+  "env": {
+    "builtin": true,
+    "browser": true,
+    "node": true,
+    "es2024": true
+  },
+  "ignorePatterns": [
+    "dist/**",
+    ".tanstack/**",
+    "src/payload-types.ts",
+    "src/routeTree.gen.ts",
+    "src/app/_payload/importMap.js",
+    "docs/planning/archive/**",
+    ".agents/**",
+    ".claude/**",
+    "prototypes/**",
+    "env.d.ts"
+  ],
+  "rules": {
+    "no-array-constructor": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "prefer-rest-params": "error",
+    "prefer-spread": "error",
+    "no-unused-expressions": "warn",
+    "no-unused-vars": [
+      "error",
+      {
+        "vars": "all",
+        "args": "after-used",
+        "ignoreRestSiblings": false,
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^(_|ignore)"
+      }
+    ],
+    "typescript/ban-ts-comment": "warn",
+    "typescript/no-duplicate-enum-values": "error",
+    "typescript/no-empty-object-type": "warn",
+    "typescript/no-explicit-any": "warn",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-misused-new": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-this-alias": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/prefer-as-const": "error",
+    "typescript/prefer-namespace-keyword": "error",
+    "typescript/triple-slash-reference": "error",
+    "react/display-name": "error",
+    "react/jsx-key": "error",
+    "react/jsx-no-comment-textnodes": "error",
+    "react/jsx-no-duplicate-props": "error",
+    "react/jsx-no-undef": "error",
+    "react/no-children-prop": "error",
+    "react/no-danger-with-children": "error",
+    "react/no-direct-mutation-state": "error",
+    "react/no-find-dom-node": "error",
+    "react/no-is-mounted": "error",
+    "react/no-render-return-value": "error",
+    "react/no-string-refs": "error",
+    "react/no-unescaped-entities": "error",
+    "react/require-render-return": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "import/no-anonymous-default-export": "warn",
+    "jsx-a11y/alt-text": [
+      "warn",
+      {
+        "elements": ["img"],
+        "img": ["Image"]
+      }
+    ],
+    "jsx-a11y/aria-props": "warn",
+    "jsx-a11y/aria-proptypes": "warn",
+    "jsx-a11y/aria-unsupported-elements": "warn",
+    "jsx-a11y/role-has-required-aria-props": "warn",
+    "jsx-a11y/role-supports-aria-props": "warn",
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["@ui-sdk/*", "@ui-sdk/**"],
+            "message": "Only src/components/sdk/ imports ui-sdk. Import the wrapper from src/components/sdk/."
+          }
+        ]
+      }
+    ],
+    "shadcn/no-restyle": [
+      "error",
+      {
+        "allow": ["layout"],
+        "message": "Arc owns {{category}} on <{{component}}>. Use its public props for appearance and a parent for layout that needs its own padding or gap. Remove {{className}}.",
+        "contracts": [
+          {
+            "pattern": "^Button$",
+            "message": "Remove {{className}}. Use the Arc Button variant or size prop for appearance."
+          },
+          {
+            "pattern": "^Badge$",
+            "message": "Remove {{className}}. Use the Arc Badge tone prop for appearance."
+          }
+        ]
+      }
+    ],
+    "shadcn/no-arbitrary-values": "error",
+    "boundaries/dependencies": [
+      "error",
+      {
+        "default": "disallow",
+        "message": "{{from.element.types.[0]}} ({{from.file.path}}) may not import {{to.file.path}}. Layers: app → modules → core → shared → lib; arc and sdk are the design system. Another module only through its index.ts. Inside a module: ui → model and server/*.functions.ts; collections → model; server → collections and model. Only payload.config.ts imports collections/index.ts. See .agents/architecture.md.",
+        "policies": [
+          {
+            "from": {
+              "file": {
+                "categories": "router"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "app"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "router"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "file": {
+                "categories": "payload-config"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "part": "collections"
+                    },
+                    "internalPath": "index.ts"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "core",
+                    "internalPath": "collections/index.ts"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-types"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "app"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "app"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module",
+                    "internalPath": "index.ts"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "core"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "shared"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "arc"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "sdk"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-types"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-config"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "router"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "module"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "ui"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "model"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "server"
+                    },
+                    "internalPath": "**/*.functions.ts"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "module-part",
+                "captured": {
+                  "part": "ui"
+                }
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "ui"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "model"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "server"
+                    },
+                    "internalPath": "**/*.functions.ts"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module",
+                    "captured": {
+                      "name": "!{{from.element.captured.name}}"
+                    },
+                    "internalPath": "index.ts"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "core"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "shared"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "arc"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "sdk"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-types"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "module-part",
+                "captured": {
+                  "part": "model"
+                }
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "model"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "shared"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "module-part",
+                "captured": {
+                  "part": "collections"
+                }
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "collections"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "model"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module",
+                    "captured": {
+                      "name": "!{{from.element.captured.name}}"
+                    },
+                    "internalPath": "index.ts"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "core"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "shared"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "arc"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "sdk"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-types"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "module-part",
+                "captured": {
+                  "part": "server"
+                }
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "server"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "collections"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module-part",
+                    "captured": {
+                      "name": "{{from.element.captured.name}}",
+                      "part": "model"
+                    }
+                  }
+                },
+                {
+                  "element": {
+                    "type": "module",
+                    "captured": {
+                      "name": "!{{from.element.captured.name}}"
+                    },
+                    "internalPath": "index.ts"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "core"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "shared"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "arc"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "sdk"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-types"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-config"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "core"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "core"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "shared"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "arc"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "sdk"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-types"
+                  }
+                },
+                {
+                  "file": {
+                    "categories": "payload-config"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "shared"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "shared"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "lib"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "arc"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "arc"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "sdk"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "sdk"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "arc"
+                  }
+                },
+                {
+                  "element": {
+                    "type": "lib"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "from": {
+              "element": {
+                "type": "arc"
+              },
+              "file": {
+                "categories": "test"
+              }
+            },
+            "allow": {
+              "to": [
+                {
+                  "element": {
+                    "type": "shared",
+                    "internalPath": "ui/theme/*.css"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "structure/file-location": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/components/sdk/**"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "src/components/arc/**",
+        "src/app/_payload.tsx",
+        "src/app/_payload/**",
+        "src/migrations/**"
+      ],
+      "rules": {
+        "landmines-testing/no-fixed-sleep": "off",
+        "landmines-testing/no-flake-masking": "off",
+        "landmines-testing/no-test-doubles": "off",
+        "landmines-testing/no-unsignaled-poll": "off",
+        "landmines-testing/strict-msw": "off",
+        "landmines-style/no-comments": "off",
+        "landmines-structure/colocated-tests": "off",
+        "landmines-structure/package-exports": "off",
+        "landmines-structure/test-file-names": "off",
+        "landmines-types/no-explicit-return-types": "off",
+        "no-unused-vars": "warn"
+      }
+    },
+    {
+      "files": [
+        "src/app/**",
+        "src/modules/**",
+        "src/core/**",
+        "src/shared/**",
+        "src/components/sdk/**"
+      ],
+      "rules": {
+        "react-hooks-js/rules-of-hooks": "error",
+        "react-hooks-js/component-hook-factories": "error",
+        "react-hooks-js/config": "error",
+        "react-hooks-js/error-boundaries": "error",
+        "react-hooks-js/gating": "error",
+        "react-hooks-js/globals": "error",
+        "react-hooks-js/immutability": "error",
+        "react-hooks-js/incompatible-library": "error",
+        "react-hooks-js/preserve-manual-memoization": "error",
+        "react-hooks-js/purity": "error",
+        "react-hooks-js/refs": "error",
+        "react-hooks-js/set-state-in-effect": "error",
+        "react-hooks-js/set-state-in-render": "error",
+        "react-hooks-js/static-components": "error",
+        "react-hooks-js/unsupported-syntax": "error",
+        "react-hooks-js/use-memo": "error",
+        "react-hooks-js/void-use-memo": "error",
+        "react-doctor/effect-listener-cleanup-mismatch": "error",
+        "react-doctor/effect-listener-cleanup-reference-mismatch": "error",
+        "react-doctor/effect-remove-listener-inline-handler": "error",
+        "react-doctor/jsx-no-constructed-context-values": "error",
+        "react-doctor/no-array-index-as-key": "error",
+        "react-doctor/no-fetch-in-effect": "error",
+        "react-doctor/no-focusable-content-in-aria-hidden": "error",
+        "react-doctor/no-hydration-branch-on-browser-global": "error",
+        "react-doctor/no-random-key": "error",
+        "react-doctor/no-reduced-motion-content-removal": "error",
+        "react-doctor/rendering-hydration-mismatch-time": "error",
+        "react-doctor/shadcn-dialog-content-requires-title": "error",
+        "react-doctor/shadcn-icon-button-requires-label": "error",
+        "react-doctor/tanstack-form-on-submit-requires-prevent-default": "error",
+        "react-doctor/tanstack-start-get-mutation": "error",
+        "react-doctor/tanstack-start-loader-parallel-fetch": "error",
+        "react-doctor/tanstack-start-missing-head-content": "error",
+        "react-doctor/tanstack-start-missing-scripts": "error",
+        "react-doctor/tanstack-start-no-dynamic-server-fn-import": "error",
+        "react-doctor/tanstack-start-no-navigate-in-render": "error",
+        "react-doctor/tanstack-start-no-secrets-in-loader": "error",
+        "react-doctor/tanstack-start-no-use-server-in-handler": "error",
+        "react-doctor/tanstack-start-redirect-in-try-catch": "error",
+        "react-doctor/tanstack-start-server-fn-method-order": "error",
+        "react-doctor/tanstack-start-server-fn-validate-input": "error",
+        "tanstack-router/create-route-property-order": "error",
+        "typescript/switch-exhaustiveness-check": "error",
+        "typescript/prefer-nullish-coalescing": "error",
+        "typescript/no-floating-promises": "error",
+        "typescript/no-misused-promises": "error",
+        "typescript/await-thenable": "error",
+        "typescript/no-unnecessary-condition": "error",
+        "react/exhaustive-deps": "error",
+        "typescript/no-explicit-any": "error",
+        "typescript/ban-ts-comment": "error",
+        "complexity": ["error", 12],
+        "max-depth": ["error", 4],
+        "max-params": ["error", 4],
+        "max-lines": [
+          "error",
+          {
+            "max": 300,
+            "skipBlankLines": true,
+            "skipComments": true
+          }
+        ],
+        "max-lines-per-function": [
+          "error",
+          {
+            "max": 80,
+            "skipBlankLines": true,
+            "skipComments": true
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.{ts,tsx,mjs}"],
+      "rules": {
+        "max-lines-per-function": "off"
+      }
+    }
+  ],
+  "options": {
+    "typeAware": true
+  }
+}

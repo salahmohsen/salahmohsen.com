@@ -1,0 +1,22 @@
+import { EmptyState } from '@/components/arc/empty-state/empty-state'
+
+import type { get{{pascalCase name}} } from '../server/{{kebabCase name}}.functions'
+
+type {{pascalCase name}}PageProps = { items: Awaited<ReturnType<typeof get{{pascalCase name}}>> }
+
+export function {{pascalCase name}}Page({ items }: {{pascalCase name}}PageProps) {
+  return (
+    <main className="page-frame">
+      <h1>{{sentenceCase name}}</h1>
+      {items.length === 0 ? (
+        <EmptyState title="Nothing here yet" description="Entries you add in the admin show up here." />
+      ) : (
+        <ul>
+          {items.map((item) => (
+            <li key={item.id}>{item.title}</li>
+          ))}
+        </ul>
+      )}
+    </main>
+  )
+}
