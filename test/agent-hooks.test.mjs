@@ -121,3 +121,9 @@ test('the end-of-turn check is silent when nothing changed', () => {
   rmSync(join(fixture, 'src'), { recursive: true, force: true })
   assert.equal(hook('check-turn.mjs', 'claude', {}).stdout, '')
 })
+
+test('the end-of-turn lint and format checks pass when only lint-ignored files changed', () => {
+  mkdirSync(join(fixture, 'prototypes'), { recursive: true })
+  writeFileSync(join(fixture, 'prototypes/page.js'), 'export const draft = 1\n')
+  assert.doesNotMatch(hook('check-turn.mjs', 'claude', {}).stdout, /Lint|Format/)
+})

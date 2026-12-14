@@ -25,8 +25,18 @@ function turnReport() {
   if (files.length === 0) return ''
   if (missingDependencies) return missingDependencies
   const problems = [
-    failure('Lint (pnpm lint:file <path>)', bin('oxlint'), ['--quiet', '--', ...files]),
-    failure('Format (pnpm format <path>)', bin('oxfmt'), ['--check', '--', ...files]),
+    failure('Lint (pnpm lint:file <path>)', bin('oxlint'), [
+      '--quiet',
+      '--no-error-on-unmatched-pattern',
+      '--',
+      ...files,
+    ]),
+    failure('Format (pnpm format <path>)', bin('oxfmt'), [
+      '--check',
+      '--no-error-on-unmatched-pattern',
+      '--',
+      ...files,
+    ]),
     failure('Types (pnpm typecheck)', bin('tsgo'), ['--noEmit']),
     failure('Dead code and duplicates (pnpm check:deadcode)', bin('fallow'), ['dead-code']),
   ].filter(Boolean)
