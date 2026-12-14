@@ -104,6 +104,12 @@ test('a clean edit, or a path that only appears in tool output, stays silent', (
     tool_response: { file_path: join(fixture, bad) },
   }
   assert.equal(hook('lint-edited.mjs', 'claude', outputOnly).status, 0)
+  const readOnly = { tool_name: 'Read', tool_input: { file_path: join(fixture, bad) } }
+  assert.equal(hook('lint-edited.mjs', 'claude', readOnly).status, 0)
+  assert.equal(
+    hook('lint-edited.mjs', 'opencode', { tool: 'read', args: { filePath: bad } }).stdout,
+    '',
+  )
 })
 
 test('the end-of-turn check blocks once on a dirty tree, then lets the agent stop', () => {
@@ -115,6 +121,10 @@ test('the end-of-turn check blocks once on a dirty tree, then lets the agent sto
   assert.equal(hook('check-turn.mjs', 'codex', { stop_hook_active: true }).stdout, '')
   assert.equal(hook('check-turn.mjs', 'antigravity', { continuationActive: true }).stdout, '{}')
   assert.equal(hook('check-turn.mjs', 'cursor', { loop_count: 1 }).stdout, '{}')
+  assert.equal(
+    hook('check-turn.mjs', 'antigravity', { terminationReason: 'USER_CANCELED' }).stdout,
+    '{}',
+  )
 })
 
 test('the end-of-turn check is silent when nothing changed', () => {

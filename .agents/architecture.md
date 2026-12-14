@@ -99,19 +99,23 @@ Pages get data through server functions:
 // src/modules/notes/server/notes.functions.ts
 import { createServerFn } from '@tanstack/react-start'
 
-import { Notes } from '../collections/Notes'
-
 export const getNotes = createServerFn({ method: 'GET' }).handler(async () => {
-  const [{ getPayload }, { default: config }] = await Promise.all([
-    import('payload'),
-    import('@payload-config'),
-  ])
+  const [{ getPayload }, { default: config }, { getRequestHeaders }, { Notes }] = await Promise.all(
+    [
+      import('payload'),
+      import('@payload-config'),
+      import('@tanstack/react-start/server'),
+      import('../collections/Notes'),
+    ],
+  )
   const payload = await getPayload({ config })
-  return (await payload.find({ collection: Notes.slug, limit: 0 })).docs
+  const { user } = await payload.auth({ headers: getRequestHeaders() })
+  return (await payload.find({ collection: Notes.slug, user, overrideAccess: false, limit: 50 }))
+    .docs
 })
 ```
 
-`index.ts` re-exports `getNotes`; the build turns it into an RPC stub in the browser. Every other server file is reachable only from `server/` and `collections/`.
+`index.ts` re-exports `getNotes`; the build turns it into an RPC stub in the browser. Server-only modules are imported inside the handler, and queries pass the signed-in `user` with `overrideAccess: false` so collection access rules apply. Every other server file is reachable only from `server/` and `collections/`.
 
 ## Environment
 

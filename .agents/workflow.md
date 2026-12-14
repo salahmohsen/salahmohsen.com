@@ -22,7 +22,7 @@ Run `pnpm check` and make it pass. It runs the doctor, typecheck, lint, dead-cod
 
 On a branch, `pnpm exec fallow audit --base main` shows what the branch adds: dead code, duplication, complexity, added suppressions and weakened tests. CI posts the same report on the pull request and fails on what the pull request introduces. The `fallow` skill (`.agents/skills/fallow/SKILL.md`) explains every fallow command.
 
-`pnpm check:react` runs React Doctor on first-party React code (vendored Arc is skipped in `doctor.config.json`) and fails on any warning. The `react-doctor` skill (`.agents/skills/react-doctor/SKILL.md`) explains its rules and fixes.
+`pnpm check:react` runs React Doctor on first-party React code (vendored Arc and generated Payload files are skipped in `doctor.config.json`) and fails on any warning. The `react-doctor` skill (`.agents/skills/react-doctor/SKILL.md`) lists the pinned commands; never run `npx react-doctor@latest`.
 
 Never disable a lint rule, add `fallow-ignore`, or skip a hook to get green. Fix the code. If a rule is wrong, stop and tell the user.
 

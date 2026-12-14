@@ -9,7 +9,7 @@
     "hooks:install": "node scripts/install-commit-hooks.mjs",
     "test:commit-hooks": "node --test test/commit-hooks.test.mjs",
     "check:commit-quality": "node scripts/check-commit-quality.mjs",
-    "build": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=8000\" payload build",
+    "build": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=3072\" payload build",
     "dev": "cross-env NODE_OPTIONS=--no-deprecation vite dev",
     "devsafe": "rm -rf dist && cross-env NODE_OPTIONS=--no-deprecation vite dev",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",

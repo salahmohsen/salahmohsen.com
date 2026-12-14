@@ -7,16 +7,22 @@ const continued =
   input.stop_hook_active === true ||
   input.continuationActive === true ||
   (input.loop_count ?? 0) > 0
+const interrupted =
+  typeof input.terminationReason === 'string' && input.terminationReason !== 'NO_TOOL_CALL'
 
 function changedFiles() {
   const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=all', '-z'], {
     cwd: project,
     encoding: 'utf8',
   })
-  const paths = status.stdout
-    .split('\0')
-    .filter((entry) => entry.length > 3 && entry[0] !== 'D' && entry[1] !== 'D')
-    .map((entry) => entry.slice(3))
+  const entries = status.stdout.split('\0')
+  const paths = []
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]
+    if (entry.length <= 3) continue
+    if (entry[0] === 'R' || entry[0] === 'C') i += 1
+    if (entry[0] !== 'D' && entry[1] !== 'D') paths.push(entry.slice(3))
+  }
   return lintableFiles(paths)
 }
 
@@ -38,13 +44,14 @@ function turnReport() {
       ...files,
     ]),
     failure('Types (pnpm typecheck)', bin('tsgo'), ['--noEmit']),
-    failure('Dead code and duplicates (pnpm check:deadcode)', bin('fallow'), ['dead-code']),
+    failure('Dead code (pnpm check:deadcode)', bin('fallow'), ['dead-code', '--fail-on-issues']),
+    failure('Duplicates (pnpm check:deadcode)', bin('fallow'), ['dupes', '--fail-on-issues']),
   ].filter(Boolean)
   if (problems.length === 0) return ''
   return `Your changes do not pass the project checks yet. Fix these before you finish, then run \`pnpm check\`:\n\n${problems.join('\n\n')}`
 }
 
-const report = continued ? '' : turnReport()
+const report = continued || interrupted ? '' : turnReport()
 
 if (!report) {
   if (agent === 'cursor' || agent === 'antigravity') process.stdout.write('{}')

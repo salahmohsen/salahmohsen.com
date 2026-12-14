@@ -3,12 +3,14 @@ import { spawnSync } from 'node:child_process'
 const template = (file) => `tools/plop/module/${file}.hbs`
 const moduleDir = 'src/modules/{{kebabCase name}}'
 
-const run = (command, args) => () => {
-  const result = spawnSync(command, args, { encoding: 'utf8' })
-  if (result.status !== 0)
-    throw new Error(`${command} ${args.join(' ')} failed:\n${result.stdout}${result.stderr}`)
-  return `${command} ${args.join(' ')}`
-}
+const run =
+  (command, args, env = {}) =>
+  () => {
+    const result = spawnSync(command, args, { encoding: 'utf8', env: { ...process.env, ...env } })
+    if (result.status !== 0)
+      throw new Error(`${command} ${args.join(' ')} failed:\n${result.stdout}${result.stderr}`)
+    return `${command} ${args.join(' ')}`
+  }
 
 /** @param {import('plop').NodePlopAPI} plop */
 export default function generators(plop) {
@@ -16,7 +18,12 @@ export default function generators(plop) {
     description:
       'A new module: collection, server function, page, route, wired into payload.config.ts',
     prompts: [
-      { type: 'input', name: 'name', message: 'Module name (kebab case, e.g. reading-list)' },
+      {
+        type: 'input',
+        name: 'name',
+        message: 'Module name (kebab case, e.g. reading-list)',
+        validate: (name) => /^[a-z][a-z0-9-]*$/.test(name) || 'Use kebab case: reading-list',
+      },
     ],
     actions: [
       { type: 'add', path: `${moduleDir}/index.ts`, templateFile: template('index.ts') },
@@ -55,10 +62,10 @@ export default function generators(plop) {
       {
         type: 'modify',
         path: 'src/payload.config.ts',
-        pattern: /(collections: \[[^\]]*)\]/,
+        pattern: /(collections: \[[\s\S]*?),?\s*\]/,
         template: '$1, ...{{camelCase name}}Collections]',
       },
-      run('pnpm', ['generate:types']),
+      run('pnpm', ['generate:types'], { IS_BUILD: 'true' }),
       run('pnpm', ['exec', 'oxfmt', 'src/payload.config.ts', 'src/modules', 'src/app/_frontend']),
       () =>
         'Next: run `pnpm build` (or keep `pnpm dev` running) so src/routeTree.gen.ts picks up the route, then `pnpm db:migrate:create` and `pnpm check`.',

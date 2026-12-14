@@ -12,6 +12,7 @@ const pathKeys = new Set([
   'file',
 ])
 const patchHeader = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm
+const readOnlyTool = /read|view|grep|glob|search|list|fetch/i
 
 function collect(value, found) {
   if (typeof value === 'string') {
@@ -29,21 +30,27 @@ function collect(value, found) {
 
 const toolInput = (input) =>
   input.tool_input ?? input.toolCall?.args ?? input.args ?? input.input ?? {}
+const toolName = (input) => String(input.tool_name ?? input.toolCall?.name ?? input.tool ?? '')
 
 function lintReport(files) {
   if (files.length === 0) return ''
   if (missingDependencies) return missingDependencies
-  const result = spawnSync(bin('oxlint'), ['--quiet', '--', ...files], {
-    cwd: project,
-    encoding: 'utf8',
-  })
+  const result = spawnSync(
+    bin('oxlint'),
+    ['--quiet', '--no-error-on-unmatched-pattern', '--', ...files],
+    {
+      cwd: project,
+      encoding: 'utf8',
+    },
+  )
   if (result.status === 0) return ''
   return `Lint errors in the files you just edited. Fix them before you continue (rerun with \`pnpm lint:file <path>\`):\n\n${result.stdout}${result.stderr}`.trim()
 }
 
 const { agent, input } = hookArgs('lint-edited.mjs')
 const base = typeof input.cwd === 'string' && input.cwd ? input.cwd : project
-const report = lintReport(lintableFiles([...collect(toolInput(input), new Set())], base))
+const edited = readOnlyTool.test(toolName(input)) ? [] : [...collect(toolInput(input), new Set())]
+const report = lintReport(lintableFiles(edited, base))
 
 if (agent === 'claude' || agent === 'codex') {
   if (report) {

@@ -1,18 +1,20 @@
 import { createServerFn } from '@tanstack/react-start'
 
-import { {{pascalCase name}} } from '../collections/{{pascalCase name}}'
-
 export const get{{pascalCase name}} = createServerFn({ method: 'GET' }).handler(async () => {
-  const [{ getPayload }, { default: config }] = await Promise.all([
-    import('payload'),
-    import('@payload-config'),
-  ])
+  const [{ getPayload }, { default: config }, { getRequestHeaders }, { {{pascalCase name}} }] =
+    await Promise.all([
+      import('payload'),
+      import('@payload-config'),
+      import('@tanstack/react-start/server'),
+      import('../collections/{{pascalCase name}}'),
+    ])
   const payload = await getPayload({ config })
+  const { user } = await payload.auth({ headers: getRequestHeaders() })
   const { docs } = await payload.find({
     collection: {{pascalCase name}}.slug,
+    user,
     overrideAccess: false,
-    limit: 0,
-    pagination: false,
+    limit: 50,
     select: { title: true },
   })
   return docs

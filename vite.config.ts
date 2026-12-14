@@ -18,21 +18,29 @@ export default defineConfig(
         tanstackStart({
           ...pluginOptions.tanstackStart,
           importProtection: {
+            ...pluginOptions.tanstackStart.importProtection,
             client: {
+              ...pluginOptions.tanstackStart.importProtection?.client,
               specifiers: [
+                ...(pluginOptions.tanstackStart.importProtection?.client?.specifiers ?? []),
                 '@tanstack/react-start/server',
                 'payload',
                 '@payload-config',
                 '@payloadcms/db-postgres',
+                /^varlock(\/|$)/,
               ],
               files: [
+                ...(pluginOptions.tanstackStart.importProtection?.client?.files ?? []),
                 '**/*.server.*',
                 '**/src/modules/*/collections/**',
                 '**/src/modules/*/server/**',
                 '**/src/core/collections/**',
                 '**/src/core/server/**',
               ],
-              excludeFiles: ['**/*.functions.ts'],
+              excludeFiles: [
+                ...(pluginOptions.tanstackStart.importProtection?.client?.excludeFiles ?? []),
+                '**/*.functions.ts',
+              ],
             },
           },
         }),
