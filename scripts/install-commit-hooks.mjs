@@ -51,9 +51,55 @@ function optionalConfig(...args) {
   return result.stdout.trim()
 }
 
+function shouldInstall() {
+  return (
+    !process.env.CI &&
+    process.env.LEFTHOOK !== '0' &&
+    existsSync('.git') &&
+    existsSync('lefthook.yml')
+  )
+}
+
+function canTakeOver(currentPath, currentDir, hooksDir) {
+  if (currentDir === hooksDir || basename(currentDir) === 'commit-hooks') return true
+  if (currentPath === '.husky') return !existsSync(currentDir)
+  if (currentPath !== null) return false
+  return (
+    !existsSync(currentDir) || readdirSync(currentDir).every((name) => name.endsWith('.sample'))
+  )
+}
+
+function assertOnlyOurHooks(hookPaths) {
+  for (const { name, path } of hookPaths) {
+    if (existsSync(path) && !dispatcherTexts(name).includes(readFileSync(path, 'utf8'))) {
+      throw new Error(`Refusing to replace another hook: ${path}`)
+    }
+  }
+}
+
+// WARNING: extensions.worktreeConfig changes where core.bare and core.worktree are read.
+function enableWorktreeConfig() {
+  if (optionalConfig('--local', '--get', 'extensions.worktreeConfig') === 'true') return
+  const customLayout =
+    optionalConfig('--local', '--get', 'core.worktree') ||
+    optionalConfig('--local', '--get', 'core.bare') === 'true'
+  if (customLayout) {
+    throw new Error('Custom core.worktree/bare setup: chain Lefthook from your existing hooks.')
+  }
+  git('config', '--local', 'extensions.worktreeConfig', 'true')
+}
+
+function writeHooks(hooksDir, hookPaths) {
+  mkdirSync(hooksDir, { recursive: true })
+  for (const { path, text } of hookPaths) writeFileSync(path, text, { mode: 0o755 })
+  git('config', '--worktree', 'core.hooksPath', hooksDir)
+  if (optionalConfig('--local', '--get', 'core.hooksPath') === null) {
+    git('config', '--local', 'core.hooksPath', hooksDir)
+  }
+}
+
 function install() {
-  if (process.env.CI || process.env.LEFTHOOK === '0' || !existsSync('.git')) return
-  if (!existsSync('lefthook.yml')) return
+  if (!shouldInstall()) return
 
   const defaultPath = resolve(git('rev-parse', '--git-common-dir'))
   const hooksDir = resolve(defaultPath, 'commit-hooks')
@@ -65,43 +111,16 @@ function install() {
   const currentPath = optionalConfig('--get', 'core.hooksPath')
   const currentDir = currentPath !== null ? resolve(currentPath) : resolve(defaultPath, 'hooks')
 
-  const ours = currentDir === hooksDir || basename(currentDir) === 'commit-hooks'
-  if (!ours) {
-    const staleHusky = currentPath === '.husky' && !existsSync(currentDir)
-    const defaultIsUnused =
-      currentPath === null &&
-      (!existsSync(currentDir) || readdirSync(currentDir).every((name) => name.endsWith('.sample')))
-    if (!staleHusky && !defaultIsUnused) {
-      console.warn(
-        `Preserving custom hooks at ${currentDir}. Chain "pnpm exec lefthook run pre-commit" from your hook; see docs/commit-checks.md.`,
-      )
-      return
-    }
+  if (!canTakeOver(currentPath, currentDir, hooksDir)) {
+    console.warn(
+      `Preserving custom hooks at ${currentDir}. Chain "pnpm exec lefthook run pre-commit" from your hook; see docs/commit-checks.md.`,
+    )
+    return
   }
 
-  for (const { name, path } of hookPaths) {
-    if (existsSync(path) && !dispatcherTexts(name).includes(readFileSync(path, 'utf8'))) {
-      throw new Error(`Refusing to replace another hook: ${path}`)
-    }
-  }
-
-  // WARNING: extensions.worktreeConfig changes where core.bare and core.worktree are read.
-  if (optionalConfig('--local', '--get', 'extensions.worktreeConfig') !== 'true') {
-    if (
-      optionalConfig('--local', '--get', 'core.worktree') ||
-      optionalConfig('--local', '--get', 'core.bare') === 'true'
-    ) {
-      throw new Error('Custom core.worktree/bare setup: chain Lefthook from your existing hooks.')
-    }
-    git('config', '--local', 'extensions.worktreeConfig', 'true')
-  }
-
-  mkdirSync(hooksDir, { recursive: true })
-  for (const { path, text } of hookPaths) writeFileSync(path, text, { mode: 0o755 })
-  git('config', '--worktree', 'core.hooksPath', hooksDir)
-  if (optionalConfig('--local', '--get', 'core.hooksPath') === null) {
-    git('config', '--local', 'core.hooksPath', hooksDir)
-  }
+  assertOnlyOurHooks(hookPaths)
+  enableWorktreeConfig()
+  writeHooks(hooksDir, hookPaths)
   console.log(`Commit hooks installed for this checkout: ${hooksDir}`)
 }
 

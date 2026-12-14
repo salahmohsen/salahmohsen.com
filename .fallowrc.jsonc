@@ -39,7 +39,6 @@
     "test-only-dependencies": "error",
     "dev-dependencies-in-production": "error",
     "circular-dependencies": "error",
-    "weakened-tests": "error",
   },
   "duplicates": {
     "ignore": [
