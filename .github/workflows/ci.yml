@@ -143,6 +143,8 @@ jobs:
         run: pnpm test:agent-hooks
       - name: Unit, DOM and browser tests
         run: pnpm test:unit
+      - name: Apply migrations
+        run: pnpm db:migrate
       - name: Integration tests
         run: pnpm test:int --reporter=dot
       - name: Build production application
@@ -186,6 +188,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/setup
+      - name: Apply migrations
+        run: pnpm db:migrate
       - name: End-to-end tests against the built application
         run: pnpm test:e2e
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

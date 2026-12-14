@@ -26,7 +26,7 @@ export default buildConfig({
     pool: { connectionString: ENV.DATABASE_URL },
     migrationDir: path.resolve(dirname, 'migrations'),
     prodMigrations: migrations,
-    push: ENV.NODE_ENV !== 'production',
+    push: ENV.NODE_ENV === 'development',
   }),
   localization: {
     locales: [{ code: 'en', label: 'English' }],

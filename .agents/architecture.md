@@ -89,7 +89,7 @@ import { collections as notesCollections } from './modules/notes/collections'
 collections: [...coreCollections, ...notesCollections],
 ```
 
-Production never pushes schema changes: create a migration with `pnpm db:migrate:create` and apply it with `pnpm db:migrate`. Custom admin components use a path from `src/`: `'/modules/notes/ui/note-cell#NoteCell'`. Run `pnpm generate:importmap` after adding one. Load the Payload skill (`pnpm exec intent load payload#payload`) before writing collections, hooks or access control.
+Only `pnpm dev` pushes schema changes; tests, CI and production use migrations: create a migration with `pnpm db:migrate:create` and apply it with `pnpm db:migrate`. Custom admin components use a path from `src/`: `'/modules/notes/ui/note-cell#NoteCell'`. Run `pnpm generate:importmap` after adding one. Load the Payload skill (`pnpm exec intent load payload#payload`) before writing collections, hooks or access control.
 
 ## Server code
 
