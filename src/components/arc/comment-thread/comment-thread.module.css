@@ -1,0 +1,766 @@
+.root {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-body);
+  line-height: var(--leading-body);
+  transition: border-radius var(--duration-spring) var(--ease-spring);
+}
+.root *,
+.root *::before,
+.root *::after {
+  box-sizing: border-box;
+}
+.root[data-resolved] {
+  border-radius: var(--radius-panel);
+}
+.root[data-flush] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* With no padding around the composer, a plain hidden overflow would cut its focus ring. */
+.root[data-flush] .autoHeight {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  border-radius: 0;
+}
+.root[data-flush] .header {
+  padding-inline: 0;
+}
+.root[data-flush] .list {
+  padding-inline: 0;
+}
+.root[data-flush] .list:first-child {
+  padding-top: 0;
+}
+.root[data-flush] .comment {
+  padding-inline: 0;
+}
+.root[data-flush] .comment[data-fresh] {
+  box-shadow: 0 0 0 4px var(--surface-muted);
+}
+/* The rail stays under the parent's avatar once the comment loses its side padding. */
+.root[data-flush] .replies {
+  margin-left: 14px;
+}
+.root[data-flush] .composerArea {
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+.autoHeight {
+  overflow: hidden;
+  border-radius: inherit;
+}
+.autoInner {
+  position: relative;
+}
+
+/* Header */
+.thread {
+  display: grid;
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 8px 18px;
+}
+.heading {
+  display: grid;
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subtitle {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.resolve,
+.reopen {
+  display: inline-flex;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--foreground);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-instant) var(--ease-standard);
+}
+.resolve > svg {
+  color: var(--success);
+}
+.resolve:active:not(:disabled),
+.reopen:active {
+  transform: scale(0.97);
+}
+.resolve:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Comments */
+.list,
+.replies {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list {
+  padding: 0 8px;
+}
+/* With no header above it, the first comment gets the room the composer's divider gives the last. */
+.list:first-child {
+  padding-top: 10px;
+}
+.item {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.repliesWrap {
+  overflow: clip;
+}
+/* Replies hang from a quiet rail under their parent's avatar. */
+.replies {
+  position: relative;
+  margin-left: 24px;
+  padding-left: 12px;
+}
+.replies::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 14px;
+  left: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.comment {
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius-surface);
+  transition:
+    background-color var(--duration-standard) var(--ease-standard),
+    box-shadow var(--duration-standard) var(--ease-standard);
+}
+.comment[data-fresh] {
+  background: var(--surface-muted);
+}
+.avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  object-fit: cover;
+}
+.deletedDot {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 1px dashed var(--border-strong);
+  border-radius: 50%;
+}
+.main {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.meta {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+.name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.time {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.body {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-wrap: pretty;
+}
+.mention {
+  color: var(--accent-strong);
+  font-weight: 500;
+}
+.deleted {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.footer {
+  display: flex;
+  min-height: 30px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.reaction {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.reaction[aria-pressed='true'] {
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+  background: var(--accent-subtle);
+  color: var(--foreground);
+}
+.reaction:active {
+  transform: scale(0.94);
+}
+.reactionGlyph {
+  display: inline-grid;
+  place-items: center;
+}
+.reactionGlyph svg {
+  width: 14px;
+  height: 14px;
+}
+.emoji .reactionGlyph svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+}
+.reaction[aria-pressed='true'] .reactionGlyph svg {
+  color: var(--accent-strong);
+  fill: color-mix(in oklab, currentColor 22%, transparent);
+}
+.emoji[aria-pressed='true'] .reactionGlyph svg {
+  color: var(--accent-strong);
+  fill: color-mix(in oklab, currentColor 22%, transparent);
+}
+.count {
+  position: relative;
+  display: inline-grid;
+  min-width: 1ch;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.count > span {
+  grid-area: 1 / 1;
+}
+
+/* Actions sit quietly after the reactions and come forward on hover or focus; touch screens always show them. */
+.actions {
+  display: flex;
+  min-height: 28px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.action,
+.iconAction {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.iconAction {
+  width: 28px;
+  padding: 0;
+}
+.action[data-tone='danger'] {
+  color: var(--danger);
+}
+.prompt {
+  margin-right: 4px;
+  color: var(--foreground);
+  font-size: var(--text-xs);
+}
+.emoji {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--text-base);
+  line-height: 1;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-instant) var(--ease-standard);
+}
+.emoji[aria-pressed='true'] {
+  background: var(--accent-subtle);
+}
+.emoji:active {
+  transform: scale(0.88);
+}
+
+.toggle {
+  display: inline-flex;
+  width: fit-content;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0 -6px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.toggleIcon {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+}
+.stack {
+  display: inline-flex;
+  flex: none;
+  padding-left: 4px;
+}
+.stack > * {
+  margin-left: -5px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.empty {
+  margin: 0;
+  /* With the composer area's 4px margin, the text sits as far from the divider below as from the edge above. */
+  padding: 14px 18px 10px;
+  color: var(--text-muted);
+}
+.header + .empty {
+  padding-top: 6px;
+}
+
+/* Composer */
+.composerArea {
+  display: grid;
+  margin-top: 4px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.replying {
+  overflow: clip;
+}
+.replyingInner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 8px 38px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.replyingInner .iconAction {
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+}
+.replyingName {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.composer {
+  display: grid;
+  align-items: start;
+  gap: 8px 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.composer > .avatar {
+  margin-top: 5px;
+}
+.composer[data-compact] {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 4px;
+}
+.fieldWrap {
+  display: grid;
+  min-width: 0;
+}
+.fieldBox {
+  position: relative;
+  display: grid;
+}
+.field {
+  /* Room for the site header above, and the "Replying to" line. */
+  scroll-margin-block: 96px;
+  width: 100%;
+  min-height: 38px;
+  max-height: 160px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  resize: none;
+  field-sizing: content;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+.field::placeholder {
+  color: var(--text-muted);
+}
+.field:focus {
+  border-color: var(--border-strong);
+}
+.composerActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.composerBelow {
+  grid-column: 2 / -1;
+  min-width: 0;
+}
+.composer[data-inline] {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+/* Tall enough for a button and its inset above and below; the 28px avatar centres on the first line. */
+.composer[data-inline] .field {
+  min-height: 42px;
+  padding-block: 10px;
+}
+.composer[data-inline] > .avatar {
+  margin-top: 7px;
+}
+/* Icon buttons inside the field, at its end and on its last line, so the text keeps the width. */
+/* Its buttons sit 5px in from the field's corner. */
+.inlineActions {
+  --inline-radius: var(--radius-control);
+  position: absolute;
+  inset-block-end: 5px;
+  inset-inline-end: 5px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sendIcon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--inline-radius);
+  background: var(--foreground);
+  color: var(--background);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard),
+    transform var(--duration-instant) var(--ease-standard);
+}
+.sendIcon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.sendIcon:active:not(:disabled) {
+  transform: scale(0.96);
+}
+/* The plane's mass sits in its upper tip, so it moves a little toward the lower start to look centred. It points the way the text runs. */
+.sendIcon svg {
+  transform: translate(-0.75px, 0.75px);
+}
+.sendIcon:dir(rtl) svg {
+  transform: translate(0.75px, 0.75px) scaleX(-1);
+}
+.composer[data-compact] .composerActions {
+  justify-content: flex-end;
+}
+.send,
+.ghost {
+  height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard),
+    transform var(--duration-instant) var(--ease-standard);
+}
+.composer[data-compact] :is(.send, .ghost) {
+  height: 32px;
+  font-size: var(--text-xs);
+}
+.send {
+  background: var(--foreground);
+  color: var(--background);
+}
+.send:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.send:active:not(:disabled),
+.ghost:active {
+  transform: scale(0.97);
+}
+.ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.suggestions {
+  display: grid;
+  margin: 6px 0 0;
+  padding: 4px;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  list-style: none;
+}
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-inner);
+  cursor: pointer;
+}
+.suggestion[aria-selected='true'] {
+  background: var(--surface-muted);
+}
+/* A topic's name wraps to two lines over its hint, so a long session title stays readable. */
+.topic {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+  padding-block: 6px;
+}
+.topicName {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.topicHint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Resolved chip */
+.resolved {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+}
+.resolvedIcon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--success) 14%, transparent);
+  color: var(--success);
+}
+.resolvedText {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.resolvedTitle {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resolvedSubject {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.resolvedMeta {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .comment .actions:not([data-open]) {
+    opacity: 0;
+  }
+  .comment:hover .actions,
+  .comment:focus-within .actions {
+    opacity: 1;
+  }
+  .action:hover,
+  .iconAction:hover,
+  .toggle:hover,
+  .ghost:hover {
+    background: var(--surface-muted);
+    color: var(--foreground);
+  }
+  .action[data-tone='danger']:hover {
+    background: color-mix(in oklab, var(--danger) 9%, transparent);
+    color: var(--danger);
+  }
+  .reaction:hover {
+    border-color: var(--border-strong);
+  }
+  .emoji:hover {
+    background: var(--surface-muted);
+  }
+  .resolve:hover:not(:disabled),
+  .reopen:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-muted);
+  }
+  .send:hover:not(:disabled),
+  .sendIcon:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--foreground) 86%, var(--background));
+  }
+}
+.action:focus-visible,
+.iconAction:focus-visible,
+.toggle:focus-visible,
+.emoji:focus-visible {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+
+/* On touch the field and its buttons grow toward a finger's size. */
+@media (pointer: coarse) {
+  .composer[data-inline] .field {
+    min-height: 46px;
+    padding-block: 12px;
+  }
+  .composer[data-inline] > .avatar {
+    margin-top: 9px;
+  }
+  .sendIcon {
+    width: 36px;
+    height: 36px;
+  }
+  /* The name's box clips for its ellipsis: this room lets a button inside it have a 44px hit area. */
+  .meta > .name {
+    margin-block: -12px;
+    padding-block: 12px;
+  }
+}
+@media (max-width: 420px) {
+  .composer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .composer[data-inline] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .composer > .avatar {
+    display: none;
+  }
+  .composerBelow {
+    grid-column: 1 / -1;
+  }
+  .replyingInner {
+    padding-left: 2px;
+  }
+  .replies {
+    margin-left: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root,
+  .actions,
+  .reaction,
+  .action,
+  .iconAction,
+  .emoji,
+  .send,
+  .sendIcon,
+  .ghost,
+  .resolve,
+  .reopen {
+    transition: none;
+  }
+}

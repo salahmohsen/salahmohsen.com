@@ -20,15 +20,15 @@ Only after storage succeeds does the library attempt a plain-text Resend notific
 
 These are the endpoint's JSON responses. Form rendering and browser presentation were not tested in this verification.
 
-| Status | Condition | Response content |
-| --- | --- | --- |
-| 200 | Stored inquiry or valid honeypot submission | `{"ok":true}` |
-| 400 | Unreadable request body | `Could not read the submission.` |
-| 400 | Invalid fields | `ok: false` and field-specific `errors`, such as `Enter your name.` or `Enter a valid email address.` |
-| 403 | Missing or different Origin host | `Cross-origin submissions are not allowed.` |
-| 403 | Failed Turnstile check | `Spam check failed. Reload and try again.` |
-| 413 | Declared Content-Length above 16 KB | `Submission too large.` |
-| 503 | Production submission without a Turnstile secret | `Contact form unavailable. Email me instead.` |
+| Status | Condition                                        | Response content                                                                                      |
+| ------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| 200    | Stored inquiry or valid honeypot submission      | `{"ok":true}`                                                                                         |
+| 400    | Unreadable request body                          | `Could not read the submission.`                                                                      |
+| 400    | Invalid fields                                   | `ok: false` and field-specific `errors`, such as `Enter your name.` or `Enter a valid email address.` |
+| 403    | Missing or different Origin host                 | `Cross-origin submissions are not allowed.`                                                           |
+| 403    | Failed Turnstile check                           | `Spam check failed. Reload and try again.`                                                            |
+| 413    | Declared Content-Length above 16 KB              | `Submission too large.`                                                                               |
+| 503    | Production submission without a Turnstile secret | `Contact form unavailable. Email me instead.`                                                         |
 
 Responses containing a message also include `ok: false`. Storage errors are not converted into one of these handled responses by the inquiry code.
 
@@ -64,15 +64,15 @@ A temporary HTTP harness imported the actual inquiry route's `POST` export, init
 
 The harness ran with `NODE_ENV=test CLOUDFLARE_ENV=local WRANGLER_SEND_METRICS=false pnpm exec tsx --tsconfig /Users/salah/Developer/salahmohsen.com/tsconfig.json /tmp/portfolio-inquiry-route-check.mts`. The temporary script generated an ephemeral Payload secret in memory and cleared Turnstile and notification variables. The Payload configuration selects `persist: false` under `NODE_ENV=test`. Both migrations, `20250929_111647` and `20261104_140452_portfolio_collections`, completed. Persistent `.wrangler` database state and remote D1 were not used.
 
-| HTTP case | Actual status | New stored inquiries |
-| --- | --- | --- |
-| Valid JSON | 200 | 1 |
-| Malformed JSON body `{` | 400 | 0 |
-| Different Origin host | 403 | 0 |
-| Valid fields with filled `website` | 200 | 0 |
-| JSON body above 16 KB with Content-Length | 413 | 0 |
-| Empty name/message and invalid email | 400 | 0 |
-| Production flag with absent Turnstile secret | 503 | 0 |
+| HTTP case                                    | Actual status | New stored inquiries |
+| -------------------------------------------- | ------------- | -------------------- |
+| Valid JSON                                   | 200           | 1                    |
+| Malformed JSON body `{`                      | 400           | 0                    |
+| Different Origin host                        | 403           | 0                    |
+| Valid fields with filled `website`           | 200           | 0                    |
+| JSON body above 16 KB with Content-Length    | 413           | 0                    |
+| Empty name/message and invalid email         | 400           | 0                    |
+| Production flag with absent Turnstile secret | 503           | 0                    |
 
 All seven status and storage-count assertions passed. The production case changed NODE_ENV only after test bindings were initialized; it verified the rejection branch without connecting production bindings. The successful inquiry logged `Inquiry stored but the owner notification was not sent.` The production case logged `Inquiry rejected: TURNSTILE_SECRET_KEY is not configured.` The harness closed its HTTP listener and destroyed Payload after the checks.
 

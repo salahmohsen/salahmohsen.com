@@ -1,0 +1,10 @@
+import type { CollectionConfig } from 'payload'
+
+import { privateAccess } from '@/core/server/access'
+
+export const {{pascalCase name}} = {
+  slug: '{{kebabCase name}}' as const,
+  access: privateAccess,
+  admin: { group: '{{sentenceCase name}}', useAsTitle: 'title' },
+  fields: [{ name: 'title', type: 'text', required: true }],
+} satisfies CollectionConfig

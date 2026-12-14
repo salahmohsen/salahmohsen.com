@@ -1,0 +1,11 @@
+{
+  "ignore": {
+    "files": [
+      "src/components/arc/**",
+      "src/app/_payload.tsx",
+      "src/app/_payload/**",
+      "src/migrations/**",
+      "prototypes/**"
+    ]
+  }
+}

@@ -14,17 +14,17 @@ Arc's [license page](https://uiarc.dev/license), updated October 25, 2026, disti
 
 ## Component map
 
-| Page need | Candidate | Selection decision |
-| --- | --- | --- |
-| Navigation and contact action | [Site header](https://uiarc.dev/components/blocks/site-header) | Use its navigation foundation with your name and a small link set. Remove irrelevant mega-menu content. |
-| Hero structure | [Hero section](https://uiarc.dev/components/blocks/hero-section) | Use its layout and motion conventions. Replace all sample products, logos, metrics, and copy. Avoid a forced full-height hero on small phones. |
-| Inquiry form | [Contact section](https://uiarc.dev/components/blocks/contact-section) | Use the form variant and a real server submission handler. Its demo simulates sending without `onSubmit`. |
-| Final contact invitation | [CTA section](https://uiarc.dev/components/blocks/cta-section) | Repeat the same inquiry action after the work. |
-| Secondary navigation and contact | [Site footer](https://uiarc.dev/components/blocks/site-footer) | Link the three identities later without turning the page into a portal. |
-| Optional gallery browsing | [Carousel](https://uiarc.dev/components/carousel) | Provide visible controls and individual links. Never require swiping to discover a project. |
-| Before-and-after comparison | [Image compare](https://uiarc.dev/components/image-compare) | Candidate for an evidenced redesign. Preserve two readable images as a fallback. |
-| Introductory type motion | [Text reveal](https://uiarc.dev/components/text-reveal) | Candidate for one brief introduction. Keep the semantic heading intact. |
-| Signature Pro interaction | [Arc Pro catalog](https://uiarc.dev/pro) | Evaluate the advertised cover flow, morph navigation, or scroll-story pieces after the concept is chosen. Their exact source, API, and mobile behavior remain implementation checks. |
+| Page need                        | Candidate                                                              | Selection decision                                                                                                                                                                   |
+| -------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Navigation and contact action    | [Site header](https://uiarc.dev/components/blocks/site-header)         | Use its navigation foundation with your name and a small link set. Remove irrelevant mega-menu content.                                                                              |
+| Hero structure                   | [Hero section](https://uiarc.dev/components/blocks/hero-section)       | Use its layout and motion conventions. Replace all sample products, logos, metrics, and copy. Avoid a forced full-height hero on small phones.                                       |
+| Inquiry form                     | [Contact section](https://uiarc.dev/components/blocks/contact-section) | Use the form variant and a real server submission handler. Its demo simulates sending without `onSubmit`.                                                                            |
+| Final contact invitation         | [CTA section](https://uiarc.dev/components/blocks/cta-section)         | Repeat the same inquiry action after the work.                                                                                                                                       |
+| Secondary navigation and contact | [Site footer](https://uiarc.dev/components/blocks/site-footer)         | Link the three identities later without turning the page into a portal.                                                                                                              |
+| Optional gallery browsing        | [Carousel](https://uiarc.dev/components/carousel)                      | Provide visible controls and individual links. Never require swiping to discover a project.                                                                                          |
+| Before-and-after comparison      | [Image compare](https://uiarc.dev/components/image-compare)            | Candidate for an evidenced redesign. Preserve two readable images as a fallback.                                                                                                     |
+| Introductory type motion         | [Text reveal](https://uiarc.dev/components/text-reveal)                | Candidate for one brief introduction. Keep the semantic heading intact.                                                                                                              |
+| Signature Pro interaction        | [Arc Pro catalog](https://uiarc.dev/pro)                               | Evaluate the advertised cover flow, morph navigation, or scroll-story pieces after the concept is chosen. Their exact source, API, and mobile behavior remain implementation checks. |
 
 Pro access broadens the design choices. It is not a reason to add every effect. A Pro cover flow could be an optional visual preview above a normal selected-project list. A scroll story could explain one product workflow inside a case study. Neither should replace conventional content navigation.
 
@@ -36,14 +36,14 @@ Interpret fully animated as a coherent motion system across navigation, buttons,
 
 Use Arc's [motion tokens](https://uiarc.dev/docs/motion) as the shared timing vocabulary. The guide defines fast, standard, and introductory durations and requires interrupted and reduced-motion behavior. Reuse the system rather than inventing timings in each component.
 
-| Moment | Intended behavior | Reduced-motion alternative |
-| --- | --- | --- |
-| First visit | Brief name and project-media entrance, with readable content present immediately. | Static composition or brief opacity change. |
-| Navigation | Clear active state and a menu that opens predictably. | Immediate state change, with the same focus behavior. |
-| Project card | Gentle hover or focus response that makes the link obvious. | Stable card with a visible focus outline. |
-| Case-study sections | Small one-time reveal where it helps hierarchy. | Content fully visible from the start. |
-| Feature demo | Muted playback when visible and permitted. | Poster and explicit play control. |
-| Inquiry success | Confirmation after the server accepts the submission. | Immediate readable confirmation with an announced status. |
+| Moment              | Intended behavior                                                                 | Reduced-motion alternative                                |
+| ------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| First visit         | Brief name and project-media entrance, with readable content present immediately. | Static composition or brief opacity change.               |
+| Navigation          | Clear active state and a menu that opens predictably.                             | Immediate state change, with the same focus behavior.     |
+| Project card        | Gentle hover or focus response that makes the link obvious.                       | Stable card with a visible focus outline.                 |
+| Case-study sections | Small one-time reveal where it helps hierarchy.                                   | Content fully visible from the start.                     |
+| Feature demo        | Muted playback when visible and permitted.                                        | Poster and explicit play control.                         |
+| Inquiry success     | Confirmation after the server accepts the submission.                             | Immediate readable confirmation with an announced status. |
 
 Keep native scrolling. Avoid scroll locking, compulsory horizontal journeys, long preloaders, custom cursors as primary feedback, and sound on entry. Disable pointer-dependent effects for coarse pointers. Stop ambient work offscreen and in hidden tabs.
 

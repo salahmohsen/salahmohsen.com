@@ -1,0 +1,151 @@
+.group {
+  --avatar-size: 36px;
+  --dir: 1;
+  display: inline-flex;
+  height: var(--avatar-size);
+  align-items: center;
+  padding-left: 6px;
+}
+.group.sm {
+  --avatar-size: 28px;
+}
+.group.lg {
+  --avatar-size: 48px;
+}
+/* The fan and the neighbor ease follow the reading direction, so the stack grows from its start edge and never past it. */
+:global([dir='rtl']) .group {
+  --dir: -1;
+}
+/* Each slot is the avatar's visible width, so a slot that opens or closes moves the rest of the stack smoothly. */
+.slot {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: var(--avatar-size);
+  align-items: center;
+}
+/* One wrapper per person carries every hover move as a single translate, so the stack never changes size. */
+.lift {
+  --fan: 0px;
+  --aside: 0px;
+  --rise: 0px;
+  position: relative;
+  display: inline-flex;
+  margin-left: -6px;
+  border-radius: var(--radius-pill);
+  transform: translate(calc((var(--fan) + var(--aside)) * var(--dir)), var(--rise));
+  transition:
+    transform var(--duration-standard) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+.avatar,
+.overflow {
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+  transition: box-shadow var(--duration-fast) var(--ease-standard);
+}
+.overflow {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.count {
+  display: inline-block;
+}
+.overflow.sm {
+  width: 28px;
+  height: 28px;
+  font-size: 10px;
+}
+.overflow.md {
+  width: 36px;
+  height: 36px;
+}
+.overflow.lg {
+  width: 48px;
+  height: 48px;
+  font-size: var(--text-sm);
+}
+/* The name floats above the stack, outside the layout, so showing it never moves anything. */
+.tip {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--foreground);
+  color: var(--background);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: var(--leading-body);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 3px);
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+/* Pointing at the stack loosens its overlap from its start edge; the person under the pointer lifts with a crisp ring and names themselves, and their neighbors ease aside. */
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .lift {
+    --fan: calc(var(--index) * 4px);
+  }
+  .slot:hover {
+    z-index: 1;
+  }
+  .slot:hover .lift {
+    --rise: -2px;
+  }
+  .slot:hover ~ .slot .lift {
+    --aside: 3px;
+  }
+  .slot:has(~ .slot:hover) .lift {
+    --aside: -3px;
+  }
+  .slot:hover .avatar,
+  .slot:hover .overflow {
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+  .slot:hover .tip {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: 60ms;
+  }
+}
+/* Reduced motion keeps the stack still; the ring and name still answer the pointer. */
+@media (prefers-reduced-motion: reduce) {
+  .lift {
+    transform: none !important;
+    transition: none;
+  }
+  .tip {
+    transform: translate(-50%, 0);
+    transition: none;
+  }
+}
+/* A face or count that is a button keeps the look of the plain stack. */
+button.lift {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button.overflow {
+  border: 2px solid var(--surface);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+button.overflow:hover {
+  color: var(--foreground);
+}

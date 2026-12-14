@@ -1,0 +1,15 @@
+/* The wrapper only hears the events: its content lays out as if it were not there. */
+.target {
+  display: contents;
+}
+
+.anchor {
+  position: fixed;
+  overflow: hidden;
+  inline-size: 0;
+  block-size: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}

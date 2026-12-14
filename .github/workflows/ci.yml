@@ -1,0 +1,212 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A pull request cancels its older runs. On main each commit has its own group,
+# so a later merge never cancels an earlier run that a deploy waits on.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  # Pull requests that only change documentation skip the slow jobs. The gate
+  # fails open: any error, an empty list or 3000+ files means "run everything".
+  # A skipped job reports success, so a docs-only diff can never hide a code
+  # change; commit-quality (formatting of the docs) always runs. Pushes to main
+  # skip this job and always run everything.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          docs_only=false
+          if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)') \
+            && [ -n "$files" ] && [ "$(printf '%s\n' "$files" | wc -l)" -lt 3000 ]; then
+            # Documentation folders and top-level Markdown files only.
+            if ! printf '%s\n' "$files" | grep -qvE '^docs/|^[A-Za-z0-9_.-]+\.md$'; then
+              docs_only=true
+            fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only"
+
+  commit-quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          # Full history is only read for names (git diff --name-only); file
+          # contents come from the checked-out commit, so skip old blobs.
+          filter: blob:none
+      - uses: ./.github/actions/setup
+        with:
+          browsers: 'false'
+      - name: Exercise actual Git hooks in disposable repositories
+        run: pnpm test:commit-hooks
+      - name: Check changed committed files without fixing
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: pnpm check:commit-quality "$BASE_SHA"
+      - name: Check commit subjects
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          for commit in $(git rev-list --no-merges "$BASE_SHA..HEAD"); do
+            git log -1 --format=%B "$commit" > "$RUNNER_TEMP/message"
+            node scripts/check-commit-message.mjs "$RUNNER_TEMP/message"
+          done
+
+  # Reports what a pull request adds (dead code, duplication, complexity, added
+  # suppressions, weakened tests) as annotations and one sticky comment. The
+  # default new-only gate fails only on findings the pull request introduces.
+  fallow-audit:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          browsers: 'false'
+      - uses: fallow-rs/fallow@0300a5aee919a1627338fdffd55adc25b9c3e6b7 # v3.57.0
+        with:
+          command: audit
+          comment: true
+
+  checks:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: salahmohsen_ci
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:54329/salahmohsen_ci
+      PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup
+      - name: Audit dependencies
+        run: pnpm audit --audit-level moderate
+      - name: Environment matches .env.schema
+        run: pnpm exec varlock load
+      - name: Check types
+        run: pnpm typecheck
+      - name: Agent setup files
+        run: pnpm agents:doctor
+      - name: Lint
+        run: pnpm lint
+      - name: Architecture rules still fire
+        run: pnpm test:architecture
+      - name: Dead code and duplication
+        run: pnpm check:deadcode
+      - name: React Doctor
+        run: pnpm check:react
+      - name: Agent hooks report problems to every agent
+        run: pnpm test:agent-hooks
+      - name: Unit, DOM and browser tests
+        run: pnpm test:unit
+      - name: Apply migrations
+        run: pnpm db:migrate
+      - name: Integration tests
+        run: pnpm test:int --reporter=dot
+      - name: Build production application
+        run: pnpm build
+      - name: Start the built server and request its pages
+        run: |
+          pnpm start > srvx.log 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://localhost:3000/ && break
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://localhost:3000/
+          curl -fsS -o /dev/null http://localhost:3000/admin
+          curl -fsS http://localhost:3000/api/users/me | grep -q '"user"'
+      - name: Server log
+        if: failure()
+        run: cat srvx.log
+
+  e2e:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: salahmohsen_ci
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:54329/salahmohsen_ci
+      PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup
+      - name: Apply migrations
+        run: pnpm db:migrate
+      - name: End-to-end tests against the built application
+        run: pnpm test:e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report
+          retention-days: 7
+
+  docker:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build the production image Dokploy builds
+        run: docker build --tag salahmohsen:ci .

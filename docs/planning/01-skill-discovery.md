@@ -8,14 +8,14 @@ Use the skills already available locally for design, copy, accessibility, motion
 
 Popularity is a screening signal, not evidence that a skill is correct or safe. Install counts below are rounded snapshots from skills.sh. GitHub stars were checked independently through `https://api.github.com/repos/{owner}/{repo}`.
 
-| Skill and source | Observed installs | Repository stars | Role in this project |
-| --- | --- | --- | --- |
-| [frontend-design, Anthropic](https://skills.sh/anthropics/skills/frontend-design) | 1.1M | 187,273 | Develop a personal visual direction rather than assemble a generic component demo. A local frontend-design variant is available. |
-| [web-design-guidelines, Vercel](https://skills.sh/vercel-labs/agent-skills/web-design-guidelines) | 822.9K | 33,511 | Useful later for UI review. Local accessibility skills cover the planning stage. |
-| [vercel-react-best-practices, Vercel](https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices) | 869.3K | 33,511 | Guide server rendering and the scope of interactive client components during implementation. Already available. |
-| [copywriting, Corey Haines](https://skills.sh/coreyhaines31/marketingskills/copywriting) | 245.2K | 58,434 | Translate engineering work into a credible freelance offer. Already available and read for this research. |
-| [emil-design-eng, Emil Kowalski](https://skills.sh/emilkowalski/skills/emil-design-eng) | 416.1K | 53,400 | Optional addition for later interaction critique. Not needed to begin research because local motion skills exist. |
-| [payload, Payload maintainers](https://skills.sh/payloadcms/payload/payload) | 2.7K in CLI results | 45,658 | The strongest CMS-specific source. The CILAS copy was read. Its examples still need comparison with the installed v3 packages. |
+| Skill and source                                                                                              | Observed installs   | Repository stars | Role in this project                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [frontend-design, Anthropic](https://skills.sh/anthropics/skills/frontend-design)                             | 1.1M                | 187,273          | Develop a personal visual direction rather than assemble a generic component demo. A local frontend-design variant is available. |
+| [web-design-guidelines, Vercel](https://skills.sh/vercel-labs/agent-skills/web-design-guidelines)             | 822.9K              | 33,511           | Useful later for UI review. Local accessibility skills cover the planning stage.                                                 |
+| [vercel-react-best-practices, Vercel](https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices) | 869.3K              | 33,511           | Guide server rendering and the scope of interactive client components during implementation. Already available.                  |
+| [copywriting, Corey Haines](https://skills.sh/coreyhaines31/marketingskills/copywriting)                      | 245.2K              | 58,434           | Translate engineering work into a credible freelance offer. Already available and read for this research.                        |
+| [emil-design-eng, Emil Kowalski](https://skills.sh/emilkowalski/skills/emil-design-eng)                       | 416.1K              | 53,400           | Optional addition for later interaction critique. Not needed to begin research because local motion skills exist.                |
+| [payload, Payload maintainers](https://skills.sh/payloadcms/payload/payload)                                  | 2.7K in CLI results | 45,658           | The strongest CMS-specific source. The CILAS copy was read. Its examples still need comparison with the installed v3 packages.   |
 
 Optional installation commands, not executed:
 

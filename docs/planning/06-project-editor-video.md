@@ -6,22 +6,22 @@ Research date: 2026-11-04. This is an editorial and behavior specification. No s
 
 Use a `projects` collection with a structured summary and a Lexical body. Keep information needed by cards and metadata outside the rich-text document. Keep the case-study narrative inside it.
 
-| Project field | Purpose |
-| --- | --- |
-| Title and stable slug | Public identity and permanent project URL. |
-| Short summary | A plain-language problem and contribution statement for cards. |
-| Client and permission notes | Public client attribution and private publication approval. |
-| Engagement type | Freelance, employment, collaboration, or personal project. |
-| Role and collaborators | Distinguish your responsibilities from the team's work. |
-| Date or year | Place the work in context without inventing exact dates. |
-| Cover and optional preview clip | Selected-work presentation. |
-| Services and selected technologies | Small curated lists, not an imported dependency manifest. |
-| Outcomes | Verifiable results with source notes and publication permission. |
-| Live URL and optional repository URL | Only valid, publishable links. |
-| Featured order | Controlled homepage selection. |
-| Body | Lexical narrative containing the blocks below. |
-| SEO overrides | Title, description, and share image. |
-| Drafts and versions | Preview and publishing workflow. |
+| Project field                        | Purpose                                                          |
+| ------------------------------------ | ---------------------------------------------------------------- |
+| Title and stable slug                | Public identity and permanent project URL.                       |
+| Short summary                        | A plain-language problem and contribution statement for cards.   |
+| Client and permission notes          | Public client attribution and private publication approval.      |
+| Engagement type                      | Freelance, employment, collaboration, or personal project.       |
+| Role and collaborators               | Distinguish your responsibilities from the team's work.          |
+| Date or year                         | Place the work in context without inventing exact dates.         |
+| Cover and optional preview clip      | Selected-work presentation.                                      |
+| Services and selected technologies   | Small curated lists, not an imported dependency manifest.        |
+| Outcomes                             | Verifiable results with source notes and publication permission. |
+| Live URL and optional repository URL | Only valid, publishable links.                                   |
+| Featured order                       | Controlled homepage selection.                                   |
+| Body                                 | Lexical narrative containing the blocks below.                   |
+| SEO overrides                        | Title, description, and share image.                             |
+| Drafts and versions                  | Preview and publishing workflow.                                 |
 
 Private notes require field access rules. Hiding a field in the admin UI does not make it private through the API. Never include unpublished client notes in the public project response.
 
@@ -45,20 +45,20 @@ The frontend needs a matching converter keyed by the stable block slug. [Payload
 
 Use the stable slug `featureVideo` and a generated `FeatureVideoBlock` interface. Model the source as one selected provider with exactly one valid reference. Do not accept arbitrary embed HTML.
 
-| Field | Proposed rule |
-| --- | --- |
-| Feature title | Required, short, unique enough to label the playback controls. |
-| Explanation | Required plain-language account of the feature and why it matters. |
-| Provider | Required selection of `r2` or `stream`. |
-| Video asset | Required upload relationship for R2. Must reference a supported video MIME type. |
-| Stream asset | Required managed video relationship for Stream. Store the provider ID and readiness metadata, not raw iframe HTML. |
-| Poster | Required image relationship. Must represent the actual feature. |
-| Mobile source or framing | Optional dedicated clip or framing choice. Preserve legibility instead of shrinking an entire dashboard. |
-| Display aspect ratio | Controlled choice such as widescreen, portrait, or source ratio. Reserve the layout before playback. |
-| Playback mode | `autoplayWhenVisible` or `clickToPlay`. Default to autoplay when visible. |
-| Loop | Default true for short demonstrations, with a persistent pause control. |
-| Captions and text alternative | Caption track where speech or meaningful audio exists. Text description for information conveyed visually. |
-| Presentation | A small set such as plain, browser frame, or device frame. Frames are visual only. |
+| Field                         | Proposed rule                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Feature title                 | Required, short, unique enough to label the playback controls.                                                     |
+| Explanation                   | Required plain-language account of the feature and why it matters.                                                 |
+| Provider                      | Required selection of `r2` or `stream`.                                                                            |
+| Video asset                   | Required upload relationship for R2. Must reference a supported video MIME type.                                   |
+| Stream asset                  | Required managed video relationship for Stream. Store the provider ID and readiness metadata, not raw iframe HTML. |
+| Poster                        | Required image relationship. Must represent the actual feature.                                                    |
+| Mobile source or framing      | Optional dedicated clip or framing choice. Preserve legibility instead of shrinking an entire dashboard.           |
+| Display aspect ratio          | Controlled choice such as widescreen, portrait, or source ratio. Reserve the layout before playback.               |
+| Playback mode                 | `autoplayWhenVisible` or `clickToPlay`. Default to autoplay when visible.                                          |
+| Loop                          | Default true for short demonstrations, with a persistent pause control.                                            |
+| Captions and text alternative | Caption track where speech or meaningful audio exists. Text description for information conveyed visually.         |
+| Presentation                  | A small set such as plain, browser frame, or device frame. Frames are visual only.                                 |
 
 For the initial R2 path, require an optimized MP4 rendition and permit an optional WebM rendition. Store codec and media metadata outside the prose when known. Proposed editorial targets are 8 to 20 seconds and roughly 1 to 4 MB per short demo. These are starting budgets, not platform limits or measured guarantees.
 
@@ -82,10 +82,10 @@ Suggested player states are poster, ready, playing automatically, playing by use
 
 ## R2 and Stream
 
-| Choice | Strength | Work it leaves to this project | Recommendation |
-| --- | --- | --- | --- |
-| Optimized clips in R2 | Fits the existing storage direction and short native video clips. | Encode videos beforehand, generate posters, provide suitable renditions, and verify media headers and byte ranges. | First release for a small, curated demo library. |
-| Cloudflare Stream | Managed video processing and delivery with its own player and upload workflow. | Add asset ingestion, readiness checks, webhook verification, player integration, and billing review. | Use when longer recordings, many variants, or editorial convenience justify it. |
+| Choice                | Strength                                                                       | Work it leaves to this project                                                                                     | Recommendation                                                                  |
+| --------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Optimized clips in R2 | Fits the existing storage direction and short native video clips.              | Encode videos beforehand, generate posters, provide suitable renditions, and verify media headers and byte ranges. | First release for a small, curated demo library.                                |
+| Cloudflare Stream     | Managed video processing and delivery with its own player and upload workflow. | Add asset ingestion, readiness checks, webhook verification, player integration, and billing review.               | Use when longer recordings, many variants, or editorial convenience justify it. |
 
 R2 is object storage. Do not assume uploading a video creates adaptive renditions. Encoding happens outside the request-handling Worker for the R2 path. Validate a complete encode, upload, publish, and playback workflow on staging.
 

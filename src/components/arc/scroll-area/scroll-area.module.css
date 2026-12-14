@@ -1,0 +1,244 @@
+.root {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Native scrolling with the platform scrollbars hidden; the overlay bars below replace them. */
+.viewport {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  --fade-left: 0px;
+  --fade-right: 0px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.viewport::-webkit-scrollbar {
+  display: none;
+}
+/* Portal patch: the root clips its overflow, so the focus ring is drawn inside the viewport. */
+.root > .viewport:focus-visible {
+  --focus-outline-offset: -2px;
+}
+.root[data-orientation='vertical'] > .viewport {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+/* Portal patch: only a viewport that scrolls sideways keeps a sideways swipe; a vertical one passes it on to the scroller around it. */
+.root[data-orientation='horizontal'] > .viewport {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.root[data-orientation='both'] > .viewport {
+  overflow: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* Each fade is exactly as long as the content hidden past that edge, up to the fade size, so it grows in with the first pixels of scroll. */
+.viewport[data-fade='vertical'] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent
+  );
+}
+.viewport[data-fade='horizontal'] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-left),
+    #000 calc(100% - var(--fade-right)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-left),
+    #000 calc(100% - var(--fade-right)),
+    transparent
+  );
+}
+.viewport[data-fade='both'] {
+  -webkit-mask-image:
+    linear-gradient(
+      to bottom,
+      transparent,
+      #000 var(--fade-top),
+      #000 calc(100% - var(--fade-bottom)),
+      transparent
+    ),
+    linear-gradient(
+      to right,
+      transparent,
+      #000 var(--fade-left),
+      #000 calc(100% - var(--fade-right)),
+      transparent
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      to bottom,
+      transparent,
+      #000 var(--fade-top),
+      #000 calc(100% - var(--fade-bottom)),
+      transparent
+    ),
+    linear-gradient(
+      to right,
+      transparent,
+      #000 var(--fade-left),
+      #000 calc(100% - var(--fade-right)),
+      transparent
+    );
+  mask-composite: intersect;
+}
+
+/* Overlay scrollbars: a generous hit area around a thin pill that thickens under the pointer. */
+.track {
+  position: absolute;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  transition: opacity var(--duration-considered) var(--ease-standard);
+}
+.track[data-axis='y'] {
+  top: 3px;
+  /* Portal patch (phase 1b, L0): the vertical bar sits at the inline end, so it moves to the left in Arabic. */
+  inset-inline-end: var(--scroll-track-inset, 1px);
+  bottom: 3px;
+  width: 11px;
+}
+.track[data-axis='x'] {
+  right: 3px;
+  bottom: 1px;
+  left: 3px;
+  height: 11px;
+}
+.root[data-orientation='both'] > .track[data-axis='y'] {
+  bottom: 13px;
+}
+.root[data-orientation='both'] > .track[data-axis='x'] {
+  right: 13px;
+}
+.track[data-hidden] {
+  display: none;
+}
+
+.thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+.track[data-axis='y'] .thumb {
+  width: 100%;
+}
+.track[data-axis='x'] .thumb {
+  height: 100%;
+}
+/* Portal patch (phase 1c): the horizontal thumb starts at the right in RTL. */
+:global([dir='rtl']) .track[data-axis='x'] .thumb {
+  right: 0;
+  left: auto;
+}
+.thumb::after {
+  content: '';
+  position: absolute;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--foreground) 30%, transparent);
+  transition:
+    width var(--duration-fast) var(--ease-standard),
+    height var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.track[data-axis='y'] .thumb::after {
+  top: 0;
+  /* Portal patch (phase 1b, L0): inline end, as the track. The rail sets both insets to 0: its bar sits on the edge. */
+  inset-inline-end: var(--scroll-pill-inset, 3px);
+  bottom: 0;
+  width: 5px;
+}
+.track[data-axis='x'] .thumb::after {
+  right: 0;
+  bottom: 3px;
+  left: 0;
+  height: 5px;
+}
+
+/* Visible while scrolling, while the pointer is over the area, and always when asked. Appearing is quick; leaving lingers. */
+.root[data-scrolling] > .track,
+.root[data-dragging] > .track,
+.root[data-scrollbars='always'] > .track {
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: var(--duration-fast);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .root:hover > .track {
+    opacity: 1;
+    pointer-events: auto;
+    transition-duration: var(--duration-fast);
+  }
+  .track:hover .thumb::after,
+  .root[data-dragging] .thumb::after {
+    background: color-mix(in oklab, var(--foreground) 46%, transparent);
+  }
+  .track[data-axis='y']:hover .thumb::after,
+  .root[data-dragging='y'] .track[data-axis='y'] .thumb::after {
+    width: 7px;
+    /* Portal patch (phase 1b, L0): inline end, as the track. */
+    inset-inline-end: 2px;
+  }
+  .track[data-axis='x']:hover .thumb::after,
+  .root[data-dragging='x'] .track[data-axis='x'] .thumb::after {
+    height: 7px;
+    bottom: 2px;
+  }
+}
+
+/* Portal patch (phase 1b, L0): with more contrast on, the thumb is the full foreground colour (3:1 or more). The base, hover and drag selectors repeat, so this wins over each of them. */
+@media (prefers-contrast: more) {
+  .thumb::after,
+  .track:hover .thumb::after,
+  .root[data-dragging] .thumb::after,
+  .track[data-axis='y']:hover .thumb::after,
+  .root[data-dragging='y'] .track[data-axis='y'] .thumb::after {
+    background: var(--foreground);
+  }
+}
+
+/* Portal patch (phase 1b, L0): in forced colours the browser drops the mixed colour; a system colour keeps the thumb. */
+@media (forced-colors: active) {
+  .thumb::after,
+  .track:hover .thumb::after,
+  .root[data-dragging] .thumb::after,
+  .track[data-axis='y']:hover .thumb::after,
+  .root[data-dragging='y'] .track[data-axis='y'] .thumb::after {
+    background: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track,
+  .thumb::after {
+    transition: none;
+  }
+}

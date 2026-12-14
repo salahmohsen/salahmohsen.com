@@ -1,0 +1,526 @@
+# Operator taste
+
+Preferences of the operator for CILAS UI. Maintain this file with the Reconcile workflow in [SKILL.md](SKILL.md).
+
+"Operator decision" means a recorded decision without verbatim words. Text in quotation marks after `Evidence:` is the operator's own words, spelling kept, unless it is a UI label.
+
+Sources used below:
+
+- PR #110: https://github.com/salahmohsen/cilas/pull/110
+- PR #113: https://github.com/salahmohsen/cilas/pull/113
+- PR #144: https://github.com/salahmohsen/cilas/pull/144 (the Pigeon Tower redesign; the operator's decisions D1 to D4 of 2026-12-07)
+- "Arc study": a measured study of Arc's kanban, inbox and filter demos against our portal, 2026-12-04, ordered by the operator for PR #113.
+- "Public redesign brief": the operator-ordered redesign of the public site to the Laravel architectural theme, branch `feat/public-redesign-laravel-theme`, milestones M1 to M18 (2026-12, before its PR).
+
+Two looks share the code. The admin follows Arc (`src/components/admin/dashboard/arc-scope.css`). Every frontend page, the public site and the portal (`/tower`), shares the Laravel architectural skin in `src/app/(frontend)/skin.css`: warm stone grounds, monochrome ink, square surfaces, 2px controls and no resting shadows (T-028, T-047, T-048). The public site adds its frame layout inside `[data-site-frame]` (`src/components/site-frame.tsx`, `src/app/(frontend)/public-theme.css`), and the portal adds its shell and boards in `src/portal/theme/tokens.css`. The entries under "Arc surfaces and shapes" hold Arc's sizes and behavior for the portal; their colors, radii and shadows yield to the skin entries. Where two entries disagree, the entry whose scope names the surface wins.
+
+## Sizing and type
+
+### T-001: Arc compact scale, whole site
+
+- Rule: Text steps are 11px chips, 12px meta, 13px body and controls, 15px emphasis, 18px page and panel titles, on the whole site, public pages included, set once through foundation tokens.
+- Why: Arc's slightly smaller sizes feel better and more professional.
+- Evidence: "i like how sizes in in their ui is slightly smaller and feels more good and profissinal thak my portal features designs are lacking! i want my elemnts zises and font sizes align with arc defaults in the kanaban board example." (2026-12-04, PR #113). Operator decision on scope: the whole site, in `foundation.css` (2026-12-04, PR #113).
+- Scope: site-wide base tokens. Inside `[data-site-frame]` the public theme's `--pub-text-*` steps set the size (T-047).
+- Confidence: high
+- Status: live
+
+### T-002: Arabic is one text step larger
+
+- Rule: Arabic text is 1px larger at every step (body 14px, meta 13px, chips 12px, and so on) with the same control heights and spacing, set once by token overrides for Arabic.
+- Why: Inferred: Arabic reads smaller than Latin at the same size, and the layout must not change between English and Arabic.
+- Evidence: Operator decision: Arabic gets one step up with the same heights and spacing (2026-12-04, PR #113).
+- Scope: site-wide
+- Confidence: high
+- Status: live
+
+### T-003: Control heights
+
+- Rule: Toolbar and header controls are 32px high; a segmented control has a 40px track with 32px items.
+- Why: One compact size makes a bar read as one row.
+- Evidence: Operator size quote in T-001 and decision on control and segmented track heights (2026-12-04, PR #113).
+- Scope: site-wide
+- Confidence: high
+- Status: live
+
+### T-004: Touch targets stay large
+
+- Rule: On touch screens, every hit area is at least 44px, even where Arc stays at 32px, and text inputs use 16px text so iOS does not zoom.
+- Why: Compact looks must not cost touch accuracy.
+- Evidence: Operator decision on 44px touch hit areas (2026-12-04, PR #113). The 16px input detail is from the Arc study. "Placeholder in comment composer need to be shorter or with smaller font size to render in full in mobile screen" (2026-12-05, PR #115): the fix shortened the words and kept 16px.
+- Scope: site-wide
+- Confidence: high (44px), medium (16px inputs)
+- Status: live
+
+### T-005: Keep our radii
+
+- Rule: Adopting Arc sizes does not change our radius tokens.
+- Why: Inferred: the operator asked for Arc's sizes and fonts, not its shapes.
+- Evidence: Operator decision on the type scale: our radii stay (2026-12-04, PR #113).
+- Scope: site-wide
+- Confidence: high
+- Status: superseded
+- Superseded by: T-024
+
+## Cards and labels
+
+### T-006: Cards carry rich metadata with icons
+
+- Rule: A card shows its useful metadata on the card itself, composed with icons and small graphics, so that it can be scanned without opening it.
+- Why: Arc cards feel more informative.
+- Evidence: "check why the arc components feels has better infromativein it's their metadata about the card in the main card, with good compositioning the lelements with their usage of icons and graphics with well short and concice elemnts name" (2026-12-04, PR #113).
+- Scope: portal-wide
+- Confidence: high
+- Status: live
+
+### T-007: Card composition
+
+- Rule: Show a footer or extra row only when it has content, never cut the time or a chip, give a missing name a fallback, and use color only to carry a state or a kind that the text beside it also says.
+- Why: Inferred: empty space and cut text make a card harder to scan.
+- Evidence: Arc study, card findings (2026-12-04, PR #113). Kind colors on icons: the card notes quoted in T-030.
+- Scope: portal-wide
+- Confidence: medium
+- Status: live
+
+### T-008: Short, concise labels
+
+- Rule: Use the shortest clear label, one word where it works ("Preview", "Edit", "Course").
+- Why: Short names make a composition easy to read.
+- Evidence: "with well short and concice elemnts name" (2026-12-04, PR #113). Approved 2026-12-03: "Open in dashboard" becomes "Edit" (`تعديل`) (PR #110).
+- Scope: site-wide
+- Confidence: high
+- Status: live
+
+## Filters and headers
+
+### T-009: Direct filters
+
+- Rule: Each filter field is one visible control; two clicks apply a value (field, then value), the menu stays open for more, and each option shows a live count. How several values work is T-031.
+- Why: Direct filtering is better than a field picker behind one "Filter" button.
+- Evidence: "how their filters are better than our filter fields with thier filters offering more direct way for filtering" (2026-12-04, PR #113). Two clicks and counts: Arc study.
+- Scope: portal-wide
+- Confidence: high (direct), medium (click and count details)
+- Status: live
+
+### T-010: Compact one-row filter bar
+
+- Rule: Search, filters and the segmented control sit in one row with small text where the width allows, with no bordered filter box and no "No filters applied" line; the active state shows on the filter button and "Clear" shows only when a filter or a search is active. The look of the row is T-027.
+- Why: Less chrome above the work.
+- Evidence: "how the filter issues field well presented with it's small text and segment control" (2026-12-04, PR #113). Layout details: Arc study.
+- Scope: portal-wide
+- Confidence: high (small text, segmented control), medium (layout details)
+- Status: live
+
+### T-011: Share and discuss from the item
+
+- Rule: A record that people decide on has a place to discuss it. Where it opens in a panel, the panel header has "Copy link", an icon button (with a tooltip) beside the previous and next arrows, that opens that exact record for those who may see it. A page header has no copy or share button (T-025).
+- Why: An admin and a fellow must know which record they talk about before they confirm or change its status.
+- Evidence: "i think i need the share option too in the header but i wanted to be able to chate the applicant, maybe i'm admin i want to discuss with a fellow about certain applican if i confirm or i change it's status, so admin and fellow need a link so theiy can tell which we're talking about." (2026-12-04, PR #113). "keep link should be an icon only and move them to the application header instead for more clean ui" (2026-12-05, PR #115). The page header exception: the copy button quote in T-025 (2026-12-05).
+- Scope: portal-wide
+- Confidence: high (applicants), medium (other panels)
+- Status: live
+
+## Responsive
+
+### T-012: Boards behave like Arc's at every width
+
+- Rule: Board columns have a fixed width, never stack and never become tabs; in a narrow container (about 613px window and below) show one column with scroll snap; use container queries.
+- Why: The operator wants Arc's behavior on each screen size.
+- Evidence: "did you captured arc kanaban word how it behave on different screens, sm,md,lg,xl if not, do it and implement it in our kanaban?" (2026-12-04, PR #113). Values: Arc study, breakpoints.
+- Scope: portal-wide (boards and lists where it fits)
+- Confidence: high (follow Arc), medium (values)
+- Status: live
+
+### T-013: Detail panel width
+
+- Rule: A detail side panel is about 420px wide, and full width when the container is too narrow for it.
+- Why: The board stays visible beside the panel.
+- Evidence: Arc study, breakpoints; under the operator order quoted in T-012 (2026-12-04, PR #113).
+- Scope: portal-wide
+- Confidence: medium
+- Status: live
+
+### T-014: Check every breakpoint in both languages
+
+- Rule: Check UI changes in English and Arabic at 360, 390, 640, 768, 1024, 1280, 1536 and 1920px, and 1px around each breakpoint the component uses.
+- Why: Phone and desktop checks alone miss the widths between them.
+- Evidence: Operator order quoted in T-012; Addendum widths (2026-12-04, PR #113).
+- Scope: site-wide
+- Confidence: medium
+- Status: live
+
+## Item pages and panels
+
+### T-015: Divider under the item title
+
+- Rule: The item title block (`.itemTitle`) has a 1px `--border` divider below it, the same as the item bar.
+- Why: Inferred: the title and the content below it are separate regions.
+- Evidence: Operator addition, no verbatim quote recorded (2026-12-03, PR #110).
+- Scope: portal item pages
+- Confidence: high
+- Status: live
+
+### T-016: Details and History tabs, compact history
+
+- Rule: A details sidebar splits into `Details | History` tabs under the status summary, and History is a compact one-line list (day groups, time at the end).
+- Why: Inferred: history must not push the details out of view.
+- Evidence: Approved proposal (2026-12-03, PR #110).
+- Scope: portal details panels
+- Confidence: high
+- Status: live
+
+### T-017: Preview and Edit as a plain button group
+
+- Rule: Side-by-side actions are an Arc `ButtonGroup` with no menu; never hide a single action behind an arrow menu.
+- Why: Inferred: a menu with one item costs a click and hides the action.
+- Evidence: Approved proposal, the operator answered "agree" (2026-12-03, PR #110): `Preview` and `Edit`, replacing a split button.
+- Scope: portal-wide
+- Confidence: high
+- Status: live
+
+### T-018: The Details toggle is last in the bar
+
+- Rule: The panel toggle is the last control in the item bar, in logical order so that Arabic mirrors it.
+- Why: Inferred: it sits at the side where the panel opens.
+- Evidence: Approved proposal, the operator answered "yes" (2026-12-03, PR #110).
+- Scope: portal item bars
+- Confidence: high
+- Status: live
+
+## Building blocks
+
+### T-019: Arc first, then ui-sdk
+
+- Rule: Use the installed Arc component (do not install it again), then the free Arc registry, then an Arc-styled ui-sdk wrapper in `src/components/sdk/`, then a Radix primitive the repo already uses, then your own code.
+- Why: One look and one primitive family for each job.
+- Evidence: "for any component that is not included in free arc ... build it with vercel ui sdk" (2026-11-21, ADR `docs/adr/0012-ui-sdk-wrappers.md`).
+- Scope: site-wide
+- Confidence: high
+- Status: live
+
+### T-020: Arc ScrollArea for inner scrollers
+
+- Rule: Every inner region that scrolls (sidebar list, sheet, panel) uses the Arc `ScrollArea`; the page itself scrolls natively.
+- Why: Inferred: inner scrollbars must look like part of the design.
+- Evidence: "start ScrollArea component in any inner screen that will have scroller.. example for this: the space sidebar" (2026-11-21).
+- Scope: portal-wide
+- Confidence: high
+- Status: live
+
+## Arabic
+
+### T-021: Arabic is right to left with Arabic-Indic digits
+
+- Rule: Arabic screens mirror with logical properties and show counts and dates with Arabic-Indic digits.
+- Why: Inferred: Arabic readers must get a native screen, not a translated English one.
+- Evidence: Approved earlier choice, listed by the operator's brief (2026-12-04, PR #113). No verbatim quote recorded. Code: `src/lib/digits.ts`.
+- Scope: site-wide
+- Confidence: high
+- Status: live
+
+## Process
+
+### T-022: UI first, with real-looking data
+
+- Rule: For a new screen, build the UI first with rich, long, real-looking examples in English and Arabic, and agree on it before the API; demo data follows real courses, articles and publications.
+- Why: Short placeholder data does not show the flow or the features.
+- Evidence: "we should start with ui first with real examples and don't start api until we agree on ui" (2026-12-03, PR #113). "i want in my mac database a real examples inspired from real courses / articles / publications instead of short ones to show case the flow and all features" (2026-12-03, PR #110).
+- Scope: site-wide
+- Confidence: high
+- Status: live
+
+### T-023: Extract the reference's behaviors before rebuilding
+
+- Rule: When the operator names a reference design, study its look and behavior closely in a browser and record each behavior before you build; never copy Arc Pro source.
+- Why: The operator wants all that makes the reference better, not only its look.
+- Evidence: "you must use browser-agent to analyze the style and study the ux and ux deeply to captura all aspects that makes it much better than your way of design." (2026-12-04, PR #113). "make sure to extract every behavior from arc as we need to build it again with vercel ui sdk" (2026-12-03, PR #113).
+- Scope: site-wide
+- Confidence: high
+- Status: live
+
+## Arc surfaces and shapes
+
+### T-024: Arc radii through the tokens
+
+- Rule: The radius tokens hold Arc's values (inner 5px, control 8px, surface 12px, panel 14px; board card 10px) in the admin; chips and badges are rounded rectangles, not pills; only avatars, dots and count badges are round.
+- Why: The operator wants Arc's roundness, not ours.
+- Evidence: "the kanaban roundness variant also we need to copy it [Arc chip] this ours [our chip] extract all roundness tokens from kanaban component" (2026-12-04, PR #113).
+- Scope: admin only (`arc-scope.css`). The public site and the portal take the skin's radii (T-048).
+- Confidence: high
+- Status: live
+- Supersedes: T-005
+
+### T-028: One color system per look, contrast kept
+
+- Rule: Every color token keeps its name and is set only in the token files. In the admin it holds Arc's value in light and dark; on the public site and in the portal it holds the skin's warm stone value (`skin.css`), the shell behind the sidebar included. Where a value fails WCAG AA, keep the passing one. One exception: the rest border of a text field (`--field-border`) is the hairline, although it is under 3:1; `prefers-contrast: more` lifts it to `--border-strong`. A focused field, an open combobox or select, and a picker under the pointer keep a strong border (`--border-strong` or darker, 3:1 or more). Under `prefers-contrast: more` every rule and border takes `--border-strong`. Separators, handles and calendar lines keep `--border-strong` as it was.
+- Why: The operator wants the same colors as Arc.
+- Evidence: "change our dark app background, the one that has the portal sidebar, to match the kanban background color, actually match all colors system" (2026-12-04, PR #113). "also make sure all my form inputs border match arc on both light and dark screen" (2026-12-05, PR #123). Operator decision: match Arc at rest only, focus and open stay strong, radius stays 8px (2026-12-06, PR #123). D3-A, warm stone tokens in the portal with the hairline field border at rest and `--border-strong` on focus, open and more contrast: approved, "agree" (2026-12-07, PR #144).
+- Scope: admin (Arc), and the public site and the portal (the skin). The public site's own ink and grounds are T-047.
+- Confidence: high (one token set per look, hairline field border at rest, strong focus), medium (the AA exceptions)
+- Status: live
+
+### T-029: Quiet borders, one small shadow
+
+- Rule: A surface is parted by a 1px hairline border, and its border darkens under the pointer. In the admin a resting card adds only `--shadow-resting` and a dragged or floating thing takes `--shadow-floating`. On the public site and in the portal nothing casts a shadow at rest (T-048): only a board card while it is dragged takes `--shadow-drag`, and the phone bar keeps its own edge (T-046).
+- Why: The operator wants Arc's shadows and border color.
+- Evidence: "check also how the kanaban header is designed [column header screenshot] and the design colors of arc and shadows and border color. i wanna copy that also" (2026-12-04, PR #113). Values: Arc study. D4-B, the portal takes the public site's shapes and shadows: "i want this to match public feel and look" (2026-12-07, PR #144).
+- Scope: hairlines everywhere; Arc's shadows in the admin; the drag shadow only on the public site and in the portal.
+- Confidence: high (copy Arc), medium (values)
+- Status: live
+
+## Portal pages and boards
+
+### T-025: One header on every Pigeon Tower page
+
+- Rule: Every tower page uses `PortalPageHeader`: a path "Pigeon Tower > Section > Item" whose current crumb is the page's one `h1`, a muted count and at most one primary action (32px, `--radius-control`, weight 400), then the page's toolbar, closed by one `--border-subtle` hairline. No large page title. No copy or share button in the header: the address bar already does that. On a phone the path is short (T-044).
+- Why: The operator prefers Arc's board header on every page, and a copy button there has no real value.
+- Evidence: "kanaban header [Arc] still feels better than ours [Applicants], analyse the styling of the toolbar of arc and how it's different and copy it into our integration. also migrate portal pages titles like inbox, applicants, articles, courses to the exact same breadcrump pattern and styling in the kanaban. you must use browser-agent to extract the styling" (2026-12-04, PR #113). "there is a copy button in many portal screen in it's header, it should be removed. it doesn't has a real value." (2026-12-05, mobile shell).
+- Scope: portal-wide
+- Confidence: high
+- Status: live
+
+### T-026: List group headings are body size
+
+- Rule: The heading of a group in a list is 13px, weight 500, with tabular figures.
+- Why: Inferred: with no large page title (T-025), an 18px group heading would be louder than the page's own name.
+- Evidence: Builder's choice when Addendum 2 removed the page titles; not yet confirmed by the operator (2026-12-04, PR #113).
+- Scope: portal lists
+- Confidence: low
+- Status: live
+
+### T-027: One toolbar style
+
+- Rule: Every portal filter bar looks the same: search with a leading icon and a `/` keycap (`--border` at rest, `--foreground` under the pointer), filter buttons with an icon and a label, no chevron, weight 400, and the segmented control at the end.
+- Why: The operator found Arc's toolbar better than ours.
+- Evidence: The toolbar words in T-025 (2026-12-04, PR #113). Values: Arc study.
+- Scope: portal-wide
+- Confidence: high
+- Status: live
+
+### T-030: Board column and card composition
+
+- Rule: A column header is a status icon, a name (500) and a muted count, with "+" only where adding makes sense. A card is: a kind icon in its color, a short muted number and time, an avatar at the end; the name as title; tinted chips with a small colored icon. Real data only. Columns never get narrower than 264px; only a phone window (613px or less) shows one column with snap. A status or action in a card footer wraps to a second line and is never cut.
+- Why: The operator wants Arc's header and card composition.
+- Evidence: The column header words in T-029 and the chip words in T-024 (2026-12-04, PR #113). Composition: Arc study.
+- Scope: portal boards
+- Confidence: high (copy Arc), medium (composition details)
+- Status: live
+
+### T-031: Multi-select filters with a count
+
+- Rule: A filter holds several values (checkbox rows, menu stays open; any of them within one filter, all filters together). With one value the button names it; with more it shows their number in place of its icon. One "Clear" drops the filters and the search. Every value is in the address. An empty result keeps the columns and says so once with "Clear filters". A field that can hold one value only (a board's cycle) stays a single choice.
+- Why: The operator wants Arc's filter behavior.
+- Evidence: "check how the kanban items animate on activating filters and how filters show a number instead of selected text, and how filters can select multiple. also check how it uses icons" (2026-12-04, PR #113).
+- Scope: portal-wide
+- Confidence: high (multi-select, count), medium (details)
+- Status: live
+
+### T-032: Cards glide on a filter pick
+
+- Rule: A filter pick or Clear moves the cards that stay to their new places in about 0.6s, with no overshoot and no stagger; typing in the search does not animate; reduced motion turns it off.
+- Why: The operator wants Arc's motion on filtering.
+- Evidence: The words in T-031 (2026-12-04, PR #113). Timing: Arc study.
+- Scope: portal boards
+- Confidence: high (animate), medium (values)
+- Status: live
+
+### T-033: Icons mark fields and facts
+
+- Rule: Icons are Lucide with a 1.75 stroke: 16px in toolbars and menus, 12 to 14px on cards, each beside a word that says the same.
+- Why: The operator wants Arc's use of icons.
+- Evidence: "also check how it uses icons" (2026-12-04, PR #113). Sizes: Arc study.
+- Scope: portal-wide
+- Confidence: high (use icons), medium (sizes)
+- Status: live
+
+### T-036: One comment look across the portal
+
+- Rule: Every discussion (space threads, the applicant panel) uses the same comment thread: one level of replies, buttons inside the field, the six reactions with their icons, names and @mentions that open the person's card. A thread adds only what its place needs, such as who can read it. Its placeholder shows in full on a 360px phone. Here that was done with shorter words ("Write a comment") at the 16px touch size, and a hint like "@mention" goes elsewhere.
+- Why: The operator wants the applicant discussion to look and work like space comments, reactions included.
+- Evidence: "check comments in space and make discussion in applicant sidebar follow the same comments ui in spaces" and, on the proposal, "agree but add reactions too" (2026-12-05, PR #115). "Placeholder in comment composer need to be shorter or with smaller font size to render in full in mobile screen" (2026-12-05, PR #115): the operator allowed either way.
+- Scope: portal-wide
+- Confidence: high (one comment look, reactions, placeholder in full at 360px), low (shorter words over smaller type)
+- Status: live
+
+### T-037: Panel stepping is arrows in the header
+
+- Rule: An item panel that steps through a list shows previous and next arrow buttons in its header, beside Copy link, with no visible "n of m". Screen readers still hear the position. The title truncates before the controls wrap, and the row mirrors in Arabic.
+- Why: The operator wants a cleaner panel.
+- Evidence: "i think we need to remove 1 of 1 and just keep the arrow buttons, and keep link should be an icon only and move them to the application header instead for more clean ui" (2026-12-05, PR #115).
+- Scope: portal panels
+- Confidence: high
+- Status: live
+
+### T-038: Emails fit a phone without the stylesheet
+
+- Rule: An email's inline styles are the phone layout: small side padding (8px frame, 20px panel) and a 24px title, so a long course name does not wrap a word or two per line. Wider screens get the desktop spacing and title size from a min-width rule. A mail app that drops the stylesheet still shows a comfortable phone layout, and a desktop client without it shows the same layout at 640px.
+- Why: The operator saw a course acceptance email on an iPhone (Gmail app) with wide side padding and a heading that wrapped one or two words per line.
+- Evidence: "Emails need better padding to render better on mobile screen" (2026-12-05, PR #115).
+- Scope: every email (transactional, newsletter, space)
+- Confidence: high (better phone padding), low (24px title, exact values)
+- Status: live
+
+## Sidebar
+
+### T-034: The folded rail is filled and centred
+
+- Rule: The page card starts at the sidebar's edge, so the sidebar's own padding is the only gap and each folded item sits in the middle of the room beside the card. The nav list runs down to the account row; a part hidden by the fold holds no room.
+- Why: The operator wants the folded icons to use the whole sidebar, centred.
+- Evidence: "When portal sidebar is closed the spaces icons doesn't reach the end of the sidebar, this should be fixed" and "The sidebar itself when opened has a small space after the scroll bar and before the portal card, this small space need to be removed so the sidebar items when it's closed is centered right in the available space" (2026-12-05, sidebar rail fixes). "i wanna keep the current space icons reach the end but without the flickers when the sidebar closes." (2026-12-05, PR #118).
+- Scope: portal sidebar, and any rail beside a content card
+- Confidence: high
+- Status: live
+
+### T-035: The sidebar account trigger is Arc's
+
+- Rule: The account trigger is a row as wide as the nav rows, 44px high: the area menu's corners (`--radius-control`), a 28px avatar, the name over the email, an up-down chevron at the end. Folded, it is a 40 by 44 button with the avatar alone, in the icon column.
+- Why: The operator wants it the same as the account trigger on Arc's product listing screen.
+- Evidence: "the user menu trigger is not right, check how it's rendered in product arc page and fix it to be the same, icon and filling the sidebar should be fixed" (2026-12-05, sidebar rail fixes). Sizes: measured on https://uiarc.dev/components/screens/product-listing.
+- Scope: portal sidebar
+- Confidence: high (same as Arc, full width, icon), medium (sizes)
+- Status: live
+
+### T-039: Nothing jumps when a motion ends
+
+- Rule: While a panel folds or opens, everything that changes place or size moves with it, from the same progress. When it comes to rest, no row, card or heading steps to a new place.
+- Why: A step after the motion reads as a flicker.
+- Evidence: "i want it smooth as possible including the current next session sidebar tile animation to bottom" (2026-12-05, PR #118).
+- Scope: site-wide
+- Confidence: high (sidebar), medium (other motion)
+- Status: live
+
+### T-040: Marks fit inside their calendar item
+
+- Rule: A mark on a calendar item (icon, word) stays inside the item in every view, size and direction. When room runs out, the mark shrinks or loses its word; it never spills over the edge or crushes the title.
+- Why: Inferred: a spilling icon reads as broken.
+- Evidence: "Calendar images shows icons that doesn't fit the calendar item and the notes doesn't need a box" (2026-12-06, PR #121).
+- Scope: every calendar, and any mark on a small tile
+- Confidence: high (icons fit), low (what gives way first)
+- Status: live
+
+### T-041: A note has no box
+
+- Rule: An info or warning note inside a page is plain text with a leading icon: no border, no fill. Its action sits beside it.
+- Why: Inferred: the box adds weight the sentence does not need.
+- Evidence: "Calendar images shows icons that doesn't fit the calendar item and the notes doesn't need a box" (2026-12-06, PR #121).
+- Scope: notes and banners inside a page; not toasts, dialogs or cards
+- Confidence: high (no box), low (which notes it covers)
+- Status: live
+
+### T-042: Undo-like item actions are holds at the bottom, under delete
+
+- Rule: An action that takes something back on an open item (withdraw a change) sits with the panel's bottom actions, under "Hold to delete", as a hold button with the same confirmation dialog, not at the top.
+- Why: Inferred: it belongs with the item's other actions and needs the same guard.
+- Evidence: "Fellow opens a waiting session drawer, I think we should move with draw this change to the action buttons at the bottom maybe under hold to delete, another hold to withdraw with same confirmation dialog" (2026-12-06, PR #121).
+- Scope: item drawers and panels, and other places that withdraw one item's change
+- Confidence: high (a hold button with the same dialog, at the bottom), medium (under delete: "maybe"), low (other undo-like actions and places)
+- Status: live
+
+## Phone shell
+
+### T-043: The current bottom bar item shows by colour, not a background
+
+- Rule: In the phone bottom bar the current item takes the foreground colour (white in dark mode) and medium weight. It has no background, pill or other shape behind it.
+- Why: Inferred: a filled shape is louder than the place it marks.
+- Evidence: "for the portal navbar in moibile. selected item should be in a different color white if dark mode activated for example.. not a background color." (2026-12-05, mobile shell). Medium weight: operator decision (2026-12-05).
+- Scope: the portal's phone bottom bar
+- Confidence: high
+- Status: superseded
+- Superseded by: T-046
+
+### T-044: No logo header on phones, a short path instead
+
+- Rule: A phone shows no logo header in the portal. The page header carries a short path: "Section › Title" below a section, with the section as the way back, and the title alone elsewhere. A long title is cut at its end. The portal's root name does not show in the path. The header is one 36px row with no count, and its actions are 32px icon buttons with a 44px hit area under a finger. The toolbar row stays.
+- Why: The logo header takes space that it should not take.
+- Evidence: "also on mobile screen, the whole header that has the logo should be removed it take space that shouldn't take. i think we should use breadcrumb like desktop instead." (2026-12-05, mobile shell). "Section › Title" with the title cut at the end: operator decision (2026-12-05). "remove the header completely from mobile screen as it take a lot of space -> i mean inbox title and header like it.. or convert it to a very narrow height breadcrumb" (2026-12-06, PR #128). The 36px height, the 32px actions and the hit area: master decision on the narrow breadcrumb (2026-12-06).
+- Scope: portal-wide, phones
+- Confidence: high (a narrow breadcrumb, no count), medium (36px, 32px actions)
+- Status: live
+
+### T-045: Our own glass bottom bar that gets out of the way
+
+- Rule: The phone bottom bar is our own build on a blur surface. It shrinks and hides its labels on scroll down and grows on scroll up, with a spring that does not overshoot (instant under reduced motion), mirrors in Arabic, and is made of links with `aria-current` (current item: T-046), and it floats above the page edge, not docked (T-046). It hides while an Inbox item is open. A search slot comes only with the command bar. Never copy Arc Pro source (T-023).
+- Why: Inferred: the operator likes Arc's glass tab bar, which gives the page more room while reading.
+- Evidence: "after analysing the arc glass tab bar rebuild it yourself. you may use ui sdk if it will help" (2026-12-05, mobile shell). Behavior: operator decisions (2026-12-05).
+- Scope: the portal's phone bottom bar
+- Confidence: high
+- Status: live
+
+### T-046: The phone bar floats like Arc's glass bar, and the selected item has Arc's moving pill
+
+- Rule: The phone bottom bar floats on the content as a glass pill, 22px above the bottom edge (8px above the home indicator when that is higher) and centred, and matches Arc's glass tab bar 100% in the numbers measured on its rendered demo: size, radius, glass, edge shadows, icon, label, spring and timing. It stays our own code, never copied from Arc Pro (T-023, T-045). The selected item has Arc's moving pill behind it, a slot wide, that springs to the next item, mirrors in Arabic, and jumps under reduced motion. The pill and the bar are not fully round: 16px and 20px, so a label stays inside the pill. A glass value that breaks 4.5:1 for text keeps the closest passing value. The pill has a 1px edge with 3:1 against the glass, and the current label is weight 500 while the others are 400. Inferred: Arc's pill has neither, and its contrast against the glass is 1.2:1 in light and 1.5:1 in dark (WCAG 1.4.1, 1.4.11). The glass is tinted the skin's warm stone and edged by a crisp 1px hairline; its floating shadow (`--portal-bar-edge`) is the one exception to zero resting shadows (T-048).
+- Why: The operator reviewed the docked bar and found it unlike Arc's.
+- Evidence: "your work doesn't match arc glass bottom bar, it should float on the content like it and it should match arc glass bottom bar 100% you may need to study it more" (2026-12-06, PR #128). Selected item as Arc's moving background shape: operator decision (2026-12-06). "when calendar selected, it's text seems a bit out of the rounded background, we may reduce the whole rounding of the bar so when we choose any element the roundness of the background feel render right with the icon and it's text inside" (2026-12-06). D1-A, warm stone glass with a hairline edge, the shadow kept as the one exception: approved, "agree" (2026-12-07, PR #144).
+- Scope: the portal's phone bottom bar
+- Confidence: high (floats like Arc, moving pill, reduced rounding), medium (the measured numbers: the operator never stated them, they come from the Arc study)
+- Status: live
+- Supersedes: T-043
+
+## Public site
+
+### T-047: Frontend pages are a quiet monochrome ground
+
+- Rule: The ground is `#fdfdfc` (light) and `#0a0a09` (dark), raised surfaces are `#ffffff` and `#111110`, and the chrome (text, rules, controls, primary actions, the current nav row, the focus ring) is monochrome ink `#21201c` / `#eeeeec`. Vermilion (`--brand`, `--danger`) is only for errors and danger, unread dots and the calendar's "now". Other color comes only from content: covers, the risograph inks of the offerings and the calendar's kinds. Set it once in `skin.css`; the public site's `--pub-*` tokens alias it.
+- Why: Inferred: a quiet, warm-neutral frame lets the covers and the illustrations carry the color, as in the Laravel reference.
+- Evidence: Public redesign brief; no verbatim quote recorded. D2-A, the same monochrome ink chrome in the portal with vermilion kept for danger, unread dots and the calendar's "now": approved, "agree" (2026-12-07, PR #144).
+- Scope: every frontend page: the public site and the portal (`/tower`). The admin keeps Arc (T-028).
+- Confidence: high (monochrome chrome, vermilion only for danger, unread and "now"), medium (the exact values)
+- Status: live
+
+### T-048: Frontend shapes are architectural, with no resting shadows
+
+- Rule: Structural surfaces, sections, cards and covers have 0px corners (`--radius-surface`); controls, inputs, popovers, menus, chips and toasts have 2px (`--radius-control`, `--radius-inner`, `--radius-panel`); only avatars, dots and counts are round (`--radius-pill`, 9999px). Nothing casts a shadow at rest: hairline rules and the raised surface color do the parting. Covers stay rimless (PR #139). The exceptions are a board card while it is dragged (`--shadow-drag`, T-029) and the phone bar (T-046).
+- Why: Inferred: square edges and rules read as drawn architecture, not floating app cards. For the portal: the operator wants it to match the public site.
+- Evidence: Public redesign brief; no verbatim quote recorded. D4-B: "i want this to match public feel and look" (2026-12-07, PR #144).
+- Scope: every frontend page: the public site and the portal (`/tower`). The admin keeps Arc's radii and shadows (T-024, T-029).
+- Confidence: high (match the public site in the portal, no resting shadows), medium (the exact values)
+- Status: live
+
+### T-049: The serif is for reading titles and the brand
+
+- Rule: The serif (Playfair Display, Amiri in Arabic) is only for a detail page's title, literary accents in running text, the navbar wordmark and the home hero. Directory, utility, sign-in and Apply headers are sans at weight 500. An application form's title (`.pub-apply-title`) is sans even though the page follows the course page's layout (T-050).
+- Why: Inferred: the serif marks a work to read; a list, a form or a tool page is navigation.
+- Evidence: Public redesign brief; directory titles moved to sans in commit `ce90e542`. Operator decision in the design review of 2026-12-07: Apply form headings are sans, not serif. No verbatim quote recorded.
+- Scope: public site
+- Confidence: high
+- Status: live
+
+### T-050: Public detail pages use a dashed-rail split
+
+- Rule: A detail page (course, article, event, person, Bridge year, an application) puts its content in two thirds beside a sticky rail parted by a dashed rule; on a phone the rail's key facts come before the content.
+- Why: Inferred: the facts stay in view while the reader reads, as in the Laravel reference.
+- Evidence: Public redesign brief, milestones for course, article, profile, Bridge and Apply pages. No verbatim quote recorded.
+- Scope: public detail pages
+- Confidence: medium
+- Status: live
+
+### T-051: Public system screens and notices stay quiet
+
+- Rule: Sign-in, sign-up and the 404 and error pages are a 1:1 split by a hairline. Every one of them (sign in, forgot, reset, welcome, 404, error) centers its content column in the start half beside `pigeons-tower.jpg` as a full-bleed cover anchored to the painting's right edge (where the tower stands, in both directions), in full color with no blend. The 404's band of four links puts its middle divider on the split's hairline. The announcement bar is a quiet dark band (`#111110`) with no color fill. Toasts and empty notices may carry a small home-illustration or risograph accent, never a colored box.
+- Why: Inferred: the site's own drawings carry the brand on the screens that have little content of their own.
+- Evidence: Public redesign brief (auth and system states, notification panel and announcement bar milestones). Operator decisions in the design review of 2026-12-07: centered sign-in form and the pigeon tower cover, then the same cover on the 404 and error pages. No verbatim quote recorded.
+- Scope: public site
+- Confidence: medium
+- Status: live
+
+## Changelog
+
+- 2026-12-04: Seeded T-001 to T-023 from operator notes and the Arc study (PR #110, PR #113).
+- 2026-12-04: T-001 refine. Scale scope widened from the portal to the whole site. T-002 new (Arabic step). T-005 new (radii stay).
+- 2026-12-04: T-008 reinforce. Concise-labels note matches the earlier "Edit" rename.
+- 2026-12-04: T-005 superseded by T-024 (Arc radii). T-025, T-027 new (one page header, one toolbar). T-028, T-029 new (Arc colors, borders, shadows). T-030 to T-033 new (column and card, multi-select filters, card motion, icons). T-007, T-009, T-010 refine. T-026 new at low confidence (list group heading), to be confirmed.
+- 2026-12-05: T-034, T-035 new (filled and centred folded rail, Arc account row).
+- 2026-12-05: T-011 refine (Copy link is an icon in the panel header). T-036 new (one comment look, with reactions). T-037 new (arrows in the panel header, no "n of m") (PR #115).
+- 2026-12-05: T-004 evidence (the placeholder fix kept 16px inputs, still medium). T-036 refine (placeholder in full at 360px) (PR #115).
+- 2026-12-05: T-038 new (emails fit a phone without the stylesheet) (PR #115).
+- 2026-12-05: T-034 reinforce (no flicker on close). T-039 new (nothing jumps when a motion ends) (PR #118).
+- 2026-12-06: T-040 to T-042 new (marks fit their calendar item, notes have no box, withdraw is a hold under delete) (PR #121).
+- 2026-12-06: T-028 refine (text field rest border takes Arc's value through `--field-border`; focus and open states stay strong) (PR #123).
+- 2026-12-06: T-025 refine (no copy or share button in a page header, no brand mark on phones). T-011 refine (Copy link is for panels). T-043 to T-045 new (bar selection by colour, no phone logo header and a short path, own glass bottom bar). Operator notes of 2026-12-05, mobile shell.
+- 2026-12-06: T-043 superseded by T-046 (selected item is Arc's moving pill; the phone bar floats like Arc's glass bar, 100% match, built from our code). T-045 refine (floats, not docked) (PR #128).
+- 2026-12-06: T-046 refine (confidence split; the pill edge and the label weight are inferred contrast fixes, not Arc's) (PR #128).
+- 2026-12-06: T-044 refine (below 600px the page header is one 36px path row; the operator asked for a narrow breadcrumb or no header) (PR #128).
+- 2026-12-07: T-001, T-024, T-028, T-029 refine (scope named: portal and admin follow Arc; the public site inside `[data-site-frame]` follows its own theme). T-047 to T-051 new at medium (public ground and chrome, square shapes with no shadows, serif only for reading titles, dashed-rail detail split, quiet system screens) (public redesign brief).
+- 2026-12-07: T-049 reinforce to high (Apply form titles are sans). T-051 refine (sign-in steps center the form beside the full-bleed pigeon tower cover; 404 and error keep the studio drawing). Operator design review of 2026-12-07.
+- 2026-12-07: T-051 refine (404 and error pages use the same centered split and pigeon tower cover as the sign-in steps). Operator follow-up.
+- 2026-12-08: T-046, T-028, T-029 refine; T-047, T-048 refine (scope widened from `[data-site-frame]` to every frontend page); T-024 refine (scope narrowed to the admin). T-025, T-035 refine (radii named by token, not Arc's pixels). The portal takes the shared Laravel skin (`skin.css`): warm stone glass bar with a hairline edge (D1-A), monochrome ink chrome (D2-A), warm stone tokens with the hairline field border at rest (D3-A), the public site's shapes and no resting shadows (D4-B) (PR #144).

@@ -1,0 +1,13 @@
+import { createFileRoute } from '@tanstack/react-router'
+
+import { get{{pascalCase name}}, {{pascalCase name}}Page } from '@/modules/{{kebabCase name}}'
+
+export const Route = createFileRoute('/_frontend/{{kebabCase name}}')({
+  loader: () => get{{pascalCase name}}(),
+  component: {{pascalCase name}}Route,
+  head: () => ({ meta: [{ title: '{{sentenceCase name}}' }] }),
+})
+
+function {{pascalCase name}}Route() {
+  return <{{pascalCase name}}Page items={Route.useLoaderData()} />
+}

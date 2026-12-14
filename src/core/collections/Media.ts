@@ -1,0 +1,17 @@
+import { createFolderField, createTagField, type CollectionConfig } from 'payload'
+
+import { publicReadAccess } from '../server/access'
+import { Folders } from './Folders'
+import { Tags } from './Tags'
+
+export const Media = {
+  slug: 'media',
+  access: publicReadAccess,
+  admin: { group: 'System' },
+  fields: [
+    { name: 'alt', type: 'text', required: true },
+    createFolderField({ relationTo: Folders.slug }),
+    createTagField({ relationTo: Tags.slug }),
+  ],
+  upload: true,
+} satisfies CollectionConfig
