@@ -21,7 +21,10 @@
 
 # env files
 .env
-.env*.local
+.env.*
+!.env.example
+!.env.schema
+.dev.vars
 
 # typescript
 *.tsbuildinfo
@@ -32,6 +35,14 @@
 # misc
 .DS_Store
 *.pem
+.wrangler/
+.vercel/
+*.sql
+*.db
+*.sqlite*
+srvx.log
+.claude/settings.local.json
+settings.local.json
 
 # debug
 npm-debug.log*

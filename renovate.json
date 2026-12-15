@@ -3,6 +3,10 @@
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":semanticCommits"],
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
+  "vulnerabilityAlerts": {
+    "groupName": "security",
+    "commitMessageSuffix": ""
+  },
   "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
   "packageRules": [
     {

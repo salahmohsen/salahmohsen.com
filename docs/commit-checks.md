@@ -35,13 +35,19 @@ request the same way.
 
 ## Pre-push check
 
-`git push` runs a second Lefthook hook, `pre-push`, in about 5 seconds. It takes every
-file this branch changes against `origin/main` (the same view CI uses) and runs
-`oxlint` and `oxfmt --check` on them. If the change includes TypeScript or JSON it
-also runs `tsgo --noEmit` for the whole project. It never fixes files, so a pushed
-commit is exactly what you committed. It catches the errors that otherwise cost a
-CI round trip. Skip it once with `LEFTHOOK=0 git push`. The installer writes the
-`pre-push` dispatcher next to `pre-commit`, with the same safeguards.
+`git push` runs a second Lefthook hook, `pre-push`, in about 5 seconds. Its `guard-main`
+command (`scripts/check-push-target.mjs`) rejects any update or deletion of `refs/heads/main`
+on an `https:`, `ssh:` or `git@` remote, and tells you to push a feature branch and open a
+pull request. Local-path remotes are not checked. It has no `files` filter, so it also stops
+an empty commit. Git runs the hook after it contacts the remote, so the rejection comes before
+anything is sent, not before the connection.
+
+The other commands take every file this branch changes against `origin/main` (the same view
+CI uses) and run `oxlint` and `oxfmt --check` on them. If the change includes TypeScript or
+JSON they also run `tsgo --noEmit` for the whole project. They never fix files, so a pushed
+commit is exactly what you committed. They catch the errors that otherwise cost a CI round
+trip. Skip the hook once with `LEFTHOOK=0 git push`. The installer writes the `pre-push`
+dispatcher next to `pre-commit`, with the same safeguards.
 
 ## Git worktrees and existing hooks
 

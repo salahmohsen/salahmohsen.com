@@ -22,6 +22,8 @@ commit-msg:
       run: node scripts/check-commit-message.mjs "{1}"
 
 # Fast guard before code leaves the machine: the same checks CI runs first.
+# `guard-main` has no `files` on purpose: Lefthook skips a command whose files
+# are empty, and an empty commit on main changes none.
 # `files` is everything this branch changes against origin/main (CI's view);
 # {push_files} would fall back to every tracked file on a branch with no
 # upstream yet. Only those files are formatted and linted, and the type check
@@ -29,14 +31,19 @@ commit-msg:
 # Skip once with LEFTHOOK=0 git push.
 pre-push:
   parallel: true
-  files: git diff --name-only --diff-filter=ACMR "$(git merge-base origin/main HEAD 2>/dev/null || echo HEAD~1)" HEAD
   commands:
+    guard-main:
+      use_stdin: true
+      run: node scripts/check-push-target.mjs "{1}" "{2}"
     lint:
+      files: &changed git diff --name-only --diff-filter=ACMR "$(git merge-base origin/main HEAD 2>/dev/null || echo HEAD~1)" HEAD
       glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'
       run: pnpm exec oxlint --no-error-on-unmatched-pattern -- {files}
     format:
+      files: *changed
       glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,css,scss,less,json,jsonc,yaml,yml,md,mdx,html}'
       run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern -- {files}
     typecheck:
+      files: *changed
       glob: '*.{ts,tsx,mts,cts,json}'
       run: pnpm exec tsgo --noEmit

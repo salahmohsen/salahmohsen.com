@@ -73,6 +73,7 @@ function fixture(t) {
     'scripts/install-commit-hooks.mjs',
     'scripts/check-commit-quality.mjs',
     'scripts/check-commit-message.mjs',
+    'scripts/check-push-target.mjs',
     'tools/lint-structure.mjs',
   ]) {
     mkdirSync(dirname(resolve(cwd, file)), { recursive: true })
@@ -209,6 +210,62 @@ test('pre-push ignores files that were not pushed, and LEFTHOOK=0 skips it', (t)
   ok(cwd, 'git', ['commit', '-m', 'bad'], { LEFTHOOK: '0' })
   assert.notEqual(push(cwd, 'origin', 'main').status, 0)
   assert.equal(run(cwd, 'git', ['push', 'origin', 'main'], { LEFTHOOK: '0' }).status, 0)
+})
+
+const guardMessage = 'main only changes through a pull request'
+
+function sshRemote(cwd, root) {
+  const bare = resolve(root, 'ssh-remote.git')
+  ok(root, 'git', ['init', '--bare', '-b', 'main', bare])
+  ok(cwd, 'git', ['remote', 'add', 'origin', `ssh://git@example.invalid${bare}`])
+  const ssh = resolve(root, 'fake-ssh')
+  writeFileSync(ssh, 'for command; do :; done\nexec sh -c "$command"\n', { mode: 0o755 })
+  return {
+    bare,
+    env: { GIT_SSH_COMMAND: `sh ${JSON.stringify(ssh)}`, LEFTHOOK_EXCLUDE: 'typecheck' },
+  }
+}
+
+for (const [name, empty] of [
+  ['a normal commit', false],
+  ['an empty commit', true],
+]) {
+  test(`pre-push rejects ${name} pushed to main on a network remote`, (t) => {
+    const { cwd, root } = fixture(t)
+    install(cwd)
+    const { bare, env: pushEnv } = sshRemote(cwd, root)
+    if (empty) ok(cwd, 'git', ['commit', '--allow-empty', '-m', 'chore: empty'], { LEFTHOOK: '0' })
+    else {
+      write(cwd, 'docs/note.md', '# Note\n')
+      ok(cwd, 'git', ['add', 'docs/note.md'])
+      ok(cwd, 'git', ['commit', '-m', 'docs: note'], { LEFTHOOK: '0' })
+    }
+    const rejected = run(cwd, 'git', ['push', 'origin', 'main'], pushEnv)
+    assert.notEqual(rejected.status, 0, rejected.output)
+    assert.ok(rejected.output.includes(guardMessage), rejected.output)
+    assert.equal(run(bare, 'git', ['rev-parse', '--verify', 'refs/heads/main']).status, 128)
+  })
+}
+
+test('pre-push guard blocks deleting main and lets a feature branch through', (t) => {
+  const { cwd, root } = fixture(t)
+  install(cwd)
+  const { bare, env: pushEnv } = sshRemote(cwd, root)
+  ok(cwd, 'git', ['push', 'origin', 'main'], { ...pushEnv, LEFTHOOK: '0' })
+  const deletion = run(cwd, 'git', ['push', 'origin', '--delete', 'main'], pushEnv)
+  assert.notEqual(deletion.status, 0, deletion.output)
+  assert.ok(deletion.output.includes(guardMessage), deletion.output)
+  assert.equal(run(bare, 'git', ['rev-parse', '--verify', 'refs/heads/main']).status, 0)
+  ok(cwd, 'git', ['switch', '-c', 'feature'])
+  write(cwd, 'docs/note.md', '# Note\n')
+  ok(cwd, 'git', ['add', 'docs/note.md'])
+  ok(cwd, 'git', ['commit', '-m', 'docs: note'], { LEFTHOOK: '0' })
+  const accepted = run(cwd, 'git', ['push', 'origin', 'feature'], pushEnv)
+  assert.equal(accepted.status, 0, accepted.output)
+  assert.equal(
+    ok(bare, 'git', ['rev-parse', 'refs/heads/feature']),
+    ok(cwd, 'git', ['rev-parse', 'HEAD']),
+  )
 })
 
 function partial(cwd) {
