@@ -11,7 +11,8 @@
 import { Route as rootRouteImport } from './app/__root'
 import { Route as FrontendRouteImport } from './app/_frontend'
 import { Route as PayloadRouteImport } from './app/_payload'
-import { Route as FrontendIndexRouteImport } from './app/_frontend/index'
+import { Route as FrontendChar123LocaleChar125RouteRouteImport } from './app/_frontend/{-$locale}/route'
+import { Route as FrontendChar123LocaleChar125IndexRouteImport } from './app/_frontend/{-$locale}/index'
 import { Route as PayloadAdminIndexRouteImport } from './app/_payload/admin.index'
 import { Route as PayloadAdminSplatRouteImport } from './app/_payload/admin.$'
 import { Route as PayloadApiSplatRouteImport } from './app/_payload/api.$'
@@ -24,11 +25,18 @@ const PayloadRoute = PayloadRouteImport.update({
   id: '/_payload',
   getParentRoute: () => rootRouteImport,
 } as any)
-const FrontendIndexRoute = FrontendIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => FrontendRoute,
-} as any)
+const FrontendChar123LocaleChar125RouteRoute =
+  FrontendChar123LocaleChar125RouteRouteImport.update({
+    id: '/{-$locale}',
+    path: '/{-$locale}',
+    getParentRoute: () => FrontendRoute,
+  } as any)
+const FrontendChar123LocaleChar125IndexRoute =
+  FrontendChar123LocaleChar125IndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => FrontendChar123LocaleChar125RouteRoute,
+  } as any)
 const PayloadAdminIndexRoute = PayloadAdminIndexRouteImport.update({
   id: '/admin/',
   path: '/admin/',
@@ -46,38 +54,44 @@ const PayloadApiSplatRoute = PayloadApiSplatRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof FrontendIndexRoute
+  '/': typeof PayloadRouteWithChildren
+  '/{-$locale}': typeof FrontendChar123LocaleChar125RouteRouteWithChildren
   '/admin/$': typeof PayloadAdminSplatRoute
   '/api/$': typeof PayloadApiSplatRoute
+  '/{-$locale}/': typeof FrontendChar123LocaleChar125IndexRoute
   '/admin/': typeof PayloadAdminIndexRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof FrontendIndexRoute
+  '/': typeof PayloadRouteWithChildren
   '/admin/$': typeof PayloadAdminSplatRoute
   '/api/$': typeof PayloadApiSplatRoute
+  '/{-$locale}': typeof FrontendChar123LocaleChar125IndexRoute
   '/admin': typeof PayloadAdminIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_frontend': typeof FrontendRouteWithChildren
   '/_payload': typeof PayloadRouteWithChildren
-  '/_frontend/': typeof FrontendIndexRoute
+  '/_frontend/{-$locale}': typeof FrontendChar123LocaleChar125RouteRouteWithChildren
   '/_payload/admin/$': typeof PayloadAdminSplatRoute
   '/_payload/api/$': typeof PayloadApiSplatRoute
+  '/_frontend/{-$locale}/': typeof FrontendChar123LocaleChar125IndexRoute
   '/_payload/admin/': typeof PayloadAdminIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/admin/$' | '/api/$' | '/admin/'
+  fullPaths:
+    '/' | '/{-$locale}' | '/admin/$' | '/api/$' | '/{-$locale}/' | '/admin/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/admin/$' | '/api/$' | '/admin'
+  to: '/' | '/admin/$' | '/api/$' | '/{-$locale}' | '/admin'
   id:
     | '__root__'
     | '/_frontend'
     | '/_payload'
-    | '/_frontend/'
+    | '/_frontend/{-$locale}'
     | '/_payload/admin/$'
     | '/_payload/api/$'
+    | '/_frontend/{-$locale}/'
     | '/_payload/admin/'
   fileRoutesById: FileRoutesById
 }
@@ -102,12 +116,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PayloadRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_frontend/': {
-      id: '/_frontend/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof FrontendIndexRouteImport
+    '/_frontend/{-$locale}': {
+      id: '/_frontend/{-$locale}'
+      path: '/{-$locale}'
+      fullPath: '/{-$locale}'
+      preLoaderRoute: typeof FrontendChar123LocaleChar125RouteRouteImport
       parentRoute: typeof FrontendRoute
+    }
+    '/_frontend/{-$locale}/': {
+      id: '/_frontend/{-$locale}/'
+      path: '/'
+      fullPath: '/{-$locale}/'
+      preLoaderRoute: typeof FrontendChar123LocaleChar125IndexRouteImport
+      parentRoute: typeof FrontendChar123LocaleChar125RouteRoute
     }
     '/_payload/admin/': {
       id: '/_payload/admin/'
@@ -133,12 +154,28 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface FrontendChar123LocaleChar125RouteRouteChildren {
+  FrontendChar123LocaleChar125IndexRoute: typeof FrontendChar123LocaleChar125IndexRoute
+}
+
+const FrontendChar123LocaleChar125RouteRouteChildren: FrontendChar123LocaleChar125RouteRouteChildren =
+  {
+    FrontendChar123LocaleChar125IndexRoute:
+      FrontendChar123LocaleChar125IndexRoute,
+  }
+
+const FrontendChar123LocaleChar125RouteRouteWithChildren =
+  FrontendChar123LocaleChar125RouteRoute._addFileChildren(
+    FrontendChar123LocaleChar125RouteRouteChildren,
+  )
+
 interface FrontendRouteChildren {
-  FrontendIndexRoute: typeof FrontendIndexRoute
+  FrontendChar123LocaleChar125RouteRoute: typeof FrontendChar123LocaleChar125RouteRouteWithChildren
 }
 
 const FrontendRouteChildren: FrontendRouteChildren = {
-  FrontendIndexRoute: FrontendIndexRoute,
+  FrontendChar123LocaleChar125RouteRoute:
+    FrontendChar123LocaleChar125RouteRouteWithChildren,
 }
 
 const FrontendRouteWithChildren = FrontendRoute._addFileChildren(
