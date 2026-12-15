@@ -8,7 +8,7 @@ test.describe('Frontend', () => {
 
     const heading = page.locator('h1').first()
 
-    await expect(heading).toHaveText('Welcome to your new project.')
+    await expect(heading).toHaveText('Salah Mohsen')
   })
 
   test('should not load Payload admin styles or fonts', async ({ page }) => {
