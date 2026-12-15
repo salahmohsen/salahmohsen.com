@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { localeFromPathname, localizePath, stripLocalePrefix } from './locale'
+import {
+  defaultLocaleRedirectHref,
+  localeFromPathname,
+  localizePath,
+  stripLocalePrefix,
+} from './locale'
 
 describe('localeFromPathname', () => {
   it.each([
@@ -31,8 +36,29 @@ describe('stripLocalePrefix', () => {
     ['/arabic', '/arabic'],
     ['/work/ar', '/work/ar'],
     ['/admin', '/admin'],
+    ['/en//evil.com', '/evil.com'],
+    ['/ar///test', '/test'],
+    ['//evil.com', '/evil.com'],
   ])('%s becomes %s', (pathname, stripped) => {
     expect(stripLocalePrefix(pathname)).toBe(stripped)
+  })
+})
+
+describe('defaultLocaleRedirectHref', () => {
+  it.each([
+    ['/en', '', '', '/'],
+    ['/en/about', '', '', '/about'],
+    ['/en/about', '?q=1', 'top', '/about?q=1#top'],
+    ['/en/قسم', '', '', '/%D9%82%D8%B3%D9%85'],
+    ['/en/a b', '', '', '/a%20b'],
+    ['/en/a%3Fb%23c', '', '', '/a%3Fb%23c'],
+    ['/en/100%25', '', '', '/100%25'],
+    ['/en/a%5Cb', '', '', '/a%5Cb'],
+    ['/en/work', '?q=%D9%82', 'قسم', '/work?q=%D9%82#%D9%82%D8%B3%D9%85'],
+    ['/en//evil.com', '', '', '/evil.com'],
+    ['/ar///test', '', '', '/test'],
+  ])('%s%s#%s redirects to %s', (pathname, searchStr, hash, href) => {
+    expect(defaultLocaleRedirectHref({ pathname, searchStr, hash })).toBe(href)
   })
 })
 

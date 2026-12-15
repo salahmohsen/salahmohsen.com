@@ -15,12 +15,26 @@ export const localeFromPathname = (pathname: string) => {
   return isLocale(segment) ? segment : DEFAULT_LOCALE
 }
 
-/** Removes a leading locale segment on a segment boundary, so `/arabic` stays as it is. */
+/** Removes a leading locale segment on a segment boundary, so `/arabic` stays as it is. Repeated leading slashes collapse to one, so the result is never protocol-relative. */
 export const stripLocalePrefix = (pathname: string) => {
   const segment = firstSegment(pathname)
-  if (!isLocale(segment)) return pathname || '/'
-  return pathname.slice(segment.length + 1) || '/'
+  const rest = isLocale(segment) ? pathname.slice(segment.length + 1) : pathname
+  return rest.replace(/^\/*/, '/')
 }
+
+const encodeUnsafe = (value: string) => value.replace(/[^\x21-\x7E]/gu, encodeURIComponent)
+
+/**
+ * The 301 target for a default-locale URL that carries its locale prefix. The router hands
+ * `pathname` and `hash` already decoded, apart from `%25`, `%5C` and reserved escapes, so only
+ * spaces and non-ASCII characters are re-encoded: a `Location` header rejects them raw.
+ */
+export const defaultLocaleRedirectHref = (location: {
+  pathname: string
+  searchStr: string
+  hash: string
+}) =>
+  `${encodeUnsafe(stripLocalePrefix(location.pathname))}${location.searchStr}${location.hash ? `#${encodeUnsafe(location.hash)}` : ''}`
 
 const isNonLocalized = (pathname: string) =>
   NON_LOCALIZED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))

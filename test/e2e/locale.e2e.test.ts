@@ -83,14 +83,25 @@ test.describe('Locale routing', () => {
   for (const [path, location] of [
     ['/en', '/'],
     ['/en?q=1', '/?q=1'],
+    ['/en/%D9%82%D8%B3%D9%85', '/%D9%82%D8%B3%D9%85'],
   ] as const) {
     test(`${path} redirects permanently to ${location}`, async ({ request }) => {
       const response = await request.get(`${origin}${path}`, { maxRedirects: 0 })
 
       expect(response.status()).toBe(301)
-      expect(new URL(response.headers().location ?? '', origin).href).toBe(`${origin}${location}`)
+      expect(response.headers().location).toBe(location)
     })
   }
+
+  test('/en//evil.com never redirects to a protocol-relative URL', async ({ request }) => {
+    const first = await request.get(`${origin}/en//evil.com`, { maxRedirects: 0 })
+    expect(first.status()).toBe(307)
+    expect(first.headers().location).toBe('/en/evil.com')
+
+    const second = await request.get(`${origin}/en/evil.com`, { maxRedirects: 0 })
+    expect(second.status()).toBe(301)
+    expect(second.headers().location).toBe('/evil.com')
+  })
 
   test('the language switcher keeps the query and flips direction without errors', async ({
     page,

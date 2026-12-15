@@ -15,8 +15,6 @@ export const NON_LOCALIZED_PREFIXES = ['/admin', '/api', '/_serverFn'] as const
 export const isLocale = (value: unknown): value is Locale =>
   SUPPORTED_LOCALES.some((locale) => locale === value)
 
-export type LocaleDirection = (typeof LOCALE_METADATA)[Locale]['dir']
-
 export const getLocaleDirection = (locale: Locale) => LOCALE_METADATA[locale].dir
 
 export const isRtlLocale = (locale: Locale) => getLocaleDirection(locale) === 'rtl'

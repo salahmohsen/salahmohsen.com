@@ -18,8 +18,58 @@ const leaves = (root: Tree) => {
   return [...found]
 }
 
-const placeholders = (message: string) =>
-  [...message.matchAll(/\{\s*(\w+)/g)].map((match) => match[1]).sort()
+const BRANCHING = /^(?:plural|selectordinal|select)$/
+
+const placeholders = (message: string) => {
+  const names = new Set<string>()
+  let index = 0
+
+  const skipSpace = () => {
+    while (/\s/.test(message[index] ?? '')) index += 1
+  }
+  const word = () => {
+    const start = index
+    while (/\w/.test(message[index] ?? '')) index += 1
+    return message.slice(start, index)
+  }
+  const skipBraces = () => {
+    let depth = 0
+    do {
+      if (message[index] === '{') depth += 1
+      if (message[index] === '}') depth -= 1
+      index += 1
+    } while (depth > 0 && index < message.length)
+  }
+  const text = () => {
+    while (index < message.length && message[index] !== '}') {
+      if (message[index] === '{') argument()
+      else index += 1
+    }
+  }
+  const argument = () => {
+    index += 1
+    skipSpace()
+    names.add(word())
+    skipSpace()
+    if (message[index] === ',') {
+      index += 1
+      skipSpace()
+      const branching = BRANCHING.test(word())
+      while (index < message.length && message[index] !== '}') {
+        if (message[index] !== '{') index += 1
+        else if (branching) {
+          index += 1
+          text()
+          index += 1
+        } else skipBraces()
+      }
+    }
+    index += 1
+  }
+
+  text()
+  return [...names].sort()
+}
 
 const catalog = (locale: Locale) => leaves(getMessages(locale))
 
@@ -59,6 +109,21 @@ describe('message catalogs', () => {
       expect(formatted, path).not.toContain('{')
       expect(message.trim(), path).not.toBe('')
     }
+  })
+})
+
+describe('placeholders', () => {
+  it.each([
+    ['Hello {name}', ['name']],
+    ['{count, number} of {total}', ['count', 'total']],
+    ['{date, date, short}', ['date']],
+    ['{count, plural, one {item} other {# items}}', ['count']],
+    ['{count, plural, one {{name} has one} other {{name} has #}}', ['count', 'name']],
+    ['{count, plural, zero {لا عناصر} one {عنصر واحد} few {# عناصر} other {# عنصر}}', ['count']],
+    ['{gender, select, male {he} other {{name}}}', ['gender', 'name']],
+    ['{count, plural, offset:1 =0 {none} one {item} other {# items}}', ['count']],
+  ])('%s uses %j', (message, expected) => {
+    expect(placeholders(message)).toEqual(expected)
   })
 })
 
