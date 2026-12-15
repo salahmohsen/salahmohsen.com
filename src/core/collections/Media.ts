@@ -9,7 +9,7 @@ export const Media = {
   access: publicReadAccess,
   admin: { group: 'System' },
   fields: [
-    { name: 'alt', type: 'text', required: true },
+    { name: 'alt', type: 'text', required: true, localized: true },
     createFolderField({ relationTo: Folders.slug }),
     createTagField({ relationTo: Tags.slug }),
   ],

@@ -190,10 +190,10 @@ export interface Config {
   db: {
     defaultIDType: number;
   };
-  fallbackLocale: ('false' | 'none' | 'null') | false | null | 'en' | 'en'[];
+  fallbackLocale: ('false' | 'none' | 'null') | false | null | ('en' | 'ar') | ('en' | 'ar')[];
   globals: {};
   globalsSelect: {};
-  locale: 'en';
+  locale: 'en' | 'ar';
   widgets: {
     welcome: WelcomeWidget;
     collections: CollectionsWidget;

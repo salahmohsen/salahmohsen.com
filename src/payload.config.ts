@@ -11,7 +11,12 @@ import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 import { ENV } from 'varlock/env'
 
-import { collections as coreCollections, PrivateMedia, Users } from './core/collections'
+import {
+  collections as coreCollections,
+  localization,
+  PrivateMedia,
+  Users,
+} from './core/collections'
 import { migrations } from './migrations'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -67,11 +72,7 @@ export default buildConfig({
     prodMigrations: migrations,
     push: ENV.NODE_ENV === 'development',
   }),
-  localization: {
-    locales: [{ code: 'en', label: 'English' }],
-    fallback: true,
-    defaultLocale: 'en',
-  },
+  localization,
   plugins: [mcpPlugin({})],
   upload: {
     limits: { fileSize: 20 * 1024 * 1024 },
