@@ -124,6 +124,8 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:54329/salahmohsen_ci
       PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
+      SERVER_URL: http://localhost:3000
+      STORAGE: local
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -191,6 +193,8 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:54329/salahmohsen_ci
       PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
+      SERVER_URL: http://localhost:3000
+      STORAGE: local
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -218,3 +222,15 @@ jobs:
           persist-credentials: false
       - name: Build the production image Dokploy builds
         run: docker build --tag salahmohsen:ci .
+      - name: The production image refuses to boot without R2
+        run: |
+          set +e
+          out=$(timeout 60 docker run --rm \
+            -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
+            -e PAYLOAD_SECRET=ci-only-placeholder-not-a-real-secret-0000 \
+            -e SERVER_URL=https://salahmohsen.com \
+            salahmohsen:ci 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$out"
+          [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && printf '%s' "$out" | grep -q 'R2_ENDPOINT'

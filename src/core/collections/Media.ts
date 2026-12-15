@@ -13,5 +13,9 @@ export const Media = {
     createFolderField({ relationTo: Folders.slug }),
     createTagField({ relationTo: Tags.slug }),
   ],
-  upload: true,
+  upload: {
+    staticDir: 'media',
+    adminThumbnail: 'thumbnail',
+    mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'],
+  },
 } satisfies CollectionConfig

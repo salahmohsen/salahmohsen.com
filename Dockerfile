@@ -40,4 +40,4 @@ EXPOSE 3000
 
 ENV PORT=3000
 
-CMD ["./node_modules/.bin/srvx", "--prod", "--dir=.", "--static=dist/client", "--entry=dist/server/server.js"]
+CMD ["./node_modules/.bin/varlock", "run", "--", "./node_modules/.bin/srvx", "--prod", "--dir=.", "--static=dist/client", "--entry=dist/server/server.js"]
