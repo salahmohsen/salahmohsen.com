@@ -13,3 +13,5 @@ blob-report
 .DS_Store
 prototypes
 !.env.schema
+media
+private-media

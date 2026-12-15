@@ -26,6 +26,7 @@
     "eslint-import-resolver-typescript",
     "@tanstack/intent",
     "@payloadcms/graphql",
+    "zod",
   ],
   "ignoreExportsUsedInFile": true,
   "rules": {
