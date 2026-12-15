@@ -33,3 +33,5 @@ pnpm installs only versions published at least 3 days ago (`minimumReleaseAge` i
 ## Commits
 
 Commit only when the user asks. The subject is `<type>(<scope>): <summary>` in at most 72 characters, with type one of feat, fix, refactor, perf, test, docs, build, ci, chore, style or revert, e.g. `feat(notes): add the notes module`. The `commit-msg` hook rejects anything else. Never pass `--no-verify` or `LEFTHOOK=0` unless the user says so.
+
+Never commit or push directly to `main`. Work on a feature branch or worktree and merge through a pull request after CI passes. `main` is protected by a strict GitHub ruleset with no bypass, and the local `pre-push` hook rejects any push to `main` (`guard-main`).

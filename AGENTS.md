@@ -42,6 +42,10 @@ The UI is the CILAS design system: Arc components in `src/components/arc/` on Ar
 
 Order of choice for a UI part: the Arc component already in `src/components/arc`, the free Arc registry, a ui-sdk wrapper in `src/components/sdk/` (our own first-party code in the Arc style: tokens, radii, focus ring, motion, reduced motion), a Radix primitive the repo already uses, then your own code. Never use two primitive families for one job. Only `src/components/sdk/` imports `@ui-sdk/*` (lint rule `no-restricted-imports`); app code imports the wrapper. Before you change a wrapper, read `.agents/skills/ui-sdk/SKILL.md`. ui-sdk is a beta with an exact pin: each wrapper has a browser test, and a ui-sdk upgrade is its own PR. `shadcn/no-restyle` and `shadcn/no-arbitrary-values` keep appearance in Arc's props, not in `className`.
 
+## Branches and PRs
+
+Never commit or push directly to `main`. Do all work on a feature branch or worktree and merge it through a pull request after CI passes. `main` is protected by a strict GitHub ruleset with no bypass, and the local `pre-push` hook (`guard-main`) rejects any push to `main`.
+
 ## Commit hooks
 
 Never commit or push with `LEFTHOOK=0` (or `--no-verify`) unless the user says so. The hooks lint and format staged files and check the commit subject (`<type>(<scope>): <summary>`); see `docs/commit-checks.md`.

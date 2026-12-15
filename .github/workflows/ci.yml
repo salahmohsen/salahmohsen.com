@@ -53,6 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
           # Full history is only read for names (git diff --name-only); file
           # contents come from the checked-out commit, so skip old blobs.
@@ -67,7 +68,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: pnpm check:commit-quality "$BASE_SHA"
       - name: Check commit subjects
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'renovate[bot]'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -91,6 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
         with:
@@ -124,6 +126,8 @@ jobs:
       PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Audit dependencies
         run: pnpm audit --audit-level moderate
@@ -189,6 +193,8 @@ jobs:
       PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Apply migrations
         run: pnpm db:migrate
@@ -208,5 +214,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build the production image Dokploy builds
         run: docker build --tag salahmohsen:ci .
