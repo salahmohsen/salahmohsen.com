@@ -260,6 +260,47 @@ describe('agents and MCP', () => {
       expect((await json('POST', '/api/globals/archive-profile', asAgent())).status).toBe(403)
     })
 
+    it.each([
+      ['entries', { title: 'Trashed entry', kind: 'diary', body: 'body' }],
+      ['creative-seeds', { workingQuestion: 'Trashed seed', seedType: 'arc' }],
+    ] as const)('hides a trashed %s from agent reads and counts', async (slug, data) => {
+      const doc = await payload.create({
+        collection: slug,
+        data: data as never,
+        overrideAccess: true,
+      })
+      const where = { id: { equals: doc.id } }
+      const tool = async (name: string) =>
+        (
+          await (
+            await mcp('tools/call', asAgent(), {
+              name,
+              arguments: { slug, trash: true, where },
+            })
+          ).json()
+        ).result.content[0].text as string
+
+      expect(await tool('findDocuments')).toContain('Total: 1 documents')
+      expect(await tool('countDocuments')).toContain('contains 1 matching documents')
+
+      await payload.update({
+        collection: slug,
+        id: doc.id,
+        data: { deletedAt: new Date().toISOString() },
+        overrideAccess: true,
+      })
+      const rest = await json(
+        'GET',
+        `/api/${slug}?trash=true&where[id][equals]=${doc.id}`,
+        asAgent(),
+      )
+
+      expect(await tool('findDocuments')).toContain('Total: 0 documents')
+      expect(await tool('countDocuments')).toContain('contains 0 matching documents')
+      expect((await rest.json()).docs).toEqual([])
+      await payload.delete({ collection: slug, id: doc.id, trash: true, overrideAccess: true })
+    })
+
     it('never reads entry versions', async () => {
       expect((await json('GET', '/api/entries/versions', asAgent())).status).toBe(403)
     })

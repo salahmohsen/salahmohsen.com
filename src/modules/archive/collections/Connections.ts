@@ -30,10 +30,17 @@ const hasSelfVoice = async (req: PayloadRequest, id: ClaimId) => {
 
 const rejectInvalidConnection: CollectionBeforeValidateHook = async ({
   data,
+  operation,
   originalDoc,
   req,
 }) => {
   const merged = { ...originalDoc, ...data }
+  const changedRelation =
+    operation === 'create' ||
+    (['type', 'sourceClaim', 'targetClaim'] as const).some((key) => {
+      const next = claimId(data?.[key])
+      return next !== undefined && String(next) !== String(claimId(originalDoc?.[key]))
+    })
   const sourceId = claimId(merged.sourceClaim)
   const targetId = claimId(merged.targetClaim)
   if (sourceId === undefined || targetId === undefined) return data
@@ -42,7 +49,7 @@ const rejectInvalidConnection: CollectionBeforeValidateHook = async ({
   if (String(sourceId) === String(targetId)) {
     throw reject('targetClaim', 'A claim cannot connect to itself.')
   }
-  if (merged.type === 'evolves-from') {
+  if (merged.type === 'evolves-from' && changedRelation) {
     const voiced = await Promise.all([hasSelfVoice(req, sourceId), hasSelfVoice(req, targetId)])
     if (voiced.includes(false)) {
       throw reject('type', 'Evolves-from needs a self-voiced mention on both claims.')

@@ -1,12 +1,12 @@
 import type { CollectionConfig } from 'payload'
 
-import { archiveReadOnlyForAgents } from '@/core/server/access'
+import { archiveTrashHiddenFromAgents } from '@/core/server/access'
 
 import { bidi } from './fields'
 
 export const CreativeSeeds = {
   slug: 'creative-seeds',
-  access: archiveReadOnlyForAgents,
+  access: archiveTrashHiddenFromAgents,
   admin: {
     group: 'Archive',
     useAsTitle: 'workingQuestion',

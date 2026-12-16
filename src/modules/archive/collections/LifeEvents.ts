@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-import { archiveCreateForAgents } from '@/core/server/access'
+import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
 import { bidi, datePrecisionField } from './fields'
 
@@ -40,7 +40,12 @@ export const LifeEvents = {
             { name: 'computedFrom', type: 'text' },
           ],
         },
-        { name: 'possibleDuplicateOf', type: 'relationship', relationTo: 'life-events' },
+        {
+          name: 'possibleDuplicateOf',
+          type: 'relationship',
+          relationTo: 'life-events',
+          access: adminOnlyField,
+        },
       ],
     },
     {
@@ -48,6 +53,7 @@ export const LifeEvents = {
       type: 'select',
       options: ['proposed', 'confirmed', 'dismissed'],
       defaultValue: 'proposed',
+      access: adminOnlyField,
       admin: { position: 'sidebar' },
     },
     {

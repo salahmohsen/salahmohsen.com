@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-import { archiveReadOnlyForAgents } from '@/core/server/access'
+import { archiveTrashHiddenFromAgents } from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
 import { contentFingerprint } from '../model/content-fingerprint'
@@ -8,7 +8,7 @@ import { bidi, datePrecisionField, languages } from './fields'
 
 export const Entries = {
   slug: 'entries',
-  access: archiveReadOnlyForAgents,
+  access: archiveTrashHiddenFromAgents,
   admin: {
     group: 'Archive',
     useAsTitle: 'title',
@@ -22,14 +22,19 @@ export const Entries = {
   hooks: {
     beforeChange: [
       ({ data, originalDoc }) => {
-        const merged = { ...originalDoc, ...data }
-        return {
-          ...data,
-          processing: {
-            ...data.processing,
-            contentFingerprint: contentFingerprint(merged),
-          },
-        }
+        const fingerprint = contentFingerprint({ ...originalDoc, ...data })
+        if (fingerprint === undefined) return data
+        return { ...data, processing: { ...data.processing, contentFingerprint: fingerprint } }
+      },
+    ],
+    beforeDelete: [
+      async ({ id, req }) => {
+        await req.payload.delete({
+          collection: 'mentions',
+          where: { entry: { equals: id } },
+          overrideAccess: true,
+          req,
+        })
       },
     ],
   },

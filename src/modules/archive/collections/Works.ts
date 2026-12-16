@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-import { archiveCreateForAgents } from '@/core/server/access'
+import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
 import { aliasesField, bidi, languages } from './fields'
 
@@ -14,6 +14,14 @@ export const Works = {
   },
   llmInstructions:
     'Books, films, series, poems, essays and podcasts the archive refers to. Agents can find, count and create works; check for an existing title or alias before creating one.',
+  hooks: {
+    beforeChange: [
+      ({ data, operation, req }) =>
+        operation === 'create' && req.user?.collection === 'agents'
+          ? { ...data, needsReview: true }
+          : data,
+    ],
+  },
   versions: false,
   fields: [
     {
@@ -77,6 +85,12 @@ export const Works = {
       options: ['want', 'in-progress', 'finished', 'abandoned'],
       admin: { position: 'sidebar' },
     },
-    { name: 'needsReview', type: 'checkbox', defaultValue: false, admin: { position: 'sidebar' } },
+    {
+      name: 'needsReview',
+      type: 'checkbox',
+      defaultValue: false,
+      access: adminOnlyField,
+      admin: { position: 'sidebar' },
+    },
   ],
 } satisfies CollectionConfig

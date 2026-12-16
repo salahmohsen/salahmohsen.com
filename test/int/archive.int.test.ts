@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { asc, cosineDistance, inArray } from '@payloadcms/db-postgres/drizzle'
-import { getPayload, handleEndpoints, type Payload, type SanitizedConfig } from 'payload'
+import {
+  getPayload,
+  handleEndpoints,
+  ValidationError,
+  type Payload,
+  type SanitizedConfig,
+} from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
+import type { Agent, User } from '@/payload-types'
 
 const missingId = 2_147_483_647
 const archiveCollections = [
@@ -27,6 +34,9 @@ describe('archive', () => {
   let sanitized: SanitizedConfig
   let userId: number
   let userToken: string
+  let agentId: number
+  let asAgent: Agent & { collection: 'agents' }
+  let asUser: User & { collection: 'users' }
   const tag = randomUUID()
   const created: Array<[Parameters<Payload['delete']>[0]['collection'], number]> = []
 
@@ -70,14 +80,23 @@ describe('archive', () => {
       overrideAccess: true,
     })
     userId = user.id
+    asUser = { ...user, collection: 'users' }
     userToken =
       (await payload.login({ collection: 'users', data: { email, password } })).token ?? ''
+    const agent = await payload.create({
+      collection: 'agents',
+      data: { name: `agent-${tag}`, apiKey: randomUUID() },
+      overrideAccess: true,
+    })
+    agentId = agent.id
+    asAgent = { ...agent, collection: 'agents' }
   })
 
   afterAll(async () => {
     for (const [collection, id] of created.reverse()) {
       await payload.delete({ collection, id, overrideAccess: true, trash: true })
     }
+    await payload.delete({ collection: 'agents', id: agentId, overrideAccess: true })
     await payload.delete({ collection: 'users', id: userId, overrideAccess: true })
   })
 
@@ -211,12 +230,217 @@ describe('archive', () => {
       })
     })
 
+    it('rejects an invalid entry date as a validation error', async () => {
+      const entryData = { title: `date ${tag}`, kind: 'diary' as const, body: 'body' }
+      const dated = await make('entries', { ...entryData, occurredAt: '2020-01-01T00:00:00.000Z' })
+
+      await expect(
+        payload.create({
+          collection: 'entries',
+          data: { ...entryData, occurredAt: 'not-a-date' },
+          overrideAccess: true,
+        }),
+      ).rejects.toBeInstanceOf(ValidationError)
+      await expect(
+        payload.update({
+          collection: 'entries',
+          id: dated.id,
+          data: { occurredAt: 'not-a-date' },
+          overrideAccess: true,
+        }),
+      ).rejects.toBeInstanceOf(ValidationError)
+    })
+
+    it('lets a stale evolves-from be dismissed but not retargeted', async () => {
+      const claim = (label: string) =>
+        make('claims', { kind: 'claim', language: 'en', statement: `${label} ${tag}` })
+      const [from, to, elsewhere] = await Promise.all([claim('X'), claim('Y'), claim('Z')])
+      const [fromVoice] = await Promise.all([selfMention(from.id), selfMention(to.id)])
+      const evolves = await connect(from.id, 'evolves-from', to.id)
+      await payload.update({
+        collection: 'mentions',
+        id: fromVoice.id,
+        data: { voiceType: 'work' },
+        overrideAccess: true,
+      })
+
+      const dismissed = await payload.update({
+        collection: 'connections',
+        id: evolves.id,
+        data: { status: 'dismissed' },
+        overrideAccess: true,
+      })
+
+      expect(dismissed.status).toBe('dismissed')
+      await expect(
+        payload.update({
+          collection: 'connections',
+          id: evolves.id,
+          data: { targetClaim: elsewhere.id },
+          overrideAccess: true,
+        }),
+      ).rejects.toMatchObject({ data: { errors: [{ path: 'type' }] } })
+      await expect(connect(from.id, 'evolves-from', to.id)).rejects.toMatchObject({
+        data: { errors: [{ path: 'type' }] },
+      })
+    })
+
     it('accepts evolves-from between two self-voiced claims and other types without mentions', async () => {
       const evolves = await connect(claimA, 'evolves-from', claimB)
       const supports = await connect(claimA, 'supports', claimC)
 
       expect(evolves.id).toBeTypeOf('number')
       expect(supports.id).toBeTypeOf('number')
+    })
+  })
+
+  describe('agent-created records', () => {
+    const create = async <Slug extends 'life-events' | 'people' | 'works'>(
+      collection: Slug,
+      data: Record<string, unknown>,
+      user: typeof asAgent | typeof asUser,
+    ) => {
+      const doc = await payload.create({
+        collection,
+        data: data as never,
+        user,
+        overrideAccess: false,
+        depth: 0,
+      })
+      created.push([collection, doc.id])
+      return doc
+    }
+
+    it('keeps an agent life event proposed and ignores its duplicate link', async () => {
+      const original = await make('life-events', { title: `original ${tag}` })
+      const data = { title: `event ${tag}`, status: 'confirmed', possibleDuplicateOf: original.id }
+
+      const byAgent = await create('life-events', data, asAgent)
+      const byUser = await create('life-events', data, asUser)
+
+      expect(byAgent.status).toBe('proposed')
+      expect(byAgent.possibleDuplicateOf ?? null).toBeNull()
+      expect(byUser.status).toBe('confirmed')
+      expect(byUser.possibleDuplicateOf).toBe(original.id)
+    })
+
+    it('keeps an agent person proposed and ignores its merge target', async () => {
+      const target = await make('people', { name: `target ${tag}` })
+      const data = { name: `person ${tag}`, reviewStatus: 'verified', mergedInto: target.id }
+
+      const byAgent = await create('people', data, asAgent)
+      const byUser = await create('people', data, asUser)
+
+      expect(byAgent.reviewStatus).toBe('proposed')
+      expect(byAgent.mergedInto ?? null).toBeNull()
+      expect(byUser.reviewStatus).toBe('verified')
+      expect(byUser.mergedInto).toBe(target.id)
+    })
+
+    it('flags every agent work for review and leaves user works as written', async () => {
+      const data = { title: `work ${tag}`, type: 'book', needsReview: false }
+
+      const byAgent = await create('works', data, asAgent)
+      const byUser = await create('works', data, asUser)
+      const flagged = await create('works', { ...data, needsReview: true }, asUser)
+
+      expect(byAgent.needsReview).toBe(true)
+      expect(byUser.needsReview).toBe(false)
+      expect(flagged.needsReview).toBe(true)
+    })
+  })
+
+  const trash = (collection: 'entries' | 'creative-seeds', id: number) =>
+    payload.update({
+      collection,
+      id,
+      data: { deletedAt: new Date().toISOString() },
+      overrideAccess: true,
+    })
+
+  describe('trashed documents', () => {
+    const trashed = {
+      entries: { title: `trashed ${tag}`, kind: 'diary', body: 'body' },
+      'creative-seeds': { workingQuestion: `trashed ${tag}`, seedType: 'arc' },
+    } as const
+
+    it.each(['entries', 'creative-seeds'] as const)(
+      'hides trashed %s from agents and shows them to users',
+      async (slug) => {
+        const doc = await make(slug, trashed[slug])
+        await trash(slug, doc.id)
+        const query = (user: typeof asAgent | typeof asUser) =>
+          payload.find({
+            collection: slug,
+            where: { id: { equals: doc.id } },
+            trash: true,
+            user,
+            overrideAccess: false,
+            depth: 0,
+          })
+
+        expect((await query(asAgent)).totalDocs).toBe(0)
+        expect((await query(asUser)).docs.map((found) => found.id)).toEqual([doc.id])
+      },
+    )
+  })
+
+  describe('permanent deletes', () => {
+    const count = (collection: 'mentions' | 'connections', ids: number[]) =>
+      payload
+        .count({ collection, where: { id: { in: ids } }, overrideAccess: true })
+        .then((result) => result.totalDocs)
+
+    const mention = (entry: number, claim: number) =>
+      payload.create({
+        collection: 'mentions',
+        data: { verbatimExcerpt: `quote ${tag}`, entry, claim, voiceType: 'work' },
+        overrideAccess: true,
+      })
+
+    it('removes the mentions and connections of a permanently deleted claim', async () => {
+      const entry = await make('entries', { title: `delete ${tag}`, kind: 'diary', body: 'body' })
+      const other = await make('claims', { kind: 'claim', language: 'en', statement: `o ${tag}` })
+      const claim = await payload.create({
+        collection: 'claims',
+        data: { kind: 'claim', language: 'en', statement: `doomed ${tag}` },
+        overrideAccess: true,
+      })
+      const mentioned = await mention(entry.id, claim.id)
+      const connection = (sourceClaim: number, type: string, targetClaim: number) =>
+        payload.create({
+          collection: 'connections',
+          data: { sourceClaim, type: type as 'supports', targetClaim },
+          overrideAccess: true,
+        })
+      const outgoing = await connection(claim.id, 'supports', other.id)
+      const incoming = await connection(other.id, 'tension', claim.id)
+
+      await payload.delete({ collection: 'claims', id: claim.id, overrideAccess: true })
+
+      expect(await count('mentions', [mentioned.id])).toBe(0)
+      expect(await count('connections', [outgoing.id, incoming.id])).toBe(0)
+    })
+
+    it('removes the mentions of a permanently deleted entry but not of a trashed one', async () => {
+      const claim = await make('claims', { kind: 'claim', language: 'en', statement: `k ${tag}` })
+      const entry = await payload.create({
+        collection: 'entries',
+        data: { title: `gone ${tag}`, kind: 'diary', body: 'body' },
+        overrideAccess: true,
+      })
+      const mentioned = await mention(entry.id, claim.id)
+
+      await trash('entries', entry.id)
+      expect(await count('mentions', [mentioned.id])).toBe(1)
+
+      await payload.delete({
+        collection: 'entries',
+        id: entry.id,
+        trash: true,
+        overrideAccess: true,
+      })
+      expect(await count('mentions', [mentioned.id])).toBe(0)
     })
   })
 

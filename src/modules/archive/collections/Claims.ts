@@ -12,6 +12,23 @@ export const Claims = {
     useAsTitle: 'statement',
     defaultColumns: ['statement', 'kind', 'language', 'updatedAt'],
   },
+  hooks: {
+    beforeDelete: [
+      async ({ id, req }) => {
+        const cleanup = { overrideAccess: true, req } as const
+        await req.payload.delete({
+          collection: 'mentions',
+          where: { claim: { equals: id } },
+          ...cleanup,
+        })
+        await req.payload.delete({
+          collection: 'connections',
+          where: { or: [{ sourceClaim: { equals: id } }, { targetClaim: { equals: id } }] },
+          ...cleanup,
+        })
+      },
+    ],
+  },
   versions: false,
   fields: [
     {

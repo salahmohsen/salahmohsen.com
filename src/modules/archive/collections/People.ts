@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-import { archiveCreateForAgents } from '@/core/server/access'
+import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
 import { aliasesField, bidi } from './fields'
 
@@ -27,7 +27,10 @@ export const People = {
       type: 'collapsible',
       label: 'Aliases & Merge',
       admin: { initCollapsed: true },
-      fields: [aliasesField(), { name: 'mergedInto', type: 'relationship', relationTo: 'people' }],
+      fields: [
+        aliasesField(),
+        { name: 'mergedInto', type: 'relationship', relationTo: 'people', access: adminOnlyField },
+      ],
     },
     { name: 'notes', type: 'textarea', admin: bidi },
     {
@@ -65,6 +68,7 @@ export const People = {
       type: 'select',
       options: ['proposed', 'verified', 'merged'],
       defaultValue: 'proposed',
+      access: adminOnlyField,
       admin: { position: 'sidebar' },
     },
     {
