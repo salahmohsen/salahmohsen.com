@@ -1,0 +1,41 @@
+import type { McpCollectionTool } from '@/core/collections'
+
+import { ArchiveProfile } from './ArchiveProfile'
+import { Claims } from './Claims'
+import { Connections } from './Connections'
+import { CreativeSeeds } from './CreativeSeeds'
+import { Entries } from './Entries'
+import { LifeEvents } from './LifeEvents'
+import { Mentions } from './Mentions'
+import { People } from './People'
+import { Works } from './Works'
+
+export { addClaimEmbedding } from './claims-embedding'
+
+export const collections = [
+  Entries,
+  Works,
+  People,
+  LifeEvents,
+  Claims,
+  Mentions,
+  Connections,
+  CreativeSeeds,
+]
+
+export const globals = [ArchiveProfile]
+
+const read: McpCollectionTool[] = ['find', 'count']
+const readAndCreate: McpCollectionTool[] = ['find', 'count', 'create']
+
+/** The only MCP tools agents get on archive collections; every other collection tool stays denied. */
+export const archiveMcpTools: Record<string, McpCollectionTool[]> = {
+  [Entries.slug]: read,
+  [Works.slug]: readAndCreate,
+  [People.slug]: readAndCreate,
+  [LifeEvents.slug]: readAndCreate,
+  [Claims.slug]: read,
+  [Mentions.slug]: read,
+  [Connections.slug]: read,
+  [CreativeSeeds.slug]: read,
+}

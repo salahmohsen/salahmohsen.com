@@ -16,9 +16,16 @@ import {
   collections as coreCollections,
   localization,
   mcpConfig,
+  privateAccess,
   PrivateMedia,
   Users,
 } from './core/collections'
+import {
+  addClaimEmbedding,
+  archiveMcpTools,
+  collections as archiveCollections,
+  globals as archiveGlobals,
+} from './modules/archive/collections'
 import { migrations } from './migrations'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -46,7 +53,7 @@ const mediaSharp = {
 const imageTransformer = sharpTransformer({ sharp, collections: { media: mediaSharp } })
 const { canTransform } = imageTransformer
 
-const collections = [...coreCollections]
+const collections = [...coreCollections, ...archiveCollections]
 
 const r2Enabled = ENV.STORAGE === 'r2'
 
@@ -64,9 +71,54 @@ export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
+    dashboard: {
+      widgets: [],
+      defaultLayout: [
+        {
+          widgetSlug: 'collection-query',
+          width: 'medium',
+          data: {
+            title: 'Entries Needing Review',
+            relatedCollection: 'entries',
+            where: { needsReview: { equals: true } },
+            sortField: 'updatedAt',
+            sortDirection: 'desc',
+            limit: 5,
+          },
+        },
+        {
+          widgetSlug: 'collection-query',
+          width: 'medium',
+          data: {
+            title: 'Proposed Life Events',
+            relatedCollection: 'life-events',
+            where: { status: { equals: 'proposed' } },
+            sortField: 'occurredAt',
+            sortDirection: 'desc',
+            limit: 5,
+          },
+        },
+        {
+          widgetSlug: 'collection-query',
+          width: 'medium',
+          data: {
+            title: 'Incubating Creative Seeds',
+            relatedCollection: 'creative-seeds',
+            where: { status: { equals: 'incubating' } },
+            sortField: 'lastActivityAt',
+            sortDirection: 'desc',
+            limit: 5,
+          },
+        },
+        { widgetSlug: 'activity', width: 'medium' },
+        { widgetSlug: 'collections', width: 'full' },
+      ],
+    },
   },
   serverURL: ENV.SERVER_URL ?? '',
   collections,
+  globals: archiveGlobals,
+  queryPresets: { access: privateAccess, constraints: {} },
   editor: lexicalEditor(),
   secret: ENV.PAYLOAD_SECRET,
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
@@ -76,6 +128,7 @@ export default buildConfig({
     migrationDir: path.resolve(dirname, 'migrations'),
     prodMigrations: migrations,
     push: ENV.NODE_ENV === 'development',
+    afterSchemaInit: [addClaimEmbedding],
   }),
   localization,
   email:
@@ -86,7 +139,9 @@ export default buildConfig({
           defaultFromName: ENV.EMAIL_FROM_NAME,
         })
       : undefined,
-  plugins: [mcpPlugin(mcpConfig(collections))],
+  plugins: [
+    mcpPlugin(mcpConfig({ collections, globals: archiveGlobals, allowed: archiveMcpTools })),
+  ],
   upload: {
     limits: { fileSize: 20 * 1024 * 1024 },
     transformers: [
