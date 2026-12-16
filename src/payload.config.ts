@@ -15,6 +15,7 @@ import { ENV } from 'varlock/env'
 import {
   collections as coreCollections,
   localization,
+  mcpConfig,
   PrivateMedia,
   Users,
 } from './core/collections'
@@ -45,6 +46,8 @@ const mediaSharp = {
 const imageTransformer = sharpTransformer({ sharp, collections: { media: mediaSharp } })
 const { canTransform } = imageTransformer
 
+const collections = [...coreCollections]
+
 const r2Enabled = ENV.STORAGE === 'r2'
 
 const r2Client = (accessKeyId: string | undefined, secretAccessKey: string | undefined) =>
@@ -63,11 +66,12 @@ export default buildConfig({
     importMap: { baseDir: path.resolve(dirname) },
   },
   serverURL: ENV.SERVER_URL ?? '',
-  collections: [...coreCollections],
+  collections,
   editor: lexicalEditor(),
   secret: ENV.PAYLOAD_SECRET,
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
   db: postgresAdapter({
+    extensions: ['vector', 'pg_trgm'],
     pool: { connectionString: ENV.DATABASE_URL },
     migrationDir: path.resolve(dirname, 'migrations'),
     prodMigrations: migrations,
@@ -82,7 +86,7 @@ export default buildConfig({
           defaultFromName: ENV.EMAIL_FROM_NAME,
         })
       : undefined,
-  plugins: [mcpPlugin({})],
+  plugins: [mcpPlugin(mcpConfig(collections))],
   upload: {
     limits: { fileSize: 20 * 1024 * 1024 },
     transformers: [

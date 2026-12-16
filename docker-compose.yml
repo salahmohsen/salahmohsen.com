@@ -18,7 +18,7 @@ services:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/salahmohsen
 
   postgres:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:1.0.0-pg18-trixie
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
@@ -28,7 +28,7 @@ services:
       # Host port for running `pnpm dev` outside Docker.
       - '54329:5432'
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d salahmohsen']
       interval: 5s
