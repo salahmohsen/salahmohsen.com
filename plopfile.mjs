@@ -62,7 +62,7 @@ export default function generators(plop) {
       {
         type: 'modify',
         path: 'src/payload.config.ts',
-        pattern: /(collections: \[[\s\S]*?),?\s*\]/,
+        pattern: /(const collections = \[[\s\S]*?),?\s*\]/,
         template: '$1, ...{{camelCase name}}Collections]',
       },
       run('pnpm', ['generate:types'], { IS_BUILD: 'true' }),

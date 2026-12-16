@@ -109,7 +109,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17-alpine
+        image: pgvector/pgvector:1.0.0-pg18-trixie
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -181,7 +181,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17-alpine
+        image: pgvector/pgvector:1.0.0-pg18-trixie
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
