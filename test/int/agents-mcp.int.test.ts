@@ -82,7 +82,7 @@ describe('agents and MCP', () => {
       })
       const me = await json('GET', '/api/users/me', asAgent())
 
-      expect(login.status).toBeGreaterThanOrEqual(400)
+      expect(login.status).toBe(403)
       expect((await me.json()).user).toBeNull()
     })
 
