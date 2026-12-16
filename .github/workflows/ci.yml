@@ -126,6 +126,7 @@ jobs:
       PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
       SERVER_URL: http://localhost:3000
       STORAGE: local
+      EMAIL_PROVIDER: console
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -197,6 +198,7 @@ jobs:
       PAYLOAD_SECRET: ci-only-placeholder-not-a-real-secret-0000
       SERVER_URL: http://localhost:3000
       STORAGE: local
+      EMAIL_PROVIDER: console
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -236,3 +238,45 @@ jobs:
           set -e
           printf '%s\n' "$out"
           [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && printf '%s' "$out" | grep -q 'R2_ENDPOINT'
+      - name: The production image refuses to boot without a Resend API key
+        run: |
+          set +e
+          out=$(timeout 60 docker run --rm \
+            -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
+            -e PAYLOAD_SECRET=ci-only-placeholder-not-a-real-secret-0000 \
+            -e SERVER_URL=https://salahmohsen.com \
+            -e R2_ENDPOINT=https://ci.r2.cloudflarestorage.com \
+            -e R2_MEDIA_BUCKET=ci-media \
+            -e R2_MEDIA_ACCESS_KEY_ID=ci-media-key \
+            -e R2_MEDIA_SECRET_ACCESS_KEY=ci-media-secret \
+            -e R2_MEDIA_PUBLIC_URL=https://media.salahmohsen.com \
+            -e R2_PRIVATE_BUCKET=ci-private \
+            -e R2_PRIVATE_ACCESS_KEY_ID=ci-private-key \
+            -e R2_PRIVATE_SECRET_ACCESS_KEY=ci-private-secret \
+            -e EMAIL_FROM_ADDRESS=noreply@notify.salahmohsen.com \
+            salahmohsen:ci 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$out"
+          [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && printf '%s' "$out" | grep -q 'RESEND_API_KEY'
+      - name: The production image refuses to boot without a sender address
+        run: |
+          set +e
+          out=$(timeout 60 docker run --rm \
+            -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
+            -e PAYLOAD_SECRET=ci-only-placeholder-not-a-real-secret-0000 \
+            -e SERVER_URL=https://salahmohsen.com \
+            -e R2_ENDPOINT=https://ci.r2.cloudflarestorage.com \
+            -e R2_MEDIA_BUCKET=ci-media \
+            -e R2_MEDIA_ACCESS_KEY_ID=ci-media-key \
+            -e R2_MEDIA_SECRET_ACCESS_KEY=ci-media-secret \
+            -e R2_MEDIA_PUBLIC_URL=https://media.salahmohsen.com \
+            -e R2_PRIVATE_BUCKET=ci-private \
+            -e R2_PRIVATE_ACCESS_KEY_ID=ci-private-key \
+            -e R2_PRIVATE_SECRET_ACCESS_KEY=ci-private-secret \
+            -e RESEND_API_KEY=re_ci_dummy_key \
+            salahmohsen:ci 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$out"
+          [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && printf '%s' "$out" | grep -q 'EMAIL_FROM_ADDRESS'

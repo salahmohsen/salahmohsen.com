@@ -1,6 +1,7 @@
 import 'varlock/auto-load'
 
 import { postgresAdapter } from '@payloadcms/db-postgres'
+import { resendAdapter } from '@payloadcms/email-resend'
 import { mcpPlugin } from '@payloadcms/plugin-mcp'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { s3Storage } from '@payloadcms/storage-s3'
@@ -73,6 +74,14 @@ export default buildConfig({
     push: ENV.NODE_ENV === 'development',
   }),
   localization,
+  email:
+    ENV.EMAIL_PROVIDER === 'resend'
+      ? resendAdapter({
+          apiKey: ENV.RESEND_API_KEY ?? '',
+          defaultFromAddress: ENV.EMAIL_FROM_ADDRESS ?? '',
+          defaultFromName: ENV.EMAIL_FROM_NAME,
+        })
+      : undefined,
   plugins: [mcpPlugin({})],
   upload: {
     limits: { fileSize: 20 * 1024 * 1024 },
