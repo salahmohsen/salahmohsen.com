@@ -2,7 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents, isAdminUserField } from '@/core/server/access'
 
-import { requireLiveEntries, unlinkFromEntries } from './entry-links'
+import { lockEntryLinks, requireLiveEntries, unlinkFromEntries } from './entry-links'
 import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
 export const LifeEvents = {
@@ -16,7 +16,10 @@ export const LifeEvents = {
   enableQueryPresets: true,
   llmInstructions:
     'Dated life events. Agents can find, count and create events; new events stay proposed until a user confirms them. Link the entries that support an event in sourceEntries.',
-  hooks: { afterDelete: [unlinkFromEntries('life-events')] },
+  hooks: {
+    afterDelete: [unlinkFromEntries('life-events')],
+    beforeOperation: [lockEntryLinks],
+  },
   versions: false,
   fields: [
     { name: 'title', type: 'text', required: true, admin: bidi },

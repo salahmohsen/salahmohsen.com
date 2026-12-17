@@ -21,6 +21,8 @@ import { inTransaction, txRows } from '@/modules/archive/collections/mcp/db'
 import { normalizeArabicSearch } from '@/modules/archive/model/arabic-search'
 import { contentFingerprint } from '@/modules/archive/model/content-fingerprint'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
+import { nameKey } from '@/modules/archive/model/obsidian-links'
+import { runImport } from '@/modules/archive/server/archive-import'
 
 const missingId = 2_147_483_647
 const archiveCollections = [
@@ -1003,6 +1005,150 @@ describe('archive', () => {
 
     const renamePerson = (id: number, name: string, req?: PayloadRequest) =>
       payload.update({ collection: 'people', id, data: { name }, req, overrideAccess: true })
+
+    const importThread = (name: string, threadRef: string) => {
+      const externalId = `gmail:msg:${randomUUID().replaceAll('-', '')}`
+      const message = {
+        direction: 'inbound',
+        fromKey: nameKey(name),
+        sentAt: day2,
+        body: 'imported',
+        externalId,
+      } as const
+      return runImport(
+        payload,
+        {
+          people: [{ name, aliases: [], notes: 'filled by import' }],
+          sources: [],
+          chapters: [],
+          lifeEvents: [],
+          retiredEntryRefs: [externalId],
+          warnings: {},
+          entries: [
+            {
+              importRef: threadRef,
+              kind: 'correspondence',
+              title: 'Imported',
+              language: 'en',
+              occurredAt: day1,
+              datePrecision: 'exact',
+              writtenAt: day2,
+              subjects: [],
+              needsReview: false,
+              correspondence: { channel: 'email', threadRef, messages: [message] },
+            },
+          ],
+        },
+        true,
+      )
+    }
+
+    const saveDuringSenderWrite = async (
+      personId: number,
+      write: () => Promise<unknown>,
+      save: (req: PayloadRequest) => Promise<unknown>,
+    ) => {
+      const gate = await createPayloadRequest({ payload })
+      const editor = await createPayloadRequest({ payload, user: asUser })
+      const operations: Promise<PromiseSettledResult<unknown>[]>[] = []
+      const start = (operation: Promise<unknown>) =>
+        operations.push(Promise.allSettled([operation]))
+      let editorPid: number | undefined
+      try {
+        await inTransaction(gate, async () => {
+          await txRows(gate, sql`SELECT id FROM people WHERE id = ${personId} FOR NO KEY UPDATE`)
+          start(write())
+          const blockedWriter = async () => {
+            const { rows } = await txRows<{ pid: number }>(
+              gate,
+              sql`SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+            )
+            return rows[0]?.pid
+          }
+          await expect.poll(blockedWriter).toBeDefined()
+          start(
+            inTransaction(editor, async () => {
+              const { rows } = await txRows<{ pid: number }>(
+                editor,
+                sql`SELECT pg_backend_pid() AS pid`,
+              )
+              editorPid = rows[0]!.pid
+              return save(editor)
+            }),
+          )
+          await expect
+            .poll(async () => {
+              const { rows } = await txRows(
+                gate,
+                sql`SELECT 1 FROM pg_locks WHERE pid = ${editorPid ?? null}
+              AND NOT granted AND locktype = 'advisory' AND mode = 'ShareLock'
+              AND ${await blockedWriter()}::int = ANY(pg_blocking_pids(pid))`,
+              )
+              return rows.length
+            })
+            .toBe(1)
+        })
+      } finally {
+        await Promise.all(operations)
+      }
+      const results = (await Promise.all(operations)).flat()
+      return results.map((result) => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      })
+    }
+
+    it.each([
+      ['rename', 'id'],
+      ['rename', 'bulk'],
+      ['import', 'id'],
+      ['import', 'bulk'],
+    ])('saves a thread with an Admin edit lock during %s (%s)', async (writer, path) => {
+      const initial = `Initial ${randomUUID()}`
+      const person = await make('people', { name: initial })
+      const threadRef = `gmail:thread:${randomUUID().replaceAll('-', '')}`
+      const entry = await make('entries', {
+        title: 'Original',
+        kind: 'correspondence',
+        occurredAt: day1,
+        correspondence: { channel: 'email', threadRef, messages: [inbound(person.id, 'hello')] },
+        processing: { importRef: threadRef },
+      })
+      const name = writer === 'rename' ? `Renamed ${tag}` : initial
+      const admin = { user: asUser, overrideAccess: false, overrideLock: false }
+      const lock = await payload.create({
+        collection: 'payload-locked-documents',
+        data: {
+          document: { relationTo: 'entries', value: entry.id },
+          user: { relationTo: 'users', value: userId },
+        },
+        ...admin,
+      })
+      const options = { collection: 'entries', data: { needsReview: true }, ...admin } as const
+      const [, savedResult] = await saveDuringSenderWrite(
+        person.id,
+        () => (writer === 'rename' ? renamePerson(person.id, name) : importThread(name, threadRef)),
+        (req) =>
+          path === 'id'
+            ? payload.update({ ...options, id: entry.id, req })
+            : payload.update({ ...options, where: { id: { equals: entry.id } }, req }),
+      )
+      if (path === 'bulk') expect(savedResult).toMatchObject({ errors: [] })
+      const saved = await read(entry.id)
+      expect(saved.needsReview).toBe(true)
+      const body = writer === 'rename' ? 'hello' : 'imported'
+      expect(saved.bodyText).toBe(`[2026-01-02 | inbound | ${name}]\n${body}`)
+      expect(saved.processing?.contentFingerprint).toBe(contentFingerprint(saved))
+      expect(
+        (
+          await payload.count({
+            collection: 'payload-locked-documents',
+            where: { id: { equals: lock.id } },
+            ...admin,
+          })
+        ).totalDocs,
+      ).toBe(0)
+    })
 
     it.each([
       ['rename', 'id'],

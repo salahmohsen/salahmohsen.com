@@ -6,6 +6,7 @@ import {
   type CollectionAfterReadHook,
   type CollectionBeforeChangeHook,
   type CollectionBeforeDeleteHook,
+  type CollectionBeforeOperationHook,
   type FieldHook,
   type PayloadRequest,
 } from 'payload'
@@ -104,13 +105,32 @@ const findByIds = async <Slug extends 'people' | 'sources' | 'private-media'>(
 
 const senderNamesKey = sql`hashtext('archive-sender-names')`
 
-/** Lock before Payload reads the person and fills omitted fields, including during import. */
+/** Take exclusive access before an import, sender update or unlink locks any documents. */
 export const lockSenderNames = (req: PayloadRequest) =>
   txRows(req, sql`SELECT pg_advisory_xact_lock(${senderNamesKey})`)
 
+/** Allow concurrent saves and extraction, taking the shared lock before any row locks. */
+export const shareSenderNames = (req: PayloadRequest) =>
+  txRows(req, sql`SELECT pg_advisory_xact_lock_shared(${senderNamesKey})`)
+
+/** Order entry and citation writes before Payload reads omitted fields or removes Admin edit locks. */
+export const lockEntryLinks: CollectionBeforeOperationHook = async ({
+  collection,
+  operation,
+  req,
+}) => {
+  if (operation === 'delete' || (collection.slug === 'people' && operation === 'update')) {
+    await lockSenderNames(req)
+  } else if (
+    (collection.slug === 'entries' || collection.slug === 'life-events') &&
+    (operation === 'create' || operation === 'update' || operation === 'restoreVersion')
+  ) {
+    await shareSenderNames(req)
+  }
+}
+
 const peopleNames = async (req: PayloadRequest, ids: Ref[]) => {
   if (ids.length === 0) return new Map<string, string>()
-  await txRows(req, sql`SELECT pg_advisory_xact_lock_shared(${senderNamesKey})`)
   const people = await findByIds(req, 'people', ids, { name: true })
   return new Map(people.map((person) => [String(person.id), person.name]))
 }
