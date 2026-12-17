@@ -2,7 +2,9 @@ import type { CollectionConfig } from 'payload'
 
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
-import { bidi, languages } from './fields'
+import { normalizeArabicSearch } from '../model/arabic-search'
+import { claimKinds, languages } from '../model/archive-options'
+import { bidi } from './fields'
 
 export const Claims = {
   slug: 'claims',
@@ -13,6 +15,21 @@ export const Claims = {
     defaultColumns: ['statement', 'kind', 'language', 'updatedAt'],
   },
   hooks: {
+    beforeChange: [
+      ({ data, originalDoc }) => {
+        const statement = (data.statement ?? originalDoc?.statement) as string | undefined
+        const pivot: unknown = data.searchIndex?.englishPivot
+        if (statement === undefined && typeof pivot !== 'string') return data
+        return {
+          ...data,
+          searchIndex: {
+            ...data.searchIndex,
+            ...(statement !== undefined && { normalizedArabic: normalizeArabicSearch(statement) }),
+            ...(typeof pivot === 'string' && { englishPivot: pivot.normalize('NFKC') }),
+          },
+        }
+      },
+    ],
     beforeDelete: [
       async ({ id, req }) => {
         const cleanup = { overrideAccess: true, req } as const
@@ -38,9 +55,9 @@ export const Claims = {
           name: 'kind',
           type: 'select',
           required: true,
-          options: ['claim', 'observation', 'question'],
+          options: [...claimKinds],
         },
-        { name: 'language', type: 'select', required: true, options: languages },
+        { name: 'language', type: 'select', required: true, options: [...languages] },
       ],
     },
     { name: 'statement', type: 'textarea', required: true, admin: bidi },
@@ -54,7 +71,7 @@ export const Claims = {
           type: 'group',
           fields: [
             { name: 'englishPivot', type: 'text' },
-            { name: 'normalizedArabic', type: 'text', admin: bidi },
+            { name: 'normalizedArabic', type: 'text', admin: { ...bidi, readOnly: true } },
             { name: 'embeddingModel', type: 'text' },
           ],
         },

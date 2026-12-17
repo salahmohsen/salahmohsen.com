@@ -35,6 +35,7 @@ type McpConfigArgs = {
   collections: readonly Pick<CollectionConfig, 'slug'>[]
   globals: readonly Pick<GlobalConfig, 'slug'>[]
   allowed: Record<string, readonly McpCollectionTool[]>
+  tools: NonNullable<MCPPluginConfig['tools']>
 }
 
 const collectionTools = (allowed: readonly McpCollectionTool[] = []) => {
@@ -44,8 +45,8 @@ const collectionTools = (allowed: readonly McpCollectionTool[] = []) => {
   )
 }
 
-/** MCP plugin config that serves only API-key `agents` and exposes a collection tool only when `allowed` lists it; no global is exposed. */
-export const mcpConfig = ({ collections, globals, allowed }: McpConfigArgs) =>
+/** MCP plugin config that serves only API-key `agents` and exposes a collection tool only when `allowed` lists it; no global is exposed, plus the given top-level `tools`. */
+export const mcpConfig = ({ collections, globals, allowed, tools }: McpConfigArgs) =>
   ({
     oauth: false,
     access: ({ req }) => req.user?.collection === Agents.slug,
@@ -53,4 +54,5 @@ export const mcpConfig = ({ collections, globals, allowed }: McpConfigArgs) =>
       collections.map(({ slug }) => [slug, { tools: collectionTools(allowed[slug]) }]),
     ),
     globals: Object.fromEntries(globals.map(({ slug }) => [slug, { tools: deniedGlobalTools }])),
+    tools,
   }) satisfies MCPPluginConfig

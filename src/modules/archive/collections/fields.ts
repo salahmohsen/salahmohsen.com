@@ -2,9 +2,9 @@ import { validations, type ArrayField, type DateFieldValidation, type SelectFiel
 
 import { BIDI_AUTO_CLASS } from '@/shared/config/adminClasses'
 
-export const bidi = { className: BIDI_AUTO_CLASS } as const
+import { datePrecisions } from '../model/archive-options'
 
-export const languages = ['ar-eg', 'ar-msa', 'en', 'mixed']
+export const bidi = { className: BIDI_AUTO_CLASS } as const
 
 export const aliasesField = () =>
   ({
@@ -17,7 +17,7 @@ export const datePrecisionField = () =>
   ({
     name: 'datePrecision',
     type: 'select',
-    options: ['exact', 'month', 'year', 'circa', 'undated'],
+    options: [...datePrecisions],
     defaultValue: 'exact',
   }) satisfies SelectField
 

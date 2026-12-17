@@ -2,6 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import { archiveTrashHiddenFromAgents } from '@/core/server/access'
 
+import { seedStatuses, seedTypes } from '../model/archive-options'
 import { bidi } from './fields'
 
 export const CreativeSeeds = {
@@ -50,7 +51,7 @@ export const CreativeSeeds = {
     {
       name: 'status',
       type: 'select',
-      options: ['incubating', 'ready', 'in-progress', 'published', 'compost'],
+      options: [...seedStatuses],
       defaultValue: 'incubating',
       admin: { position: 'sidebar' },
     },
@@ -58,7 +59,7 @@ export const CreativeSeeds = {
       name: 'seedType',
       type: 'select',
       required: true,
-      options: ['convergence', 'tension', 'arc', 'stale-spark'],
+      options: [...seedTypes],
       admin: { position: 'sidebar' },
     },
     {

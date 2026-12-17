@@ -975,7 +975,7 @@ export interface CreativeSeed {
   claims?: (number | Claim)[] | null;
   connections?: (number | Connection)[] | null;
   status?: ('incubating' | 'ready' | 'in-progress' | 'published' | 'compost') | null;
-  seedType: 'convergence' | 'tension' | 'arc' | 'stale-spark';
+  seedType: 'convergence' | 'tension' | 'arc' | 'recurrence';
   medium?: ('undecided' | 'essay' | 'photography' | 'film' | 'project') | null;
   score?: number | null;
   lastActivityAt?: string | null;

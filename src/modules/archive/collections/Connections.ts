@@ -7,6 +7,7 @@ import {
 
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
+import { connectionTypes } from '../model/archive-options'
 import { bidi } from './fields'
 
 type ClaimId = string | number
@@ -78,7 +79,7 @@ export const Connections = {
           name: 'type',
           type: 'select',
           required: true,
-          options: ['supports', 'tension', 'evolves-from', 'recurs', 'answers'],
+          options: [...connectionTypes],
         },
         { name: 'targetClaim', type: 'relationship', relationTo: 'claims', required: true },
       ],
