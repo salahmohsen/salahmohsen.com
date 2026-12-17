@@ -85,15 +85,14 @@ export const storedThread = (
       if (fromKey !== null && !from)
         throw new ImportInputError('message sender does not resolve to one person')
       const wanted = { direction, from, sentAt, externalId, body: normalizeEntryText(body) }
+      const predecessor = state.predecessors.get(externalId)
+      if (!predecessor) return wanted
       const previous = current.get(externalId)
       if (previous && messageKey(previous) !== messageKey(wanted)) {
         throw new ImportStateError('stored message content differs from the bundle')
       }
-      const predecessor = state.predecessors.get(externalId)
-      if (predecessor) {
-        const legacy = state.convert(prepareObsidianMarkdown(body, renderObsidianLinks).blocks)
-        verifyLegacyMessage(predecessor, wanted, legacy)
-      }
+      const legacy = state.convert(prepareObsidianMarkdown(body, renderObsidianLinks).blocks)
+      verifyLegacyMessage(predecessor, wanted, legacy)
       return wanted
     }),
   }
