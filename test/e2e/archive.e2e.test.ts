@@ -211,7 +211,9 @@ test.describe('Archive admin', () => {
 
     await page.getByRole('link', { name: entryTitle }).first().click()
     await expect(page).toHaveURL(/\/admin\/collections\/entries\/\d+/)
-    await expect(page.locator('.entry-body .ContentEditable__root')).toContainText(arabicQuote)
+    const editor = page.locator('.entry-body .ContentEditable__root')
+    await editor.waitFor({ state: 'visible' })
+    await expect(editor).toContainText(arabicQuote)
     await page.locator('.doc-controls__popup').click()
     await page.getByRole('menuitem', { name: 'Delete' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click()
