@@ -17,7 +17,8 @@ import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
 import { contentFingerprint } from '../model/content-fingerprint'
 import { extractEntryText, hasEntryTextContent } from '../model/entry-text'
-import { bidi, datePrecisionField, languages, validateCalendarDate } from './fields'
+import { languages } from '../model/archive-options'
+import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
   const standard = await validations.richText(value, options)
@@ -193,7 +194,7 @@ export const Entries = {
     {
       name: 'language',
       type: 'select',
-      options: languages,
+      options: [...languages],
       defaultValue: 'ar-eg',
       admin: { position: 'sidebar' },
     },

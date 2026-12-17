@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
 import type { Agent, User } from '@/payload-types'
+import { normalizeArabicSearch } from '@/modules/archive/model/arabic-search'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 const missingId = 2_147_483_647
@@ -826,6 +827,53 @@ describe('archive', () => {
         expect.closeTo(1 - Math.SQRT1_2, 5),
         expect.closeTo(1, 5),
       ])
+    })
+  })
+
+  describe('claim lexical search', () => {
+    it('has trigram GIN indexes on the normalized Arabic text and the English pivot', async () => {
+      const { rows } = await payload.db.pool.query<{ indexname: string; indexdef: string }>(
+        `SELECT indexname, indexdef FROM pg_indexes
+         WHERE indexname LIKE 'claims_search_index_%_trgm_idx' ORDER BY indexname`,
+      )
+
+      expect(rows.map((row) => row.indexname)).toEqual([
+        'claims_search_index_english_pivot_trgm_idx',
+        'claims_search_index_normalized_arabic_trgm_idx',
+      ])
+      expect(rows[0]?.indexdef).toMatch(/USING gin \(search_index_english_pivot gin_trgm_ops\)/)
+      expect(rows[1]?.indexdef).toMatch(/USING gin \(search_index_normalized_arabic gin_trgm_ops\)/)
+    })
+
+    it('derives normalizedArabic from the statement on every write and ignores a submitted value', async () => {
+      const statement = `إتطردت مِن الشغل ${tag}`
+      const claim = await make('claims', {
+        kind: 'claim',
+        language: 'ar-eg',
+        statement,
+        searchIndex: { normalizedArabic: 'submitted' },
+      })
+      expect(claim.searchIndex?.normalizedArabic).toBe(normalizeArabicSearch(statement))
+
+      const changed = `أُطرد ${tag}`
+      const updated = await payload.update({
+        collection: 'claims',
+        id: claim.id,
+        data: { statement: changed },
+        overrideAccess: true,
+      })
+      expect(updated.searchIndex?.normalizedArabic).toBe(normalizeArabicSearch(changed))
+
+      const pivoted = await payload.update({
+        collection: 'claims',
+        id: claim.id,
+        data: { searchIndex: { englishPivot: 'fired', normalizedArabic: 'again' } },
+        overrideAccess: true,
+      })
+      expect(pivoted.searchIndex).toMatchObject({
+        englishPivot: 'fired',
+        normalizedArabic: normalizeArabicSearch(changed),
+      })
     })
   })
 })

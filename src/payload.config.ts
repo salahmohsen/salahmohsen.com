@@ -21,8 +21,9 @@ import {
   Users,
 } from './core/collections'
 import {
-  addClaimEmbedding,
+  addClaimSearchIndexes,
   archiveMcpTools,
+  archiveSynthesisTools,
   collections as archiveCollections,
   globals as archiveGlobals,
 } from './modules/archive/collections'
@@ -128,7 +129,7 @@ export default buildConfig({
     migrationDir: path.resolve(dirname, 'migrations'),
     prodMigrations: migrations,
     push: ENV.NODE_ENV === 'development',
-    afterSchemaInit: [addClaimEmbedding],
+    afterSchemaInit: [addClaimSearchIndexes],
   }),
   localization,
   email:
@@ -140,7 +141,17 @@ export default buildConfig({
         })
       : undefined,
   plugins: [
-    mcpPlugin(mcpConfig({ collections, globals: archiveGlobals, allowed: archiveMcpTools })),
+    mcpPlugin(
+      mcpConfig({
+        collections,
+        globals: archiveGlobals,
+        allowed: archiveMcpTools,
+        tools: archiveSynthesisTools({
+          apiKey: ENV.VOYAGE_API_KEY,
+          baseUrl: ENV.VOYAGE_BASE_URL,
+        }),
+      }),
+    ),
   ],
   upload: {
     limits: { fileSize: 20 * 1024 * 1024 },

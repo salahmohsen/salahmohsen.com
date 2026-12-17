@@ -2,7 +2,8 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
-import { aliasesField, bidi, languages } from './fields'
+import { languages } from '../model/archive-options'
+import { aliasesField, bidi } from './fields'
 
 export const Sources = {
   slug: 'sources',
@@ -41,7 +42,7 @@ export const Sources = {
       type: 'row',
       fields: [
         { name: 'creator', type: 'text', admin: bidi },
-        { name: 'language', type: 'select', options: languages },
+        { name: 'language', type: 'select', options: [...languages] },
       ],
     },
     { name: 'url', type: 'text' },

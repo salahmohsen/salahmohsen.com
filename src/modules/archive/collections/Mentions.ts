@@ -2,7 +2,8 @@ import type { CollectionConfig } from 'payload'
 
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
-import { bidi, languages, validateCalendarDate } from './fields'
+import { languages, stances, voiceTypes } from '../model/archive-options'
+import { bidi, validateCalendarDate } from './fields'
 
 export const Mentions = {
   slug: 'mentions',
@@ -29,9 +30,9 @@ export const Mentions = {
           name: 'voiceType',
           type: 'select',
           required: true,
-          options: ['self', 'source', 'external-person'],
+          options: [...voiceTypes],
         },
-        { name: 'stance', type: 'select', options: ['assert', 'lean', 'hunch', 'reject'] },
+        { name: 'stance', type: 'select', options: [...stances] },
       ],
     },
     {
@@ -54,7 +55,7 @@ export const Mentions = {
     {
       name: 'language',
       type: 'select',
-      options: languages,
+      options: [...languages],
       admin: { position: 'sidebar' },
     },
     {

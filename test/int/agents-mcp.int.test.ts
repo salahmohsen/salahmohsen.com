@@ -33,6 +33,12 @@ const archiveCreates = {
   people: { name: 'Agent person' },
   'life-events': { title: 'Agent event' },
 } as const
+const synthesisTools = [
+  'retrieve_claim_candidates',
+  'commit_entry_extraction',
+  'score_creative_seeds',
+  'propose_seed_questions',
+] as const
 const unexposed = ['users', 'agents', 'private-media', 'media', 'folders', 'tags'] as const
 
 describe('agents and MCP', () => {
@@ -151,6 +157,13 @@ describe('agents and MCP', () => {
       expect((await mcp('tools/list', `JWT ${userToken}`)).status).toBe(403)
     })
 
+    it.each(synthesisTools)('refuses %s to anonymous callers and signed-in users', async (name) => {
+      const params = { name, arguments: {} }
+
+      expect((await mcp('tools/call', undefined, params)).status).toBe(403)
+      expect((await mcp('tools/call', `JWT ${userToken}`, params)).status).toBe(403)
+    })
+
     it('does not serve OAuth', async () => {
       const register = await request('/api/mcp/oauth/register', {
         method: 'POST',
@@ -173,6 +186,7 @@ describe('agents and MCP', () => {
         'findDocuments',
         'createDocuments',
         'getConfigInfo',
+        ...synthesisTools,
       ])
       expect((await call.json()).result.content[0].text).toBe(
         'Collections: entries, sources, people, life-events, claims, mentions, connections, creative-seeds\nGlobals: none',

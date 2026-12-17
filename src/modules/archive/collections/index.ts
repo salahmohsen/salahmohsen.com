@@ -10,7 +10,8 @@ import { Mentions } from './Mentions'
 import { People } from './People'
 import { Sources } from './Sources'
 
-export { addClaimEmbedding } from './claims-embedding'
+export { addClaimSearchIndexes } from './claims-search-indexes'
+export { archiveSynthesisTools } from './mcp/tools'
 
 export const collections = [
   Entries,
