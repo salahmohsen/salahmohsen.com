@@ -127,6 +127,28 @@ describe('archive', () => {
     })
   })
 
+  describe('calendar date validation', () => {
+    const base = { title: `تاريخ ${tag}`, kind: 'diary', body: 'body' } as const
+
+    it('rejects an impossible date with a field validation error', async () => {
+      const error = await payload
+        .create({
+          collection: 'entries',
+          data: { ...base, occurredAt: '2025-02-30T00:00:00.000Z' },
+          overrideAccess: true,
+        })
+        .catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(ValidationError)
+      expect((error as ValidationError).data.errors[0]?.path).toBe('occurredAt')
+    })
+
+    it('accepts a leap day', async () => {
+      const entry = await make('entries', { ...base, occurredAt: '2024-02-29T00:00:00.000Z' })
+      expect(entry.occurredAt).toBe('2024-02-29T00:00:00.000Z')
+    })
+  })
+
   describe('entry content fingerprint', () => {
     const base = { title: `عنوان ${tag}`, kind: 'diary', body: 'سطر أول\nline two' }
     const read = (id: number) =>

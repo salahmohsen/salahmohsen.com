@@ -2,7 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
-import { bidi, datePrecisionField } from './fields'
+import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
 export const LifeEvents = {
   slug: 'life-events',
@@ -21,7 +21,7 @@ export const LifeEvents = {
     {
       type: 'row',
       fields: [
-        { name: 'occurredAt', type: 'date' },
+        { name: 'occurredAt', type: 'date', validate: validateCalendarDate },
         datePrecisionField(),
         { name: 'era', type: 'text', admin: bidi },
       ],

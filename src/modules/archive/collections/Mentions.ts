@@ -2,7 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
-import { bidi, languages } from './fields'
+import { bidi, languages, validateCalendarDate } from './fields'
 
 export const Mentions = {
   slug: 'mentions',
@@ -57,8 +57,18 @@ export const Mentions = {
       options: languages,
       admin: { position: 'sidebar' },
     },
-    { name: 'occurredAt', type: 'date', admin: { position: 'sidebar' } },
-    { name: 'observedAt', type: 'date', admin: { position: 'sidebar' } },
+    {
+      name: 'occurredAt',
+      type: 'date',
+      validate: validateCalendarDate,
+      admin: { position: 'sidebar' },
+    },
+    {
+      name: 'observedAt',
+      type: 'date',
+      validate: validateCalendarDate,
+      admin: { position: 'sidebar' },
+    },
     {
       name: 'alwaysOnCandidate',
       type: 'checkbox',

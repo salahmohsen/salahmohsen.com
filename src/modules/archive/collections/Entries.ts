@@ -4,7 +4,7 @@ import { archiveTrashHiddenFromAgents } from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
 import { contentFingerprint } from '../model/content-fingerprint'
-import { bidi, datePrecisionField, languages } from './fields'
+import { bidi, datePrecisionField, languages, validateCalendarDate } from './fields'
 
 export const Entries = {
   slug: 'entries',
@@ -77,9 +77,9 @@ export const Entries = {
             {
               type: 'row',
               fields: [
-                { name: 'occurredAt', type: 'date' },
+                { name: 'occurredAt', type: 'date', validate: validateCalendarDate },
                 datePrecisionField(),
-                { name: 'observedAt', type: 'date' },
+                { name: 'observedAt', type: 'date', validate: validateCalendarDate },
               ],
             },
             {
