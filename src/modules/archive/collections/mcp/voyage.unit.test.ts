@@ -39,6 +39,35 @@ describe('voyageEmbedder', () => {
     ])
   })
 
+  it('falls back to key-prefix routing for an empty baseUrl', async () => {
+    await voyageEmbedder({ apiKey: 'al-test-key', baseUrl: '' })(['x'], 'query')
+    await voyageEmbedder({ apiKey: 'pa-test-key', baseUrl: '' })(['x'], 'query')
+    expect(voyage.requests.map(({ url }) => url)).toEqual([
+      'https://ai.mongodb.com/v1/embeddings',
+      'https://api.voyageai.com/v1/embeddings',
+    ])
+  })
+
+  it('fails at once when Retry-After is longer than the wait budget', async () => {
+    voyage.statuses = [{ status: 429, retryAfter: 60 }]
+    await expect(embed(['x'], 'query')).rejects.toMatchObject({
+      code: 'request-failed',
+      status: 429,
+    })
+    expect(voyage.requests).toHaveLength(1)
+  })
+
+  it('classifies a body read failure as request-failed after retrying', async () => {
+    voyage.brokenBodies = 3
+    await expect(embed(['x'], 'query')).rejects.toMatchObject({ code: 'request-failed' })
+    expect(voyage.requests).toHaveLength(3)
+  })
+
+  it('classifies an unparseable success body as malformed-response', async () => {
+    voyage.respond = () => ({})
+    await expect(embed(['x'], 'query')).rejects.toMatchObject({ code: 'malformed-response' })
+  })
+
   it('retries a 429 once the server allows it', async () => {
     voyage.statuses = [{ status: 429, retryAfter: 0 }]
     await expect(embed(['x'], 'query')).resolves.toHaveLength(1)

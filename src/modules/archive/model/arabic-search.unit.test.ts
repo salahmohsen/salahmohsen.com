@@ -33,6 +33,14 @@ describe('normalizeArabicSearch', () => {
     expect(normalizeArabicSearch(once)).toBe(once)
   })
 
+  it('composes accents separated by an invisible character on the first call', () => {
+    const input = 'cafe\u200B\u0301'
+    const once = normalizeArabicSearch(input)
+    expect(once).toBe('caf\u00E9')
+    expect(normalizeArabicSearch(once)).toBe(once)
+    expect(searchTokens(input)).toEqual(searchTokens(once))
+  })
+
   it('composes decomposed alef-madda before folding', () => {
     expect(normalizeArabicSearch('آخر')).toBe('اخر')
   })

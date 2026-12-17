@@ -875,5 +875,22 @@ describe('archive', () => {
         normalizedArabic: normalizeArabicSearch(changed),
       })
     })
+
+    it('folds compatibility characters in englishPivot at write time and leaves plain English alone', async () => {
+      const claim = await make('claims', {
+        kind: 'claim',
+        language: 'en',
+        statement: `pivot ${tag}`,
+        searchIndex: { englishPivot: 'o\uFB03ce' },
+      })
+      expect(claim.searchIndex?.englishPivot).toBe('office')
+      const plain = await payload.update({
+        collection: 'claims',
+        id: claim.id,
+        data: { searchIndex: { englishPivot: 'I got fired from work' } },
+        overrideAccess: true,
+      })
+      expect(plain.searchIndex?.englishPivot).toBe('I got fired from work')
+    })
   })
 })

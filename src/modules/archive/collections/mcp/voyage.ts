@@ -31,8 +31,17 @@ const embeddingsResponse = z.object({
 
 const retryAfterSeconds = (response: Response) => {
   const seconds = Number.parseInt(response.headers.get('retry-after') ?? '', 10)
-  return Number.isNaN(seconds) ? undefined : Math.min(Math.max(seconds, 0), maxRetryAfterSeconds)
+  return Number.isNaN(seconds) ? undefined : Math.max(seconds, 0)
 }
+
+const retryable = (status: number, retryAfter: number | undefined) =>
+  (status === 429 || status >= 500) && (retryAfter ?? 0) <= maxRetryAfterSeconds
+
+const parsedBody = (response: Response) =>
+  response.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  })
 
 const failureMessage = async (response: Response) => {
   const body: unknown = await response.json().catch(() => undefined)
@@ -50,12 +59,13 @@ const attempt = async (url: string, apiKey: string, body: string) => {
       body,
       signal: AbortSignal.timeout(20_000),
     })
-    if (response.ok) return { json: await response.json().catch(() => undefined) }
+    if (response.ok) return { json: await parsedBody(response) }
+    const retryAfter = retryAfterSeconds(response)
     return {
-      retry: response.status === 429 || response.status >= 500,
+      retry: retryable(response.status, retryAfter),
       status: response.status,
       message: await failureMessage(response),
-      retryAfter: retryAfterSeconds(response),
+      retryAfter,
     }
   } catch (error) {
     const timedOut = error instanceof DOMException && error.name === 'TimeoutError'
@@ -80,8 +90,22 @@ const vectorsOf = (json: unknown, expected: number) => {
   return data.map(({ embedding }) => embedding)
 }
 
-const baseUrlOf = ({ apiKey = '', baseUrl }: VoyageConfig) =>
-  baseUrl ?? (apiKey.startsWith('al-') ? atlasBaseUrl : voyageBaseUrl)
+const baseUrlOf = ({ apiKey = '', baseUrl = '' }: VoyageConfig) => {
+  if (baseUrl !== '') return baseUrl
+  return apiKey.startsWith('al-') ? atlasBaseUrl : voyageBaseUrl
+}
+
+const requestBody = (texts: string[], inputType: 'document' | 'query') =>
+  JSON.stringify({
+    input: texts,
+    model: claimEmbeddingModel,
+    input_type: inputType,
+    output_dimension: claimEmbeddingDimensions,
+    output_dtype: 'float',
+  })
+
+const retryDelayMs = (retryAfter: number | undefined, tries: number) =>
+  retryAfter === undefined ? (backoffMs[tries] ?? 0) : retryAfter * 1000
 
 /** Returns `embed(texts, inputType)`: one finite 1024-d vector per text, in input order; retries 429, 5xx and network errors up to three attempts. */
 export const voyageEmbedder =
@@ -89,13 +113,7 @@ export const voyageEmbedder =
     if (texts.length === 0) return []
     if (!config.apiKey) throw new VoyageError('not-configured', 'VOYAGE_API_KEY is not set')
     const url = `${baseUrlOf(config)}/embeddings`
-    const body = JSON.stringify({
-      input: texts,
-      model: claimEmbeddingModel,
-      input_type: inputType,
-      output_dimension: claimEmbeddingDimensions,
-      output_dtype: 'float',
-    })
+    const body = requestBody(texts, inputType)
     let last: Exclude<Attempt, { json: unknown }> = { retry: true }
     for (let tries = 0; tries < maxAttempts; tries++) {
       const result = await attempt(url, config.apiKey, body)
@@ -108,11 +126,7 @@ export const voyageEmbedder =
         )
       }
       last = result
-      if (tries < maxAttempts - 1) {
-        await sleep(
-          result.retryAfter === undefined ? (backoffMs[tries] ?? 0) : result.retryAfter * 1000,
-        )
-      }
+      if (tries < maxAttempts - 1) await sleep(retryDelayMs(result.retryAfter, tries))
     }
     throw new VoyageError('request-failed', 'Voyage request failed after retries', last.status)
   }

@@ -154,7 +154,9 @@ const candidateOf = (cluster: Cluster, mentionsByClaim: ReadonlyMap<number, Grap
 export const detectSeedCandidates = ({ edges, mentions }: SeedGraph) => {
   const mentionsByClaim = new Map<number, GraphMention[]>()
   for (const mention of mentions) {
-    mentionsByClaim.set(mention.claimId, [...(mentionsByClaim.get(mention.claimId) ?? []), mention])
+    const group = mentionsByClaim.get(mention.claimId) ?? []
+    group.push(mention)
+    mentionsByClaim.set(mention.claimId, group)
   }
   const live = edges.filter(
     ({ status, sourceClaimId, targetClaimId }) =>

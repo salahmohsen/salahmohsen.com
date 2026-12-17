@@ -20,6 +20,7 @@ export const normalizeArabicSearch = (text: string) =>
     .normalize('NFKC')
     .replace(diacritics, '')
     .replace(invisible, '')
+    .normalize('NFKC')
     .replace(foldable, (letter) => folds[letter] ?? letter)
     .replace(easternDigits, asciiDigit)
     .toLowerCase()

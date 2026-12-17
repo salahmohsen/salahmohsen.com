@@ -20,6 +20,7 @@ export const voyageNetwork = () => {
     requests: [] as VoyageRequest[],
     vectors: new Map<string, number[]>(),
     statuses: [] as QueuedStatus[],
+    brokenBodies: 0,
     respond: undefined as ((input: string[]) => Record<string, unknown>) | undefined,
   }
   const embeddings: HttpResponseResolver = async ({ request }) => {
@@ -29,6 +30,15 @@ export const voyageNetwork = () => {
       authorization: request.headers.get('authorization'),
       body,
     })
+    if (voyage.brokenBodies > 0) {
+      voyage.brokenBodies -= 1
+      return new HttpResponse(
+        new ReadableStream({
+          start: (controller) => controller.error(new TypeError('terminated')),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
     const queued = voyage.statuses.shift()
     if (queued) {
       return HttpResponse.json(
@@ -64,6 +74,7 @@ export const voyageNetwork = () => {
     voyage.requests = []
     voyage.vectors.clear()
     voyage.statuses = []
+    voyage.brokenBodies = 0
     voyage.respond = undefined
   })
   afterAll(() => server.close())

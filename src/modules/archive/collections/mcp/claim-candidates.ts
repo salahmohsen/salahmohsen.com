@@ -131,7 +131,11 @@ export const claimRows = async (req: PayloadRequest, ids: readonly number[]) =>
 /** Groups mention rows by their claim id. */
 export const groupByClaim = (rows: readonly MentionRow[]) => {
   const groups = new Map<number, MentionRow[]>()
-  for (const row of rows) groups.set(row.claim_id, [...(groups.get(row.claim_id) ?? []), row])
+  for (const row of rows) {
+    const group = groups.get(row.claim_id) ?? []
+    group.push(row)
+    groups.set(row.claim_id, group)
+  }
   return groups
 }
 

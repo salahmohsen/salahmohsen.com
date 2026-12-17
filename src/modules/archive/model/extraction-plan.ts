@@ -67,22 +67,28 @@ const refKey = (ref: ClaimRef) => ('tempKey' in ref ? `t:${ref.tempKey}` : `c:${
 
 const sortedUnique = (ids: number[]) => [...new Set(ids)].toSorted((a, b) => a - b)
 
-const voiceProblem = (mention: Mention) => {
-  const { voiceType, sourceId, personId, speakerLabel } = mention
-  if (voiceType === 'self') {
-    return sourceId === undefined && personId === undefined && speakerLabel === undefined
-      ? undefined
-      : 'A self mention cannot have sourceId, personId or speakerLabel.'
-  }
-  if (voiceType === 'source') {
-    return sourceId !== undefined && personId === undefined
-      ? undefined
-      : 'A source mention needs sourceId and cannot have personId.'
-  }
-  return (personId !== undefined || speakerLabel !== undefined) && sourceId === undefined
+const selfVoiceProblem = ({ sourceId, personId, speakerLabel }: Mention) =>
+  sourceId === undefined && personId === undefined && speakerLabel === undefined
+    ? undefined
+    : 'A self mention cannot have sourceId, personId or speakerLabel.'
+
+const sourceVoiceProblem = ({ sourceId, personId }: Mention) =>
+  sourceId !== undefined && personId === undefined
+    ? undefined
+    : 'A source mention needs sourceId and cannot have personId.'
+
+const externalVoiceProblem = ({ sourceId, personId, speakerLabel }: Mention) =>
+  (personId !== undefined || speakerLabel !== undefined) && sourceId === undefined
     ? undefined
     : 'An external-person mention needs personId or speakerLabel and cannot have sourceId.'
-}
+
+const voiceProblems = {
+  self: selfVoiceProblem,
+  source: sourceVoiceProblem,
+  'external-person': externalVoiceProblem,
+} satisfies Record<Mention['voiceType'], (mention: Mention) => string | undefined>
+
+const voiceProblem = (mention: Mention) => voiceProblems[mention.voiceType](mention)
 
 const problem = (code: PlanProblemCode, path: Array<string | number>, message: string) => ({
   path,

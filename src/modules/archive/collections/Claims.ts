@@ -18,10 +18,15 @@ export const Claims = {
     beforeChange: [
       ({ data, originalDoc }) => {
         const statement = (data.statement ?? originalDoc?.statement) as string | undefined
-        if (statement === undefined) return data
+        const pivot: unknown = data.searchIndex?.englishPivot
+        if (statement === undefined && typeof pivot !== 'string') return data
         return {
           ...data,
-          searchIndex: { ...data.searchIndex, normalizedArabic: normalizeArabicSearch(statement) },
+          searchIndex: {
+            ...data.searchIndex,
+            ...(statement !== undefined && { normalizedArabic: normalizeArabicSearch(statement) }),
+            ...(typeof pivot === 'string' && { englishPivot: pivot.normalize('NFKC') }),
+          },
         }
       },
     ],

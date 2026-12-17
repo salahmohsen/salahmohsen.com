@@ -170,6 +170,12 @@ describe('retrieve_claim_candidates', () => {
       expect(await found({ arabicQuery: 'zzqx', englishPivot: 'FIRED' }, claim)).toEqual([claim])
     })
 
+    it('matches a ligature pivot stored folded against a plain query', async () => {
+      const live = await archive.entry(entryText)
+      const claim = await seedClaim(arabic, { entryId: live.id, pivot: 'o\uFB03ce move' })
+      expect(await found({ arabicQuery: 'zzqx', englishPivot: 'office' }, claim)).toEqual([claim])
+    })
+
     it('gives no lexical results for a query of punctuation only', async () => {
       const { data } = await retrieve({ arabicQuery: '%_ ؟' })
       expect(data.lanes.lexical).toEqual([])
