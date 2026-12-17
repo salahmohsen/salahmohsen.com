@@ -1,3 +1,5 @@
+import { getDataLoader } from 'payload'
+
 import type { Entry } from '@/payload-types'
 import { inSequence } from '@/shared/lib/in-sequence'
 
@@ -249,7 +251,7 @@ const update = async (
 
 /**
  * Creates or updates one entry per draft, keyed by `processing.importRef`, writing only what differs.
- * Every subject name resolves before the first write. A new entry is created first and rewritten once when it links to a later new entry.
+ * Every subject name resolves before the first write. Links between new entries resolve together after all creates.
  * An entry in the trash is left alone, and `needsReview` is only set on create so a review done in Admin survives reruns.
  */
 export const syncEntries = async (
@@ -281,17 +283,21 @@ export const syncEntries = async (
   const items = drafts.map((draft) => plan(draft, state)).filter((item) => !item.empty)
   const result: EntrySyncResult = { ...emptyCounts(), relinked: 0, byKind: {}, needsReview: 0 }
   const written = new Map<string, string>()
-  await inSequence(
+  const created = await inSequence(
     items.filter(({ draft }) => !stored.has(draft.importRef)),
     async (item) => {
       const wanted = desired(item, undefined, state)
-      state.entryIds.set(item.draft.importRef, await create(context, item.draft, wanted))
+      const id = await create(context, item.draft, wanted)
       written.set(item.draft.importRef, bodyKey(wanted.body))
       result.create++
       tally(result, item.draft)
       recordAudit(item, new Set(), state)
+      return [item.draft.importRef, id] as const
     },
   )
+  // WARNING: Validating a person or source link can cache a miss for the same numeric entry ID before its insert.
+  if (context.req) context.req.payloadDataLoader = getDataLoader(context.req)
+  for (const [ref, id] of created) state.entryIds.set(ref, id)
   await inSequence(items, async (item) => {
     const { draft } = item
     const existing = stored.get(draft.importRef)

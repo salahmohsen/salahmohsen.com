@@ -11,6 +11,7 @@ import { extractEntryText } from '@/modules/archive/model/entry-text'
 import { linkedSubjects } from '@/modules/archive/model/entry-links'
 import { ImportInputError, type ImportPlanInput } from '@/modules/archive/model/import-plan'
 import { nameKey } from '@/modules/archive/model/obsidian-links'
+import { parseObsidianVault } from '@/modules/archive/model/obsidian-vault'
 import { runImport } from '@/modules/archive/server/archive-import'
 import { obsidianPlan, timelineImportPlan } from '@/modules/archive/server/archive-import-input'
 
@@ -989,6 +990,31 @@ describe('archive importers', () => {
       expect(stored.map((doc) => doc.type).sort()).toEqual(['book', 'film'])
       expect((await entryByRef(`twin:${tag}`)).subjects).toEqual([])
       expect((await runImport(payload, plan, true)).sources).toEqual({ ...zero, unchanged: 3 })
+    })
+
+    it('relinks both sides of a new diary cycle once, regardless of which target was created first', async () => {
+      const plan = parseObsidianVault(
+        [
+          { path: `${diaryDir}/1901-03-01.md`, text: 'See [[1901-03-02]]' },
+          { path: `${diaryDir}/1901-03-02.md`, text: 'See [[1901-03-01]]' },
+        ],
+        [],
+        'UTC',
+      )
+      const dry = await runImport(payload, plan, false)
+      const applied = await runImport(payload, plan, true)
+
+      expect(dry.entries).toMatchObject({ create: 2, relinked: 2 })
+      expect(applied.entries).toEqual(dry.entries)
+      const first = await entryByRef(diaryRef('1901-03-01.md'))
+      const second = await entryByRef(diaryRef('1901-03-02.md'))
+      expect(linkTargets(first.body)).toEqual([`entries:${second.id}`])
+      expect(linkTargets(second.body)).toEqual([`entries:${first.id}`])
+      expect((await runImport(payload, plan, true)).entries).toMatchObject({
+        ...zero,
+        unchanged: 2,
+        relinked: 0,
+      })
     })
 
     it('clears writtenAt that the source no longer carries', async () => {
