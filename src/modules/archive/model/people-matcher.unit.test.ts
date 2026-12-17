@@ -131,6 +131,13 @@ describe('buildPeopleMatcher', () => {
     expect(ids('Tarek Hossam', cycle)).toHaveLength(1)
   })
 
+  it('keeps multi-word names inside a sentence and paragraph', () => {
+    expect(ids('I met Nadia. Karim arrived later.')).toEqual([])
+    expect(ids('Nadia\n\nKarim')).toEqual([])
+    expect(ids('وسارة؟ النجار')).toEqual([])
+    expect(ids('Nadia‑Karim')).toEqual([4])
+  })
+
   it('splits tokens at hyphens, ZWNJ and punctuation but not inside words', () => {
     expect(ids('Nadia-Karim')).toEqual([4])
     expect(ids('Nadia\u200CKarim')).toEqual([])

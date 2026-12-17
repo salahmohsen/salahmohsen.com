@@ -586,6 +586,8 @@ describe('archive importers', () => {
   })
 
   it('inherits participants from an unchanged thread for a newly cited event', async () => {
+    await obsidian(true)
+    await timeline(true)
     const plan = await timelineImportPlan({ importer: 'timeline', apply: true, bundle: bundlePath })
     const importRef = `new-event:${tag}`
     const event = { ...plan.lifeEvents[0]!, importRef }
@@ -725,17 +727,22 @@ describe('archive importers', () => {
     const lonely = plan.entries.find((entry) => entry.importRef === lonelyThreadRef)
     if (lonely?.kind !== 'correspondence') throw new Error('thread missing')
     const blankRef = `gmail:thread:${tag}ff`
+    const externalId = `gmail:msg:${tag}ff`
     const blank = {
       ...plan,
       people: [],
       lifeEvents: [],
-      retiredEntryRefs: [lonelyRef],
+      retiredEntryRefs: [externalId],
       entries: [
         {
           ...lonely,
           importRef: blankRef,
           subjects: [],
-          correspondence: { ...lonely.correspondence, threadRef: blankRef },
+          correspondence: {
+            ...lonely.correspondence,
+            threadRef: blankRef,
+            messages: lonely.correspondence.messages.map((message) => ({ ...message, externalId })),
+          },
         },
       ],
     } satisfies ImportPlanInput

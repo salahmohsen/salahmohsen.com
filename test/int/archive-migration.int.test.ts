@@ -3,6 +3,7 @@ import { getPayload, type Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { migrations } from '@/migrations'
+import { contentFingerprint } from '@/modules/archive/model/content-fingerprint'
 import config from '@/payload.config'
 
 type Migration = (typeof migrations)[number]
@@ -96,7 +97,55 @@ describe('archive correspondence threads migration', () => {
     [refs.dirty]: null,
   })
 
+  const expectContent = async (migrated: boolean) => {
+    for (const [table, prefix, path] of [
+      ['entries', '', 'subjects'],
+      ['_entries_v', 'version_', 'version.subjects'],
+    ] as const) {
+      const { rows } = await query<{
+        title: string
+        bodyText: string
+        fingerprint: string
+        subjects: number[]
+      }>(
+        `SELECT ${prefix}title AS title, ${prefix}body_text AS "bodyText",
+          ${prefix}processing_content_fingerprint AS fingerprint,
+          ARRAY(SELECT people_id FROM ${table}_rels WHERE parent_id = e.id AND path = $1 ORDER BY "order") AS subjects
+         FROM ${table} e WHERE ${prefix}kind = 'correspondence' ORDER BY id`,
+        [path],
+      )
+      const headers: Record<string, string> = {
+        [refs.inboundExact]: 'inbound | Mina Halim',
+        [refs.inboundAlias]: 'inbound | Mina Halim',
+        [refs.inboundAmbiguous]: 'inbound | unknown',
+        [refs.inboundUnmatched]: 'inbound | unknown',
+        [refs.outbound]: 'outbound | Owner',
+        [refs.dirty]: 'unknown | unknown',
+      }
+      expect(rows).toHaveLength(prefix ? 1 : 6)
+      for (const { title, bodyText, fingerprint, subjects } of rows) {
+        const header = migrated ? `[1902-03-04 | ${headers[title]}]\n` : ''
+        expect(bodyText).toBe(`${header}text of ${title}`)
+        expect(fingerprint).toBe(
+          contentFingerprint({
+            title,
+            kind: 'correspondence',
+            language: 'ar-eg',
+            datePrecision: 'exact',
+            bodyText,
+          }),
+        )
+        if (migrated) {
+          const existing = title === refs.inboundAlias ? [people.nadia] : []
+          const sender = expectedSenders()[title]
+          expect(subjects).toEqual(sender ? [...existing, sender] : existing)
+        }
+      }
+    }
+  }
+
   const expectMigrated = async () => {
+    await expectContent(true)
     const rows = await messages()
     expect(rows.map((row) => row.ref)).toEqual(Object.keys(expectedSenders()))
     expect(Object.fromEntries(rows.map((row) => [row.ref, row.from_id]))).toEqual(expectedSenders())
@@ -181,6 +230,13 @@ describe('archive correspondence threads migration', () => {
         ],
       )
       const id = rows[0]?.id ?? 0
+      if (ref === refs.inboundAlias) {
+        await query(
+          `INSERT INTO entries_rels (parent_id, "order", path, people_id)
+           VALUES ($1, 1, 'subjects', $2), ($1, 2, 'subjects', $3)`,
+          [id, people.nadia, people.mina],
+        )
+      }
       const exactOrDiary = ref === refs.inboundExact || ref === refs.diary
       if (exactOrDiary) {
         const version = await query<{ id: number }>(
@@ -306,6 +362,11 @@ describe('archive correspondence threads migration', () => {
       `UPDATE entries SET correspondence_channel = 'email' WHERE processing_import_ref = '${refs.inboundExact}'`,
     ],
     [
+      'inconsistent version text',
+      `UPDATE _entries_v SET version_body_text = 'changed' WHERE version_processing_import_ref = '${refs.inboundExact}'`,
+      `UPDATE _entries_v SET version_body_text = E'[1902-03-04 | inbound | Mina Halim]\\ntext of ${refs.inboundExact}' WHERE version_processing_import_ref = '${refs.inboundExact}'`,
+    ],
+    [
       'a message text that differs from the entry text',
       `UPDATE entries_correspondence_messages SET body = 'changed' WHERE external_id = '${refs.inboundExact}'`,
       `UPDATE entries_correspondence_messages SET body = 'text of ${refs.inboundExact}' WHERE external_id = '${refs.inboundExact}'`,
@@ -324,6 +385,7 @@ describe('archive correspondence threads migration', () => {
 
   it('rolls back to the legacy columns with the sender restored as the person name', async () => {
     await run('down', target)
+    await expectContent(false)
 
     const rows = (
       await query<{

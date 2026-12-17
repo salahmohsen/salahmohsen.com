@@ -24,6 +24,11 @@ import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 import { nameKey } from '@/modules/archive/model/obsidian-links'
 import { runImport } from '@/modules/archive/server/archive-import'
 
+const backendPid = async (req: PayloadRequest) => {
+  const { rows } = await txRows<{ pid: number }>(req, sql`SELECT pg_backend_pid() AS pid`)
+  return rows[0]!.pid
+}
+
 const missingId = 2_147_483_647
 const archiveCollections = [
   'entries',
@@ -82,19 +87,27 @@ describe('archive', () => {
 
   const duringWrite = async (
     write: (req: PayloadRequest) => Promise<unknown>,
-    operation: () => Promise<unknown>,
+    operation: (req: PayloadRequest) => Promise<unknown>,
   ) => {
     const req = await createPayloadRequest({ payload })
     let pending: Promise<PromiseSettledResult<unknown>[]> | undefined
     try {
       await inTransaction(req, async () => {
         await write(req)
-        pending = Promise.allSettled([operation()])
+        const contender = await createPayloadRequest({ payload })
+        let pid: number | undefined
+        pending = Promise.allSettled([
+          inTransaction(contender, async () => {
+            pid = await backendPid(contender)
+            return operation(contender)
+          }),
+        ])
         await expect
           .poll(async () => {
             const { rows } = await txRows(
               req,
-              sql`SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+              sql`SELECT 1 FROM pg_locks WHERE pid = ${pid ?? null}
+                  AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
             )
             return rows.length
           })
@@ -820,8 +833,10 @@ describe('archive', () => {
       }
       const initial = await fieldSchemasToFormState({ ...form, renderAllFields: true })
       expect(initial[path]?.rows).toMatchObject([{ id, collapsed: true }])
+      const added = randomUUID()
       const refresh = await fieldSchemasToFormState({
         ...form,
+        data: thread([outbound('hello', { id }), outbound('new', { id: added })]),
         previousFormState: initial,
         renderAllFields: false,
       })
@@ -831,7 +846,10 @@ describe('archive', () => {
         updatedRows: [{ id, collapsed: false }],
       })
       const merged = fieldReducer(reopened, { type: 'MERGE_SERVER_STATE', serverState: refresh })
-      expect(merged[path]?.rows).toMatchObject([{ id, collapsed: false }])
+      expect(merged[path]?.rows).toMatchObject([
+        { id, collapsed: false },
+        { id: added, collapsed: true },
+      ])
     })
 
     it('rejects a diary entry without text, an empty thread and a blank message', async () => {
@@ -948,7 +966,7 @@ describe('archive', () => {
             sql`INSERT INTO entries_correspondence_messages (_order, _parent_id, _uuid, direction, from_id, body)
                 VALUES (2, ${entry.id}, 'concurrent', 'inbound', ${person.id}, 'second')`,
           ),
-        () => payload.delete({ collection: 'people', id: person.id, overrideAccess: true }),
+        (req) => payload.delete({ collection: 'people', id: person.id, req, overrideAccess: true }),
       )
       expect(deletion).toMatchObject({ status: 'rejected', reason: { status: 409 } })
       expect((await read(entry.id)).correspondence?.messages[1]?.from).toBe(person.id)
@@ -1006,8 +1024,7 @@ describe('archive', () => {
     const renamePerson = (id: number, name: string, req?: PayloadRequest) =>
       payload.update({ collection: 'people', id, data: { name }, req, overrideAccess: true })
 
-    const importThread = (name: string, threadRef: string) => {
-      const externalId = `gmail:msg:${randomUUID().replaceAll('-', '')}`
+    const importThread = (name: string, threadRef: string, externalId: string) => {
       const message = {
         direction: 'inbound',
         fromKey: nameKey(name),
@@ -1068,11 +1085,7 @@ describe('archive', () => {
           await expect.poll(blockedWriter).toBeDefined()
           start(
             inTransaction(editor, async () => {
-              const { rows } = await txRows<{ pid: number }>(
-                editor,
-                sql`SELECT pg_backend_pid() AS pid`,
-              )
-              editorPid = rows[0]!.pid
+              editorPid = await backendPid(editor)
               return save(editor)
             }),
           )
@@ -1107,11 +1120,16 @@ describe('archive', () => {
       const initial = `Initial ${randomUUID()}`
       const person = await make('people', { name: initial })
       const threadRef = `gmail:thread:${randomUUID().replaceAll('-', '')}`
+      const externalId = `gmail:msg:${randomUUID().replaceAll('-', '')}`
       const entry = await make('entries', {
         title: 'Original',
         kind: 'correspondence',
         occurredAt: day1,
-        correspondence: { channel: 'email', threadRef, messages: [inbound(person.id, 'hello')] },
+        correspondence: {
+          channel: 'email',
+          threadRef,
+          messages: [inbound(person.id, 'hello', { externalId })],
+        },
         processing: { importRef: threadRef },
       })
       const name = writer === 'rename' ? `Renamed ${tag}` : initial
@@ -1127,7 +1145,10 @@ describe('archive', () => {
       const options = { collection: 'entries', data: { needsReview: true }, ...admin } as const
       const [, savedResult] = await saveDuringSenderWrite(
         person.id,
-        () => (writer === 'rename' ? renamePerson(person.id, name) : importThread(name, threadRef)),
+        () =>
+          writer === 'rename'
+            ? renamePerson(person.id, name)
+            : importThread(name, threadRef, externalId),
         (req) =>
           path === 'id'
             ? payload.update({ ...options, id: entry.id, req })
@@ -1164,10 +1185,10 @@ describe('archive', () => {
       const [initial, data] = first === 'rename' ? [{ name }, { notes }] : [{ notes }, { name }]
       const save = await duringWrite(
         (req) => payload.update({ ...options, id, data: initial, req }),
-        () =>
+        (req) =>
           path === 'id'
-            ? payload.update({ ...options, id, data })
-            : payload.update({ ...options, where: { id: { equals: id } }, data }),
+            ? payload.update({ ...options, id, data, req })
+            : payload.update({ ...options, where: { id: { equals: id } }, data, req }),
       )
       expect(save?.status).toBe('fulfilled')
       expect(await readPerson(id)).toMatchObject({ name, notes })
@@ -1186,7 +1207,7 @@ describe('archive', () => {
             sql`WITH edited AS (UPDATE entries SET needs_review = true WHERE id = ${entry.id} RETURNING id)
                 UPDATE entries_correspondence_messages SET body = 'revised' FROM edited WHERE _parent_id = edited.id`,
           ),
-        () => renamePerson(person.id, `Renamed ${tag}`),
+        (req) => renamePerson(person.id, `Renamed ${tag}`, req),
       )
       expect(rename?.status).toBe('fulfilled')
       const saved = await read(entry.id)
@@ -1202,7 +1223,7 @@ describe('archive', () => {
       const entry = await make('entries', thread([inbound(two.id, 'a'), inbound(one.id, 'b')]))
       const rename = await duringWrite(
         (req) => renamePerson(one.id, `First ${tag}`, req),
-        () => renamePerson(two.id, `Second ${tag}`),
+        (req) => renamePerson(two.id, `Second ${tag}`, req),
       )
       expect(rename?.status).toBe('fulfilled')
       const saved = await read(entry.id)
@@ -1222,8 +1243,9 @@ describe('archive', () => {
         const body = change === 'partial update' ? 'old' : 'revised'
         const save = await duringWrite(
           (req) => renamePerson(person.id, name, req),
-          () =>
+          (req) =>
             payload.update({
+              req,
               collection: 'entries',
               id: entry.id,
               overrideAccess: true,
@@ -1260,7 +1282,7 @@ describe('archive', () => {
             req,
             overrideAccess: true,
           }),
-        () => renamePerson(person.id, name),
+        (req) => renamePerson(person.id, name, req),
       )
       expect(rename?.status).toBe('fulfilled')
       const saved = await read(entry.id)
@@ -1325,6 +1347,7 @@ describe('archive', () => {
       expect(diary.bodyText).toBe('now a diary')
       expect(diary.correspondence?.messages ?? []).toEqual([])
       expect(diary.correspondence?.threadRef ?? null).toBeNull()
+      expect(diary.correspondence?.channel ?? null).toBeNull()
 
       await payload.update({
         collection: 'entries',
@@ -1456,7 +1479,8 @@ describe('archive', () => {
             req,
             sql`UPDATE entries SET body = ${JSON.stringify(bodyWith(citation, textNode(' and new text')))}::jsonb WHERE id = ${entry.id}`,
           ),
-        () => payload.delete({ collection: 'life-events', id: target.id, overrideAccess: true }),
+        (req) =>
+          payload.delete({ collection: 'life-events', id: target.id, req, overrideAccess: true }),
       )
       expect(deletion?.status).toBe('fulfilled')
       const latest = await read(entry.id)

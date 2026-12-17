@@ -1,5 +1,71 @@
 import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-postgres'
 
+import { contentFingerprint } from '../modules/archive/model/content-fingerprint'
+import { compileCorrespondenceText } from '../modules/archive/model/correspondence'
+
+type LegacyMessage = {
+  id: number
+  title: string
+  kind: string
+  language: string | null
+  occurredAt: string | null
+  datePrecision: string | null
+  sourceUrl: string | null
+  bodyText: string
+  body: string
+  sentAt: string | null
+  direction: string | null
+  from: number | null
+  name: string | null
+}
+
+const migrateContent = async (db: MigrateUpArgs['db'], direction: 'up' | 'down') => {
+  const updates = []
+  for (const [table, prefix, path] of [
+    ['entries', '', 'subjects'],
+    ['_entries_v', 'version_', 'version.subjects'],
+  ] as const) {
+    const entries = sql.identifier(table)
+    const messages = sql.identifier(`${table}_${prefix}correspondence_messages`)
+    const relations = sql.identifier(`${table}_rels`)
+    const field = (key: string) => sql.identifier(prefix + key)
+    const { rows } = await db.execute<LegacyMessage>(sql`
+      SELECT e.id, e.${field('title')} AS title, e.${field('kind')} AS kind,
+        e.${field('language')} AS language, e.${field('occurred_at')} AS "occurredAt",
+        e.${field('date_precision')} AS "datePrecision", e.${field('source_url')} AS "sourceUrl",
+        e.${field('body_text')} AS "bodyText", m.body, m.sent_at AS "sentAt",
+        m.direction, m.from_id AS "from", p.name
+      FROM ${entries} e JOIN ${messages} m ON m._parent_id = e.id
+      LEFT JOIN people p ON p.id = m.from_id
+      WHERE e.${field('kind')} = 'correspondence'`)
+    for (const row of rows) {
+      const names = new Map([[String(row.from), row.name ?? '']])
+      const transcript = compileCorrespondenceText([row], row.occurredAt, names)
+      if (direction === 'down' && row.bodyText !== transcript) {
+        throw new Error(
+          `cannot roll back archive_correspondence_threads, ${table}(message differs)`,
+        )
+      }
+      const bodyText = direction === 'up' ? transcript : row.body
+      const fingerprint = contentFingerprint({ ...row, bodyText })
+      if (!fingerprint) throw new Error('Invalid legacy correspondence content')
+      updates.push(sql`UPDATE ${entries} SET ${field('body_text')} = ${bodyText},
+        ${field('processing_content_fingerprint')} = ${fingerprint} WHERE id = ${row.id}`)
+    }
+    if (direction === 'up') {
+      await db.execute(sql`
+        INSERT INTO ${relations} (parent_id, path, "order", people_id)
+        SELECT m._parent_id, ${path}, coalesce(max(r."order"), 0) + 1, m.from_id
+        FROM ${messages} m JOIN ${entries} e ON e.id = m._parent_id
+        LEFT JOIN ${relations} r ON r.parent_id = m._parent_id AND r.path = ${path}
+        WHERE m.from_id IS NOT NULL AND e.${field('kind')} = 'correspondence'
+        GROUP BY m._parent_id, m.from_id
+        HAVING count(*) FILTER (WHERE r.people_id = m.from_id) = 0`)
+    }
+  }
+  for (const update of updates) await db.execute(update)
+}
+
 export async function up({ db }: MigrateUpArgs): Promise<void> {
   await db.execute(sql`
    DO $$
@@ -99,6 +165,7 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
   WHERE v."version_kind" = 'correspondence'
      OR v."version_correspondence_sender" IS NOT NULL OR v."version_correspondence_recipient" IS NOT NULL OR v."version_correspondence_direction" IS NOT NULL;
   DROP TABLE "_sender_person";`)
+  await migrateContent(db, 'up')
   await db.execute(sql`
    ALTER TABLE "entries_rels" DROP CONSTRAINT "entries_rels_private_media_fk";
   ALTER TABLE "_entries_v_rels" DROP CONSTRAINT "_entries_v_rels_private_media_fk";
@@ -130,12 +197,13 @@ export async function down({ db }: MigrateDownArgs): Promise<void> {
     SELECT count(*) INTO n FROM "_entries_v" WHERE "version_body" IS NULL; IF n > 0 THEN blockers := blockers || format(' _entries_v(version_body null)=%s', n); END IF;
     SELECT count(*) INTO n FROM "entries" WHERE "correspondence_channel" IS NOT NULL AND "correspondence_channel" <> 'email'; IF n > 0 THEN blockers := blockers || format(' entries(channel)=%s', n); END IF;
     SELECT count(*) INTO n FROM "_entries_v" WHERE "version_correspondence_channel" IS NOT NULL AND "version_correspondence_channel" <> 'email'; IF n > 0 THEN blockers := blockers || format(' _entries_v(channel)=%s', n); END IF;
-    SELECT count(*) INTO n FROM "entries_correspondence_messages" m JOIN "entries" e ON e."id" = m."_parent_id" WHERE m."sent_at" IS DISTINCT FROM e."written_at" OR m."body" IS DISTINCT FROM e."body_text" OR m."external_id" IS DISTINCT FROM e."processing_import_ref"; IF n > 0 THEN blockers := blockers || format(' entries(message differs)=%s', n); END IF;
-    SELECT count(*) INTO n FROM "_entries_v_version_correspondence_messages" m JOIN "_entries_v" v ON v."id" = m."_parent_id" WHERE m."sent_at" IS DISTINCT FROM v."version_written_at" OR m."body" IS DISTINCT FROM v."version_body_text" OR m."external_id" IS DISTINCT FROM v."version_processing_import_ref"; IF n > 0 THEN blockers := blockers || format(' _entries_v(message differs)=%s', n); END IF;
+    SELECT count(*) INTO n FROM "entries_correspondence_messages" m JOIN "entries" e ON e."id" = m."_parent_id" WHERE m."sent_at" IS DISTINCT FROM e."written_at" OR (e.kind <> 'correspondence' AND m."body" IS DISTINCT FROM e."body_text") OR m."external_id" IS DISTINCT FROM e."processing_import_ref"; IF n > 0 THEN blockers := blockers || format(' entries(message differs)=%s', n); END IF;
+    SELECT count(*) INTO n FROM "_entries_v_version_correspondence_messages" m JOIN "_entries_v" v ON v."id" = m."_parent_id" WHERE m."sent_at" IS DISTINCT FROM v."version_written_at" OR (v.version_kind <> 'correspondence' AND m."body" IS DISTINCT FROM v."version_body_text") OR m."external_id" IS DISTINCT FROM v."version_processing_import_ref"; IF n > 0 THEN blockers := blockers || format(' _entries_v(message differs)=%s', n); END IF;
     IF blockers <> '' THEN
       RAISE EXCEPTION 'cannot roll back archive_correspondence_threads, not representable:%. Remove or migrate listed rows before rolling back archive_correspondence_threads', blockers;
     END IF;
   END $$;`)
+  await migrateContent(db, 'down')
   await db.execute(sql`
    CREATE TYPE "public"."enum_entries_correspondence_direction" AS ENUM('outbound', 'inbound', 'dialogue');
   CREATE TYPE "public"."enum__entries_v_version_correspondence_direction" AS ENUM('outbound', 'inbound', 'dialogue');

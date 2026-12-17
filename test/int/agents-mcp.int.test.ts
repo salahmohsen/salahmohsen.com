@@ -528,6 +528,8 @@ describe('agents and MCP', () => {
 
     describe('correspondence threads', () => {
       const phrase = `رسالة سرية ${randomUUID()}`
+      const outbound = `question ${randomUUID()}`
+      const inbound = `reply ${randomUUID()}`
       let personId: number
       let threadId: number
 
@@ -546,12 +548,12 @@ describe('agents and MCP', () => {
               channel: 'email',
               threadRef: `gmail:thread:${phrase}`,
               messages: [
-                { direction: 'outbound', sentAt: '2026-01-01T10:00:00.000Z', body: 'first' },
+                { direction: 'outbound', sentAt: '2026-01-01T10:00:00.000Z', body: outbound },
                 {
                   direction: 'inbound',
                   sentAt: '2026-01-02T10:00:00.000Z',
                   from: person.id,
-                  body: phrase,
+                  body: inbound,
                 },
               ],
             },
@@ -593,6 +595,13 @@ describe('agents and MCP', () => {
 
         for (const seen of [doc, rest]) {
           expect(seen.bodyText).toContain(phrase)
+          expect(seen.bodyText.split('\n')).toEqual([
+            '[2026-01-01 | outbound | Owner]',
+            outbound,
+            '',
+            `[2026-01-02 | inbound | sender ${phrase}]`,
+            inbound,
+          ])
           expect(seen).not.toHaveProperty('body')
           expect(seen.correspondence).toMatchObject({
             channel: 'email',
@@ -621,6 +630,13 @@ describe('agents and MCP', () => {
 
         expect(byBody.status).toBe(400)
         expect(bySender.status).toBe(400)
+        const byChannel = await json(
+          'GET',
+          `/api/entries?where[correspondence.channel][equals]=email&where[id][equals]=${threadId}`,
+          asAgent(),
+        )
+        expect(byChannel.status).toBe(200)
+        expect((await byChannel.json()).docs).toMatchObject([{ id: threadId }])
         const { user } = await payload.auth({ headers: new Headers({ Authorization: asAgent() }) })
         const selected = await payload.findByID({
           collection: 'entries',
@@ -648,11 +664,14 @@ describe('agents and MCP', () => {
       })
 
       it('lets users read the messages', async () => {
-        const doc = await (await json('GET', `/api/entries/${threadId}`, `JWT ${userToken}`)).json()
+        const doc = await (
+          await json('GET', `/api/entries/${threadId}?depth=0`, `JWT ${userToken}`)
+        ).json()
 
-        expect(
-          doc.correspondence.messages.map((message: { direction: string }) => message.direction),
-        ).toEqual(['outbound', 'inbound'])
+        expect(doc.correspondence.messages).toMatchObject([
+          { direction: 'outbound', body: outbound },
+          { direction: 'inbound', body: inbound, from: personId },
+        ])
       })
     })
 

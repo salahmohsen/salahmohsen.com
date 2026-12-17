@@ -25,6 +25,7 @@ import {
   type SyncCounts,
 } from './archive-import-context'
 import { entriesByRef } from './archive-import-entry-identity'
+import { checkStoredMessages } from './archive-import-messages'
 
 type Ref = number | string
 
@@ -136,12 +137,14 @@ export const planRetirement = async (context: ImportContext, plan: ImportPlanInp
     )
   }
   const stored = await entriesByRef(context, plan.retiredEntryRefs)
+  const rows = [...stored.values()]
+  const destinations = await checkStoredMessages(context, threads, rows)
   const targets = new Map<number, string>()
   for (const [ref, row] of stored) {
     targets.set(row.id, replacementFor(row, ref, threads.get(ref)))
   }
   if (targets.size) await checkIncomingLinks(context, targets, plan.lifeEvents)
-  return { rows: [...stored.values()], targets, destinations: new Set(threads.values()) }
+  return { rows, targets, destinations }
 }
 
 /** Trash only single-message predecessors after all replacement threads and citations have synced. */

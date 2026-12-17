@@ -25,13 +25,13 @@ const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
   const peopleByRef = new Map<string, Array<number | string>>()
   const roster = new Map<number | string, MatcherPerson>()
   const warnings: Warnings = { ...plan.warnings }
-  const first = await runSteps({
+  const { retirement, ...first } = await runSteps({
+    retirement: () => planRetirement(context, plan),
     people: () => syncPeople(context, plan.people, { ids, warnings, roster }),
     sources: () => syncSources(context, plan.sources, ids),
   })
   const matcher = buildPeopleMatcher([...roster.values()])
   const audit = createAliasAudit(matcher)
-  const retirement = await planRetirement(context, plan)
   const rest = await runSteps({
     entries: () =>
       syncEntries(context, plan.entries, {

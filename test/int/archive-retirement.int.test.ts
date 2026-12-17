@@ -36,15 +36,17 @@ const events = cited.map((letter, index) => ({
   status: 'confirmed',
   sourceEntryImportRefs: [letter.importRef],
 }))
-const plan = timelinePlan(
-  timelineBundleSchema.parse({
-    version: 1,
-    generatedAt: writtenAt,
-    chapters: [],
-    entries: letters,
-    lifeEvents: events,
-  }),
-)
+const bundlePlan = (entries: typeof letters, lifeEvents: typeof events = []) =>
+  timelinePlan(
+    timelineBundleSchema.parse({
+      version: 1,
+      generatedAt: writtenAt,
+      chapters: [],
+      entries,
+      lifeEvents,
+    }),
+  )
+const plan = bundlePlan(letters, events)
 const first = letters[0]!
 const options = { overrideAccess: true, depth: 0 } as const
 const refs = [...plan.retiredEntryRefs, ...plan.entries.map(({ importRef }) => importRef)]
@@ -100,10 +102,10 @@ describe('legacy correspondence retirement', () => {
       })
     ).docs
 
-  const refuses = async (reason: string) => {
+  const refuses = async (reason: string, input = plan) => {
     const before = await entries()
     for (const apply of [false, true]) {
-      await expect(runImport(payload, plan, apply)).rejects.toThrow(reason)
+      await expect(runImport(payload, input, apply)).rejects.toThrow(reason)
       expect(await entries()).toEqual(before)
     }
   }
@@ -133,6 +135,49 @@ describe('legacy correspondence retirement', () => {
   it('protects a legacy message belonging to another thread', async () => {
     await seed({ ...first, correspondence: letters[8]!.correspondence })
     await refuses('legacy correspondence')
+  })
+
+  it('refuses a partial replay and preserves every stored message', async () => {
+    const original = bundlePlan(letters.slice(0, 2))
+    await runImport(payload, original, true)
+    await refuses('omits stored messages', bundlePlan([letters[2]!]))
+    expect((await runImport(payload, original, true)).entries.unchanged).toBe(1)
+  })
+
+  it('protects a manual message without an external ID', async () => {
+    const thread = await seed(first, first.correspondence.threadRef)
+    await payload.update({
+      collection: 'entries',
+      id: thread.id,
+      data: { correspondence: { messages: [{ direction: 'outbound', body: 'Keep me' }] } },
+      ...options,
+    })
+    await refuses('omits stored messages')
+  })
+
+  it('prevents a later import from claiming another live thread’s message', async () => {
+    await runImport(payload, bundlePlan([first]), true)
+    const moved = { ...first, correspondence: letters[8]!.correspondence }
+    await refuses('another live thread', bundlePlan([moved]))
+  })
+
+  it('requires a verified thread reference on legacy messages before retirement', async () => {
+    const predecessor = await seed(first)
+    const assign = (threadRef: string | null) =>
+      payload.update({
+        collection: 'entries',
+        id: predecessor.id,
+        data: { correspondence: { threadRef } },
+        ...options,
+      })
+    await assign(null)
+    await refuses('missing threadRef')
+    await assign(letters[8]!.correspondence.threadRef)
+    await refuses('legacy correspondence')
+    await assign(first.correspondence.threadRef)
+    for (const apply of [false, true]) {
+      expect((await runImport(payload, plan, apply)).retiredEntries.retired).toBe(1)
+    }
   })
 
   it('refuses two predecessors with one message identity', async () => {

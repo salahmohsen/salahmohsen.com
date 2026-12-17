@@ -139,7 +139,7 @@ export const buildPeopleMatcher = (people: MatcherPerson[]) => {
     })
     return [...direct, ...clitic].sort((a, b) => b.tokens - a.tokens)
   }
-  const matchText = (text: string) => {
+  const matchSegment = (text: string) => {
     const tokens = tokenize(text)
     const hits: MatchHit[] = []
     for (let at = 0; at < tokens.length;) {
@@ -168,6 +168,7 @@ export const buildPeopleMatcher = (people: MatcherPerson[]) => {
       script,
       ...(excluded ? { excluded } : {}),
     })),
-    matchText,
+    matchText: (text: string) =>
+      text.split(/[\p{Sentence_Terminal}…\r\n\u2028\u2029]+/u).flatMap(matchSegment),
   } satisfies PeopleMatcher
 }

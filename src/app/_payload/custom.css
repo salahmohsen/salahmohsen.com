@@ -10,7 +10,7 @@
 
 .entry-body .ContentEditable__root {
   min-height: 55vh;
-  padding: 20px 28px;
+  padding: var(--content-editable-padding-block-start) var(--content-editable-padding-inline-start);
   line-height: 1.75;
 }
 
