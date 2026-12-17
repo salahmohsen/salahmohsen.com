@@ -4,8 +4,8 @@ import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
 import { aliasesField, bidi, languages } from './fields'
 
-export const Works = {
-  slug: 'works',
+export const Sources = {
+  slug: 'sources',
   access: archiveCreateForAgents,
   admin: {
     group: 'Archive',
@@ -13,7 +13,7 @@ export const Works = {
     defaultColumns: ['title', 'type', 'creator', 'status', 'needsReview'],
   },
   llmInstructions:
-    'Books, films, series, poems, essays and podcasts the archive refers to. Agents can find, count and create works; check for an existing title or alias before creating one.',
+    'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Agents can find, count and create sources; check for an existing title or alias before creating one.',
   hooks: {
     beforeChange: [
       ({ data, operation, req }) =>
@@ -27,12 +27,7 @@ export const Works = {
     {
       type: 'row',
       fields: [
-        {
-          name: 'title',
-          type: 'text',
-          required: true,
-          admin: { ...bidi, width: '65%' },
-        },
+        { name: 'title', type: 'text', required: true, admin: { ...bidi, width: '65%' } },
         {
           name: 'type',
           type: 'select',
@@ -64,7 +59,7 @@ export const Works = {
           name: 'mentions',
           type: 'join',
           collection: 'mentions',
-          on: 'work',
+          on: 'source',
           admin: {
             allowCreate: false,
             defaultColumns: ['verbatimExcerpt', 'stance', 'occurredAt'],

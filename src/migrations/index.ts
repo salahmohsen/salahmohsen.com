@@ -3,6 +3,7 @@ import * as migration_20261215_091817_r2_storage_and_private_media from './20261
 import * as migration_20261215_173728_localize_media_en_ar from './20261215_173728_localize_media_en_ar'
 import * as migration_20261216_222621_pg18_pgvector_agents from './20261216_222621_pg18_pgvector_agents'
 import * as migration_20261216_230610_archive_collections from './20261216_230610_archive_collections'
+import * as migration_20261217_020744_archive_lexical_and_schema_polish from './20261217_020744_archive_lexical_and_schema_polish'
 
 export const migrations = [
   {
@@ -29,5 +30,10 @@ export const migrations = [
     up: migration_20261216_230610_archive_collections.up,
     down: migration_20261216_230610_archive_collections.down,
     name: '20261216_230610_archive_collections',
+  },
+  {
+    up: migration_20261217_020744_archive_lexical_and_schema_polish.up,
+    down: migration_20261217_020744_archive_lexical_and_schema_polish.down,
+    name: '20261217_020744_archive_lexical_and_schema_polish',
   },
 ]

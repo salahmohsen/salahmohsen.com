@@ -7,7 +7,8 @@ const isUsersCollection = (req: PayloadRequest) => req.user?.collection === 'use
 /** Signed-in `users` only; API-key `agents` and every other auth collection are refused. */
 export const isAdminUser: Access = ({ req }) => isUsersCollection(req)
 
-const isAdminUserField: FieldAccess = ({ req }) => isUsersCollection(req)
+/** Field access that only `users` pass. */
+export const isAdminUserField: FieldAccess = ({ req }) => isUsersCollection(req)
 
 /** Field access that only `users` pass: other callers cannot set or change the field, and a create keeps its default. */
 export const adminOnlyField = { create: isAdminUserField, update: isAdminUserField }

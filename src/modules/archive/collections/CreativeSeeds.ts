@@ -35,21 +35,13 @@ export const CreativeSeeds = {
         {
           label: 'Graph Evidence',
           fields: [
-            { name: 'works', type: 'relationship', relationTo: 'works', hasMany: true },
+            { name: 'sources', type: 'relationship', relationTo: 'sources', hasMany: true },
             { name: 'claims', type: 'relationship', relationTo: 'claims', hasMany: true },
             {
-              type: 'collapsible',
-              label: 'Mentions & Connections',
-              admin: { initCollapsed: true },
-              fields: [
-                { name: 'mentions', type: 'relationship', relationTo: 'mentions', hasMany: true },
-                {
-                  name: 'connections',
-                  type: 'relationship',
-                  relationTo: 'connections',
-                  hasMany: true,
-                },
-              ],
+              name: 'connections',
+              type: 'relationship',
+              relationTo: 'connections',
+              hasMany: true,
             },
           ],
         },

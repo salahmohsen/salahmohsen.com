@@ -2,13 +2,13 @@ import type { CollectionConfig } from 'payload'
 
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
-import { aliasesField, bidi, languages } from './fields'
+import { bidi, languages } from './fields'
 
 export const Claims = {
   slug: 'claims',
   access: archiveReadOnlyForAgents,
   admin: {
-    group: 'Archive',
+    group: 'Engine',
     useAsTitle: 'statement',
     defaultColumns: ['statement', 'kind', 'language', 'updatedAt'],
   },
@@ -46,10 +46,9 @@ export const Claims = {
     { name: 'statement', type: 'textarea', required: true, admin: bidi },
     {
       type: 'collapsible',
-      label: 'Aliases & Search Index',
+      label: 'Search Index',
       admin: { initCollapsed: true },
       fields: [
-        aliasesField(),
         {
           name: 'searchIndex',
           type: 'group',

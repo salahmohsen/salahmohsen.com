@@ -10,7 +10,7 @@ export const LifeEvents = {
   admin: {
     group: 'Archive',
     useAsTitle: 'title',
-    defaultColumns: ['title', 'occurredAt', 'datePrecision', 'era', 'status'],
+    defaultColumns: ['title', 'occurredAt', 'datePrecision', 'status'],
   },
   enableQueryPresets: true,
   llmInstructions:
@@ -23,7 +23,6 @@ export const LifeEvents = {
       fields: [
         { name: 'occurredAt', type: 'date', validate: validateCalendarDate },
         datePrecisionField(),
-        { name: 'era', type: 'text', admin: bidi },
       ],
     },
     { name: 'sourceEntries', type: 'relationship', relationTo: 'entries', hasMany: true },

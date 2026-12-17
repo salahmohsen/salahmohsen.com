@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { payloadApiHandlers } from '@payloadcms/tanstack-start/routes'
 import { getPayload, handleEndpoints, type Payload, type SanitizedConfig } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
+import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 const missingId = 2_147_483_647
 const readable = ['users', 'agents', 'private-media', 'payload-query-presets'] as const
@@ -18,7 +20,7 @@ const writable = [
 const mcpTools = ['findDocuments', 'countDocuments', 'createDocuments'] as const
 const archiveMcp = {
   entries: ['findDocuments', 'countDocuments'],
-  works: ['findDocuments', 'countDocuments', 'createDocuments'],
+  sources: ['findDocuments', 'countDocuments', 'createDocuments'],
   people: ['findDocuments', 'countDocuments', 'createDocuments'],
   'life-events': ['findDocuments', 'countDocuments', 'createDocuments'],
   claims: ['findDocuments', 'countDocuments'],
@@ -27,7 +29,7 @@ const archiveMcp = {
   'creative-seeds': ['findDocuments', 'countDocuments'],
 } as const
 const archiveCreates = {
-  works: { title: 'Agent work', type: 'book' },
+  sources: { title: 'Agent source', type: 'book' },
   people: { name: 'Agent person' },
   'life-events': { title: 'Agent event' },
 } as const
@@ -61,6 +63,8 @@ describe('agents and MCP', () => {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     })
+
+  const apiHandlers = payloadApiHandlers({ getConfig: async () => sanitized })
 
   const asAgent = () => `agents API-Key ${agentKey}`
 
@@ -171,7 +175,7 @@ describe('agents and MCP', () => {
         'getConfigInfo',
       ])
       expect((await call.json()).result.content[0].text).toBe(
-        'Collections: entries, works, people, life-events, claims, mentions, connections, creative-seeds\nGlobals: none',
+        'Collections: entries, sources, people, life-events, claims, mentions, connections, creative-seeds\nGlobals: none',
       )
     })
 
@@ -185,7 +189,7 @@ describe('agents and MCP', () => {
       'findGlobal',
       'updateGlobal',
     ])('has no %s tool', async (name) => {
-      const response = await mcp('tools/call', asAgent(), { name, arguments: { slug: 'works' } })
+      const response = await mcp('tools/call', asAgent(), { name, arguments: { slug: 'sources' } })
 
       expect((await response.json()).error.message).toBe(`Tool ${name} not found`)
     })
@@ -235,7 +239,7 @@ describe('agents and MCP', () => {
       expect((await json('GET', `/api/${slug}`, asAgent())).status).toBe(200)
     })
 
-    it('creates works, people and life-events but never entries or the rest', async () => {
+    it('creates sources, people and life-events but never entries or the rest', async () => {
       for (const [slug, data] of Object.entries(archiveCreates)) {
         const response = await json('POST', `/api/${slug}`, asAgent(), data)
         expect(response.status).toBe(201)
@@ -261,7 +265,7 @@ describe('agents and MCP', () => {
     })
 
     it.each([
-      ['entries', { title: 'Trashed entry', kind: 'diary', body: 'body' }],
+      ['entries', { title: 'Trashed entry', kind: 'diary', body: plainTextToLexical('body') }],
       ['creative-seeds', { workingQuestion: 'Trashed seed', seedType: 'arc' }],
     ] as const)('hides a trashed %s from agent reads and counts', async (slug, data) => {
       const doc = await payload.create({
@@ -299,6 +303,207 @@ describe('agents and MCP', () => {
       expect(await tool('countDocuments')).toContain('contains 0 matching documents')
       expect((await rest.json()).docs).toEqual([])
       await payload.delete({ collection: slug, id: doc.id, trash: true, overrideAccess: true })
+    })
+
+    describe('entry bodies', () => {
+      const phrase = `نص سري ${randomUUID()}`
+      const bodyText = `## عنوان\n> ${phrase}\n- English bullet`
+      const lexical = (children: unknown[]) =>
+        ({
+          root: { type: 'root', version: 1, direction: null, format: '', indent: 0, children },
+        }) as never
+      const textNode = (value: string) => ({
+        type: 'text',
+        version: 1,
+        text: value,
+        format: 0,
+        style: '',
+        mode: 'normal',
+        detail: 0,
+      })
+      const blockNode = (
+        type: string,
+        children: unknown[],
+        extra: Record<string, unknown> = {},
+      ) => ({
+        type,
+        version: 1,
+        direction: null,
+        format: '',
+        indent: 0,
+        children,
+        ...extra,
+      })
+      let entryId: number
+      let claimId: number
+      let mentionId: number
+      let sourceId: number
+      let seedId: number
+
+      beforeAll(async () => {
+        const entry = await payload.create({
+          collection: 'entries',
+          data: {
+            title: `bodies ${phrase}`,
+            kind: 'diary',
+            body: lexical([
+              blockNode('heading', [textNode('عنوان')], { tag: 'h2' }),
+              blockNode('quote', [textNode(phrase)]),
+              blockNode(
+                'list',
+                [blockNode('listitem', [textNode('English bullet')], { value: 1 })],
+                {
+                  listType: 'bullet',
+                  start: 1,
+                  tag: 'ul',
+                },
+              ),
+            ]),
+          },
+          overrideAccess: true,
+        })
+        const source = await payload.create({
+          collection: 'sources',
+          data: { title: `source ${phrase}`, type: 'book' },
+          overrideAccess: true,
+        })
+        await payload.update({
+          collection: 'entries',
+          id: entry.id,
+          data: { subjects: [{ relationTo: 'sources', value: source.id }] },
+          overrideAccess: true,
+        })
+        const seed = await payload.create({
+          collection: 'creative-seeds',
+          data: { workingQuestion: `seed ${phrase}`, seedType: 'arc', riffs: [entry.id] },
+          overrideAccess: true,
+        })
+        const claim = await payload.create({
+          collection: 'claims',
+          data: { kind: 'claim', language: 'en', statement: `claim ${phrase}` },
+          overrideAccess: true,
+        })
+        const mention = await payload.create({
+          collection: 'mentions',
+          data: { verbatimExcerpt: phrase, entry: entry.id, claim: claim.id, voiceType: 'self' },
+          overrideAccess: true,
+        })
+        entryId = entry.id
+        claimId = claim.id
+        mentionId = mention.id
+        sourceId = source.id
+        seedId = seed.id
+      })
+
+      afterAll(async () => {
+        await payload.delete({ collection: 'mentions', id: mentionId, overrideAccess: true })
+        await payload.delete({ collection: 'claims', id: claimId, overrideAccess: true })
+        await payload.delete({ collection: 'creative-seeds', id: seedId, overrideAccess: true })
+        await payload.delete({ collection: 'sources', id: sourceId, overrideAccess: true })
+        await payload.delete({
+          collection: 'entries',
+          id: entryId,
+          trash: true,
+          overrideAccess: true,
+        })
+      })
+
+      it('gives agents bodyText and never the rich body over MCP', async () => {
+        const response = await mcp('tools/call', asAgent(), {
+          name: 'findDocuments',
+          arguments: { slug: 'entries', where: { id: { equals: entryId } } },
+        })
+        const text: string = (await response.json()).result.content[0].text
+        const doc = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(text)?.[1] ?? 'null')
+
+        expect(doc.bodyText).toBe(bodyText)
+        expect(doc).not.toHaveProperty('body')
+      })
+
+      it('gives agents bodyText and never the rich body over REST', async () => {
+        const response = await json('GET', `/api/entries?where[id][equals]=${entryId}`, asAgent())
+        const [doc] = (await response.json()).docs
+
+        expect(doc.bodyText).toBe(bodyText)
+        expect(doc).not.toHaveProperty('body')
+      })
+
+      it('gives agents bodyText and a null body over GraphQL', async () => {
+        const response = await apiHandlers.POST({
+          request: new Request('http://localhost/api/graphql', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: asAgent() },
+            body: JSON.stringify({
+              query: `{ Entries(where: { id: { equals: ${entryId} } }) { docs { body bodyText } } }`,
+            }),
+          }),
+        })
+        const result = await response.json()
+        const [doc] = result.data.Entries.docs
+
+        expect(doc).toEqual({ body: null, bodyText })
+      })
+
+      it('gives agents bodyText and never the rich body on a populated mention entry', async () => {
+        const response = await json(
+          'GET',
+          `/api/mentions?depth=1&where[id][equals]=${mentionId}`,
+          asAgent(),
+        )
+        const [mention] = (await response.json()).docs
+
+        expect(mention.entry.bodyText).toBe(bodyText)
+        expect(mention.entry).not.toHaveProperty('body')
+      })
+
+      it('gives agents bodyText and never the rich body on a source entries join', async () => {
+        const response = await json(
+          'GET',
+          `/api/sources?depth=1&where[id][equals]=${sourceId}`,
+          asAgent(),
+        )
+        const [source] = (await response.json()).docs
+        const [entry] = source.entries.docs
+
+        expect(entry.bodyText).toBe(bodyText)
+        expect(entry).not.toHaveProperty('body')
+      })
+
+      it('gives agents bodyText and never the rich body on populated seed riffs', async () => {
+        const response = await json(
+          'GET',
+          `/api/creative-seeds?depth=1&where[id][equals]=${seedId}`,
+          asAgent(),
+        )
+        const [seed] = (await response.json()).docs
+        const [riff] = seed.riffs
+
+        expect(riff.bodyText).toBe(bodyText)
+        expect(riff).not.toHaveProperty('body')
+      })
+
+      it('lets users read the rich body', async () => {
+        const response = await json('GET', `/api/entries/${entryId}`, `JWT ${userToken}`)
+        const doc = await response.json()
+
+        expect(doc.body.root.type).toBe('root')
+        expect(doc.bodyText).toBe(bodyText)
+      })
+
+      it('refuses agent filters and sorts on body but allows bodyText', async () => {
+        const byBody = await json('GET', '/api/entries?where[body][exists]=true', asAgent())
+        const sortBody = await json('GET', '/api/entries?sort=body', asAgent())
+        const byText = await json(
+          'GET',
+          `/api/entries?where[bodyText][like]=${encodeURIComponent(phrase)}`,
+          asAgent(),
+        )
+
+        expect(byBody.status).toBe(400)
+        expect(sortBody.status).toBe(400)
+        expect(byText.status).toBe(200)
+        expect((await byText.json()).docs.map((doc: { id: number }) => doc.id)).toEqual([entryId])
+      })
     })
 
     it('never reads entry versions', async () => {
