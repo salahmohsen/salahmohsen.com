@@ -7,6 +7,7 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
       OR EXISTS (SELECT 1 FROM "_entries_v")
       OR EXISTS (SELECT 1 FROM "works")
       OR EXISTS (SELECT 1 FROM "claims_aliases")
+      OR EXISTS (SELECT 1 FROM "life_events" WHERE "era" IS NOT NULL)
     THEN RAISE EXCEPTION 'archive tables must be empty before applying archive_lexical_and_schema_polish';
     END IF;
   END $$;
@@ -152,6 +153,23 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
 }
 
 export async function down({ db, payload, req }: MigrateDownArgs): Promise<void> {
+  await db.execute(sql`
+   DO $$
+  DECLARE
+    blockers text := '';
+    n bigint;
+  BEGIN
+    SELECT count(*) INTO n FROM "sources"; IF n > 0 THEN blockers := blockers || format(' sources=%s', n); END IF;
+    SELECT count(*) INTO n FROM "sources_aliases"; IF n > 0 THEN blockers := blockers || format(' sources_aliases=%s', n); END IF;
+    SELECT count(*) INTO n FROM "sources_rels"; IF n > 0 THEN blockers := blockers || format(' sources_rels=%s', n); END IF;
+    SELECT count(*) INTO n FROM "archive_profile_chapters"; IF n > 0 THEN blockers := blockers || format(' archive_profile_chapters=%s', n); END IF;
+    SELECT count(*) INTO n FROM "entries" WHERE "kind" = 'note'; IF n > 0 THEN blockers := blockers || format(' entries(kind=note)=%s', n); END IF;
+    SELECT count(*) INTO n FROM "_entries_v" WHERE "version_kind" = 'note'; IF n > 0 THEN blockers := blockers || format(' _entries_v(version_kind=note)=%s', n); END IF;
+    SELECT count(*) INTO n FROM "mentions" WHERE "voice_type" = 'source'; IF n > 0 THEN blockers := blockers || format(' mentions(voice_type=source)=%s', n); END IF;
+    IF blockers <> '' THEN
+      RAISE EXCEPTION 'cannot roll back archive_lexical_and_schema_polish, non-empty:%. Remove or migrate listed rows before rolling back archive_lexical_and_schema_polish', blockers;
+    END IF;
+  END $$;`)
   await db.execute(sql`
    CREATE TYPE "public"."enum_works_type" AS ENUM('book', 'film', 'series', 'poem', 'essay', 'podcast', 'other');
   CREATE TYPE "public"."enum_works_language" AS ENUM('ar-eg', 'ar-msa', 'en', 'mixed');

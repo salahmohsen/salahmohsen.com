@@ -67,6 +67,12 @@ describe('extractEntryText', () => {
     expect(extractEntryText(root(list('check', [item(text('done'))])))).toBe('- done')
   })
 
+  it('advances the ordinal for an empty ordered item', () => {
+    const ordered = list('number', [item(text('a')), item(), item(text('c'))])
+
+    expect(extractEntryText(root(ordered))).toBe('1. a\n3. c')
+  })
+
   it('keeps link text, drops the URL, strips inline formatting and keeps tabs', () => {
     const link = node('link', [text('رابط', 1)], { fields: { url: 'https://example.com' } })
     const tab = { ...text('\t'), type: 'tab' }

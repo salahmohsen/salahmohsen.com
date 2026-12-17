@@ -31,7 +31,10 @@ const listLines: (list: LexicalNode, depth: number) => string[] = (list, depth) 
       .filter((child) => child.type === 'list')
       .flatMap((child) => listLines(child, depth + 1))
     const own = childrenOf(item).filter((child) => child.type !== 'list')
-    if (own.length === 0) return nested
+    if (own.length === 0) {
+      if (nested.length === 0 && list.listType === 'number') number++
+      return nested
+    }
     const marker = list.listType === 'number' ? `${number++}. ` : '- '
     return [`${'  '.repeat(depth)}${marker}${own.map(inlineText).join('')}`, ...nested]
   })
