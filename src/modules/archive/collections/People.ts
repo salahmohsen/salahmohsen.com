@@ -4,7 +4,7 @@ import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
 import {
   keepMessageSenders,
-  lockSenderRename,
+  lockSenderNames,
   refreshSenderText,
   unlinkFromEntries,
 } from './entry-links'
@@ -23,8 +23,12 @@ export const People = {
   hooks: {
     afterChange: [refreshSenderText],
     afterDelete: [unlinkFromEntries('people')],
-    beforeChange: [lockSenderRename],
     beforeDelete: [keepMessageSenders],
+    beforeOperation: [
+      async ({ operation, req }) => {
+        if (operation === 'update') await lockSenderNames(req)
+      },
+    ],
   },
   versions: false,
   fields: [

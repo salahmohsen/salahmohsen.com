@@ -104,21 +104,13 @@ const findByIds = async <Slug extends 'people' | 'sources' | 'private-media'>(
 
 const senderNamesKey = sql`hashtext('archive-sender-names')`
 
-/** Take before any row locks in a transaction that will compile threads, including retirement. */
-export const shareSenderNames = (req: PayloadRequest) =>
-  txRows(req, sql`SELECT pg_advisory_xact_lock_shared(${senderNamesKey})`)
-
-/** Lock before updating a sender so concurrent renames of a shared thread cannot lock each other out. */
-export const lockSenderRename: CollectionBeforeChangeHook = async ({ data, operation, req }) => {
-  if (operation === 'update' && data.name !== undefined) {
-    await txRows(req, sql`SELECT pg_advisory_xact_lock(${senderNamesKey})`)
-  }
-  return data
-}
+/** Lock before Payload reads the person and fills omitted fields, including during import. */
+export const lockSenderNames = (req: PayloadRequest) =>
+  txRows(req, sql`SELECT pg_advisory_xact_lock(${senderNamesKey})`)
 
 const peopleNames = async (req: PayloadRequest, ids: Ref[]) => {
   if (ids.length === 0) return new Map<string, string>()
-  await shareSenderNames(req)
+  await txRows(req, sql`SELECT pg_advisory_xact_lock_shared(${senderNamesKey})`)
   const people = await findByIds(req, 'people', ids, { name: true })
   return new Map(people.map((person) => [String(person.id), person.name]))
 }
