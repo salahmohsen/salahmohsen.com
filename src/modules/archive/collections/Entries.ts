@@ -16,14 +16,13 @@ import { archiveTrashHiddenFromAgents, isAdminUserField } from '@/core/server/ac
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
 import { contentFingerprint } from '../model/content-fingerprint'
-import { extractEntryText, normalizeForExcerpt } from '../model/entry-text'
+import { extractEntryText, hasEntryTextContent } from '../model/entry-text'
 import { bidi, datePrecisionField, languages, validateCalendarDate } from './fields'
 
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
   const standard = await validations.richText(value, options)
   if (standard !== true) return standard
-  const text = extractEntryText(value)
-  return text && normalizeForExcerpt(text) !== '' ? true : options.req.t('validation:required')
+  return hasEntryTextContent(value) ? true : options.req.t('validation:required')
 }
 
 export const Entries = {

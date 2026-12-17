@@ -4,6 +4,7 @@ import { contentFingerprint } from './content-fingerprint'
 import {
   containsVerbatimExcerpt,
   extractEntryText,
+  hasEntryTextContent,
   normalizeEntryText,
   normalizeForExcerpt,
   plainTextToLexical,
@@ -73,6 +74,13 @@ describe('extractEntryText', () => {
     expect(extractEntryText(root(ordered))).toBe('1. a\n3. c')
   })
 
+  it('keeps the ordinal when a wrapper item holds a nested list of empty items', () => {
+    const wrapper = item(list('bullet', [item()]))
+    const ordered = list('number', [item(text('a')), wrapper, item(text('c'))])
+
+    expect(extractEntryText(root(ordered))).toBe('1. a\n2. c')
+  })
+
   it('keeps link text, drops the URL, strips inline formatting and keeps tabs', () => {
     const link = node('link', [text('رابط', 1)], { fields: { url: 'https://example.com' } })
     const tab = { ...text('\t'), type: 'tab' }
@@ -100,6 +108,30 @@ describe('extractEntryText', () => {
       expect(extractEntryText(value)).toBeUndefined()
     }
     expect(extractEntryText({ root: { type: 'root', children: 'nope' } })).toBeUndefined()
+  })
+})
+
+describe('hasEntryTextContent', () => {
+  it('is false for non-Lexical, empty, blank and invisible-only bodies', () => {
+    const empty = (type: string) => node(type, [])
+    for (const value of [
+      null,
+      'text',
+      {},
+      root(),
+      root(paragraph(text(' \u200B\n'))),
+      root(empty('heading')),
+      root(empty('quote')),
+      root(list('bullet', [item()])),
+    ]) {
+      expect(hasEntryTextContent(value)).toBe(false)
+    }
+  })
+
+  it('is true for text that looks like a block prefix', () => {
+    for (const literal of ['1.', '-', '##']) {
+      expect(hasEntryTextContent(root(paragraph(text(literal))))).toBe(true)
+    }
   })
 })
 

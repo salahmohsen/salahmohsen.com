@@ -27,12 +27,11 @@ const inlineText: (node: LexicalNode) => string = (node) => {
 const listLines: (list: LexicalNode, depth: number) => string[] = (list, depth) => {
   let number = typeof list.start === 'number' ? list.start : 1
   return childrenOf(list).flatMap((item) => {
-    const nested = childrenOf(item)
-      .filter((child) => child.type === 'list')
-      .flatMap((child) => listLines(child, depth + 1))
+    const nestedLists = childrenOf(item).filter((child) => child.type === 'list')
+    const nested = nestedLists.flatMap((child) => listLines(child, depth + 1))
     const own = childrenOf(item).filter((child) => child.type !== 'list')
     if (own.length === 0) {
-      if (nested.length === 0 && list.listType === 'number') number++
+      if (nestedLists.length === 0 && list.listType === 'number') number++
       return nested
     }
     const marker = list.listType === 'number' ? `${number++}. ` : '- '
@@ -72,6 +71,13 @@ export const extractEntryText = (body: unknown) => {
   const root = isNode(body) && 'root' in body ? body.root : undefined
   if (!isNode(root) || root.type !== 'root' || !Array.isArray(root.children)) return undefined
   return normalizeEntryText(childrenOf(root).flatMap(blockLines).join('\n'))
+}
+
+/** Whether a Lexical editor state holds any visible text; block prefixes and literal `1.` or `##` text count as content only when typed. */
+export const hasEntryTextContent = (body: unknown) => {
+  const root = isNode(body) && 'root' in body ? body.root : undefined
+  if (!isNode(root) || root.type !== 'root') return false
+  return childrenOf(root).some((child) => inlineText(child).replace(invisible, '').trim() !== '')
 }
 
 /** One paragraph per line of `normalizeEntryText(text)`; an empty line becomes an empty paragraph. */
