@@ -24,7 +24,6 @@ const isoDay = z.string().regex(dayPattern).refine(isRealDay, 'not a real calend
 const instant = z.union([isoDay, z.iso.datetime({ offset: true })])
 const reference = z
   .string()
-  .trim()
   .min(1)
   .max(512)
   .refine((value) => !/\s/.test(value), 'must not contain whitespace')
@@ -46,7 +45,7 @@ const entrySchema = z.strictObject({
     .strictObject({
       sender: z.string(),
       recipient: z.string(),
-      threadRef: z.string().nullable(),
+      threadRef: reference.regex(/^gmail:thread:[a-f0-9]+$/i),
       direction: z.enum(messageDirections),
     })
     .nullable(),
@@ -73,23 +72,22 @@ type BundleEntry = {
   correspondence: {
     sender: string
     recipient: string
-    threadRef: string | null
+    threadRef: string
     direction: string
   } | null
   writtenAt: string | null
 }
 
 const threadIssues = (entries: BundleEntry[], refs: Set<string>) =>
-  entries.flatMap(({ kind, correspondence, writtenAt }) => {
+  entries.flatMap(({ importRef, kind, correspondence, writtenAt }) => {
     if (correspondence === null || kind !== 'correspondence') return []
     return [
-      ...(correspondence.threadRef === null || writtenAt === null
-        ? ['correspondence needs a threadRef and a writtenAt']
-        : []),
+      ...(!/^gmail:msg:[a-f0-9]+$/i.test(importRef) ? ['invalid Gmail message reference'] : []),
+      ...(writtenAt === null ? ['correspondence needs a threadRef and a writtenAt'] : []),
       ...(correspondence.direction === 'inbound' && nameKey(correspondence.sender) === ''
         ? ['an inbound message needs a sender']
         : []),
-      ...(correspondence.threadRef !== null && refs.has(correspondence.threadRef)
+      ...(refs.has(correspondence.threadRef)
         ? ['thread reference collides with an entry importRef']
         : []),
     ]
@@ -207,11 +205,11 @@ export const timelinePlan = (bundle: TimelineBundle) => {
   const messages = bundle.entries.filter(isMessage)
   const threads = new Map<string, Message[]>()
   for (const message of messages) {
-    const ref = message.correspondence.threadRef ?? ''
+    const ref = message.correspondence.threadRef
     threads.set(ref, [...(threads.get(ref) ?? []), message])
   }
   const threadOf = new Map(
-    messages.map((message) => [message.importRef, message.correspondence.threadRef ?? ''] as const),
+    messages.map((message) => [message.importRef, message.correspondence.threadRef] as const),
   )
   const diary = bundle.entries
     .filter((entry) => !isMessage(entry))

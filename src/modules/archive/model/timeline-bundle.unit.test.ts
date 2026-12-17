@@ -15,7 +15,7 @@ const letter = {
   correspondence: {
     sender: 'Mina H',
     recipient: 'Owner Name',
-    threadRef: 'gmail:thread:t1',
+    threadRef: 'gmail:thread:f1',
     direction: 'inbound',
   },
 }
@@ -30,7 +30,7 @@ const reply = {
   correspondence: {
     sender: 'Owner Name',
     recipient: 'Mina H',
-    threadRef: 'gmail:thread:t1',
+    threadRef: 'gmail:thread:f1',
     direction: 'outbound',
   },
 }
@@ -50,7 +50,7 @@ const outboundOnly = {
   correspondence: {
     sender: 'Owner Name',
     recipient: 'Nadia Karim',
-    threadRef: 'gmail:thread:t2',
+    threadRef: 'gmail:thread:f2',
     direction: 'outbound',
   },
 }
@@ -88,14 +88,14 @@ const correspondenceOf = (change: Partial<typeof letter.correspondence>, base = 
 
 describe('timelinePlan', () => {
   const plan = timelinePlan(timelineBundleSchema.parse(bundle))
-  const thread = plan.entries.find((entry) => entry.importRef === 'gmail:thread:t1')
-  const only = plan.entries.find((entry) => entry.importRef === 'gmail:thread:t2')
+  const thread = plan.entries.find((entry) => entry.importRef === 'gmail:thread:f1')
+  const only = plan.entries.find((entry) => entry.importRef === 'gmail:thread:f2')
 
   it('groups messages by thread and keeps diary entries one to one', () => {
     expect(plan.entries.map((entry) => entry.importRef)).toEqual([
       'gcal:diary:bbb222',
-      'gmail:thread:t1',
-      'gmail:thread:t2',
+      'gmail:thread:f1',
+      'gmail:thread:f2',
     ])
     expect(plan.entries[0]).toMatchObject({
       kind: 'diary',
@@ -147,7 +147,7 @@ describe('timelinePlan', () => {
 
   it('remaps life event sources to thread refs without duplicates and retires the messages', () => {
     expect(plan.lifeEvents[0]?.sourceEntryImportRefs).toEqual([
-      'gmail:thread:t1',
+      'gmail:thread:f1',
       'gcal:diary:bbb222',
     ])
     expect(plan.retiredEntryRefs).toEqual([
@@ -163,6 +163,30 @@ describe('timelinePlan', () => {
 })
 
 describe('timelineBundleSchema', () => {
+  it.each([
+    '',
+    ' ',
+    'gmail:thread:',
+    'gmail:msg:abc',
+    'gmail:thread:a b',
+    'gmail:thread:abc ',
+    'gmail:thread:../a',
+    'gmail:thread:' + 'a'.repeat(500),
+  ])('rejects malformed thread reference %s', (threadRef) => {
+    expect(
+      parse((value) => ({ ...value, entries: [correspondenceOf({ threadRef })], lifeEvents: [] }))
+        .success,
+    ).toBe(false)
+  })
+
+  it.each([{ direction: 'sideways' }, { direction: 'dialogue' }, { threadRef: null }])(
+    'rejects %o on a letter',
+    (change) => {
+      const invalid = { ...letter, correspondence: { ...letter.correspondence, ...change } }
+      expect(parse((value) => ({ ...value, entries: [invalid, reply, note] })).success).toBe(false)
+    },
+  )
+
   it('accepts a valid bundle', () => {
     expect(parse().success).toBe(true)
   })
@@ -173,7 +197,7 @@ describe('timelineBundleSchema', () => {
       'a day that does not exist',
       (value: typeof bundle) => ({
         ...value,
-        entries: [{ ...letter, occurredAt: '1902-02-30' }, note],
+        entries: [{ ...letter, occurredAt: '1902-02-30' }, reply, note],
       }),
     ],
     [
@@ -185,7 +209,7 @@ describe('timelineBundleSchema', () => {
     ],
     [
       'a duplicate entry importRef',
-      (value: typeof bundle) => ({ ...value, entries: [letter, letter] }),
+      (value: typeof bundle) => ({ ...value, entries: [letter, letter, reply, note] }),
     ],
     [
       'a duplicate life event importRef',
@@ -195,7 +219,7 @@ describe('timelineBundleSchema', () => {
       'an importRef with whitespace',
       (value: typeof bundle) => ({
         ...value,
-        entries: [{ ...letter, importRef: 'gmail:msg:a b' }, note],
+        entries: [{ ...letter, importRef: 'gmail:msg:a b' }, reply, note],
         lifeEvents: [],
       }),
     ],
@@ -210,56 +234,36 @@ describe('timelineBundleSchema', () => {
       'correspondence on a diary',
       (value: typeof bundle) => ({
         ...value,
-        entries: [letter, { ...note, correspondence: letter.correspondence }],
+        entries: [letter, reply, { ...note, correspondence: letter.correspondence }],
       }),
     ],
     [
       'a letter without correspondence',
       (value: typeof bundle) => ({
         ...value,
-        entries: [{ ...letter, correspondence: null }, note],
-      }),
-    ],
-    [
-      'a bad direction',
-      (value: typeof bundle) => ({
-        ...value,
-        entries: [correspondenceOf({ direction: 'sideways' }), note],
-      }),
-    ],
-    [
-      'the dialogue direction',
-      (value: typeof bundle) => ({
-        ...value,
-        entries: [correspondenceOf({ direction: 'dialogue' }), note],
-      }),
-    ],
-    [
-      'a null threadRef',
-      (value: typeof bundle) => ({
-        ...value,
-        entries: [
-          { ...letter, correspondence: { ...letter.correspondence, threadRef: null } },
-          note,
-        ],
+        entries: [{ ...letter, correspondence: null }, reply, note],
       }),
     ],
     [
       'a null writtenAt on a letter',
-      (value: typeof bundle) => ({ ...value, entries: [{ ...letter, writtenAt: null }, note] }),
+      (value: typeof bundle) => ({
+        ...value,
+        entries: [{ ...letter, writtenAt: null }, reply, note],
+      }),
     ],
     [
       'a blank inbound sender',
       (value: typeof bundle) => ({
         ...value,
-        entries: [correspondenceOf({ sender: '  ' }), note],
+        entries: [correspondenceOf({ sender: '  ' }), reply, note],
       }),
     ],
     [
       'a thread ref that is an entry importRef',
       (value: typeof bundle) => ({
         ...value,
-        entries: [correspondenceOf({ threadRef: 'gcal:diary:bbb222' }), note],
+        entries: [letter, reply, { ...note, importRef: letter.correspondence.threadRef }],
+        lifeEvents: [],
       }),
     ],
     [
@@ -268,7 +272,10 @@ describe('timelineBundleSchema', () => {
     ],
     [
       'an empty body',
-      (value: typeof bundle) => ({ ...value, entries: [{ ...letter, bodyMarkdown: '  ' }, note] }),
+      (value: typeof bundle) => ({
+        ...value,
+        entries: [{ ...letter, bodyMarkdown: '  ' }, reply, note],
+      }),
     ],
   ])('rejects %s', (_name, change) => {
     expect(parse(change).success).toBe(false)

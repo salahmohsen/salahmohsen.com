@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { getPayload } from 'payload'
 
@@ -23,6 +24,8 @@ const expectedBodyText = [
 
 const threadTitle = 'عنوان e2e Thread'
 const linkedTitle = 'عنوان e2e Linked'
+const uploadTitle = 'e2e Private uploads'
+const uploadNames = { paste: `paste-${randomUUID()}.txt`, drop: `drop-${randomUUID()}.txt` }
 const labelTitle = 'عنوان e2e Label'
 const personName = 'e2e Sender'
 const outboundBody = 'outbound body e2e'
@@ -43,7 +46,8 @@ test.describe('Archive admin', () => {
     await seedTestUser(archiveUser)
     page = await (await browser.newContext()).newPage()
     page.on('console', (message) => {
-      if (message.type() === 'error') problems.push(`console: ${message.text()}`)
+      if (message.type() === 'error')
+        problems.push(`console: ${message.location().url} ${message.text()}`)
     })
     page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`))
     page.on('response', (response) => {
@@ -66,13 +70,18 @@ test.describe('Archive admin', () => {
     const payload = await getPayload({ config })
     await payload.delete({
       collection: 'entries',
-      where: { title: { in: [entryTitle, threadTitle, linkedTitle, labelTitle] } },
+      where: { title: { in: [entryTitle, threadTitle, linkedTitle, labelTitle, uploadTitle] } },
       overrideAccess: true,
       trash: true,
     })
     await payload.delete({
       collection: 'people',
       where: { id: { equals: personId } },
+      overrideAccess: true,
+    })
+    await payload.delete({
+      collection: 'private-media',
+      where: { filename: { in: Object.values(uploadNames) } },
       overrideAccess: true,
     })
     await cleanupTestUser(archiveUser)
@@ -227,8 +236,8 @@ test.describe('Archive admin', () => {
 
     const toggle = (row: number) =>
       page
+        .locator('.array-field')
         .getByRole('button', { name: /Toggle block/ })
-        .filter({ hasNotText: 'Processing' })
         .nth(row)
     const direction = (row: number) =>
       page.locator(`#field-correspondence__messages__${row}__direction`)
@@ -239,7 +248,9 @@ test.describe('Archive admin', () => {
     }
     const add = async (row: number) => {
       await page.getByRole('button', { name: 'Add Message' }).click()
-      await open(row)
+      await expect(toggle(row)).toHaveAccessibleName(/New message/)
+      if ((await toggle(row).getAttribute('aria-expanded')) === 'false') await open(row)
+      await expect(direction(row)).toBeVisible()
     }
     const choose = async (row: number, value: string) => {
       await direction(row).click()
@@ -261,10 +272,20 @@ test.describe('Archive admin', () => {
     await choose(1, 'inbound')
     await expect(from(1)).toBeVisible()
     await page.locator('#field-correspondence__messages__1__body').fill(inboundBody)
+    const validation = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/entries',
+    )
     await page.locator('#action-save').click()
+    const rejected = await validation
+    expect(rejected.status()).toBe(400)
     await expect(page.getByText('This field is required.').first()).toBeVisible()
     await expect(page).toHaveURL(/\/entries\/create/)
-    problems.splice(0)
+    expect(problems).toEqual([
+      `console: ${rejected.url()} Failed to load resource: the server responded with a status of 400 ()`,
+    ])
+    problems.shift()
 
     await pick(1)
     await toggle(1).click()
@@ -326,6 +347,74 @@ test.describe('Archive admin', () => {
 
     await expect(page.getByText(`2024-07-02 · inbound · ${personName}`)).toBeVisible()
     expect(peopleFailures).toEqual([])
+    expect(problems).toEqual([])
+  })
+
+  test('pastes and drops files privately and edits the entry after deletion', async () => {
+    await page.goto(`${origin}/admin/collections/entries/create`)
+    await page.locator('#field-title').fill(uploadTitle)
+    await page.locator('#field-kind').click()
+    await page.getByRole('option', { name: 'diary' }).click()
+    const editor = page.locator('.entry-body .ContentEditable__root')
+    await editor.click()
+    await page.keyboard.type(englishParagraph)
+    for (const action of ['paste', 'drop'] as const) {
+      const name = uploadNames[action]
+      const paragraph = editor.locator('p').first()
+      await paragraph.click()
+      await paragraph.evaluate(
+        (element, file) => {
+          const data = new DataTransfer()
+          data.items.add(new File(['synthetic upload'], file.name, { type: 'text/plain' }))
+          const { x, y } = element.getBoundingClientRect()
+          element.dispatchEvent(
+            file.action === 'paste'
+              ? new ClipboardEvent('paste', {
+                  bubbles: true,
+                  cancelable: true,
+                  clipboardData: data,
+                })
+              : new DragEvent('drop', {
+                  bubbles: true,
+                  cancelable: true,
+                  dataTransfer: data,
+                  clientX: x + 4,
+                  clientY: y + 4,
+                }),
+          )
+        },
+        { action, name },
+      )
+      const drawer = page.locator('.bulk-upload--file-manager')
+      await expect(drawer.getByText(name).first()).toBeVisible()
+      await drawer.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(editor).toContainText(name)
+    }
+    await page.locator('#action-save').click()
+    await expect(page).toHaveURL(/\/admin\/collections\/entries\/\d+/)
+    const payload = await getPayload({ config })
+    const files = await payload.find({
+      collection: 'private-media',
+      where: { filename: { in: Object.values(uploadNames) } },
+      overrideAccess: true,
+    })
+    expect(files.totalDocs).toBe(2)
+    const entryUrl = page.url()
+    await page.goto(`${origin}/admin/collections/entries`)
+    const removed = files.docs.find((file) => file.filename === uploadNames.paste)!
+    await payload.delete({ collection: 'private-media', id: removed.id, overrideAccess: true })
+    await page.goto(entryUrl)
+    await expect(editor).toContainText(englishParagraph)
+    await expect(editor).toContainText(uploadNames.drop)
+    await expect(editor).not.toContainText(uploadNames.paste)
+    await editor.locator('p').first().click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' Edited')
+    await page.locator('#action-save').click()
+    await expect(page.getByText(/updated successfully/i)).toBeVisible()
+    await page.reload()
+    await expect(editor).toContainText('Edited')
+    await expect(editor).toContainText(uploadNames.drop)
     expect(problems).toEqual([])
   })
 

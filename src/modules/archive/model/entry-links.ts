@@ -20,6 +20,14 @@ export const relationId: (value: unknown) => number | string | undefined = (valu
   return undefined
 }
 
+/** Positive PostgreSQL integer ID, including populated relationships. */
+export const positiveRelationId = (value: unknown) => {
+  const raw = relationId(value)
+  if (typeof raw === 'string' && !/^[1-9]\d{0,9}$/.test(raw)) return undefined
+  const id = Number(raw)
+  return Number.isInteger(id) && id > 0 && id <= 2_147_483_647 ? id : undefined
+}
+
 const childrenOf = (node: Node) => (Array.isArray(node.children) ? node.children : [])
 
 const walk = (node: unknown, visit: (link: Node) => void) => {

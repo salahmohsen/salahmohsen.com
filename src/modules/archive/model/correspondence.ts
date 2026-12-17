@@ -1,5 +1,5 @@
 import { normalizeEntryText } from './entry-text'
-import { relationId } from './entry-links'
+import { positiveRelationId } from './entry-links'
 
 type Message = Record<string, unknown> | null
 
@@ -29,19 +29,19 @@ const calendarDay = (value: unknown) => asDate(value)?.toISOString().slice(0, 10
 /** How `bodyText` and the Admin row label name the archive owner, who sends every outbound message. */
 export const OWNER_LABEL = 'Owner'
 
-/** Distinct ids of the `from` people of inbound rows, as given. */
+/** Distinct valid sender IDs in message order. */
 export const inboundSenderIds = (rows: unknown[]) => {
-  const ids = new Map<string, number | string>()
+  const ids = new Set<number>()
   for (const row of rows as Message[]) {
-    const id = row?.direction === 'inbound' ? relationId(row.from) : undefined
-    if (id !== undefined) ids.set(String(id), id)
+    const id = row?.direction === 'inbound' ? positiveRelationId(row.from) : undefined
+    if (id !== undefined) ids.add(id)
   }
-  return [...ids.values()]
+  return [...ids]
 }
 
 /** The scalar `from` id to store: the row's person when it is inbound and `personNames` has them, otherwise `null`. */
 export const storedSender = (row: Message, personNames: ReadonlyMap<string, string>) => {
-  const id = row?.direction === 'inbound' ? relationId(row.from) : undefined
+  const id = row?.direction === 'inbound' ? positiveRelationId(row.from) : undefined
   return id !== undefined && personNames.has(String(id)) ? id : null
 }
 
@@ -49,7 +49,7 @@ export const storedSender = (row: Message, personNames: ReadonlyMap<string, stri
 export const senderSubjects = (messages: Message[]) => {
   const found = new Map<string, { relationTo: 'people'; value: number | string }>()
   for (const message of messages) {
-    const id = relationId(message?.from)
+    const id = positiveRelationId(message?.from)
     if (id !== undefined && !found.has(String(id))) {
       found.set(String(id), { relationTo: 'people', value: id })
     }
@@ -59,7 +59,7 @@ export const senderSubjects = (messages: Message[]) => {
 
 const senderLabel = (message: Message, personNames: ReadonlyMap<string, string>) => {
   if (message?.direction === 'outbound') return OWNER_LABEL
-  const id = message?.direction === 'inbound' ? relationId(message.from) : undefined
+  const id = message?.direction === 'inbound' ? positiveRelationId(message.from) : undefined
   const name = (id === undefined ? undefined : personNames.get(String(id)))?.trim() ?? ''
   return name === '' ? 'unknown' : name
 }

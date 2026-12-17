@@ -15,6 +15,9 @@ const folds: Record<string, string> = {
 }
 const asciiDigit = (digit: string) => String.fromCharCode(48 + ((digit.codePointAt(0) ?? 0) & 0xf))
 
+/** Arabic-Indic and Eastern Arabic-Indic digits as ASCII. */
+export const normalizeDigits = (text: string) => text.replace(easternDigits, asciiDigit)
+
 /** NFKC text without Arabic diacritics, tatweel and invisible or bidi marks. */
 export const stripArabicMarks = (text: string) =>
   text.normalize('NFKC').replace(diacritics, '').replace(invisible, '').normalize('NFKC')
@@ -24,9 +27,8 @@ export const foldAlef = (text: string) => text.replace(alefs, 'ا')
 
 /** Search form of Arabic or English text, used identically when claims are written and queried. Idempotent. */
 export const normalizeArabicSearch = (text: string) =>
-  stripArabicMarks(text)
+  normalizeDigits(stripArabicMarks(text))
     .replace(foldable, (letter) => folds[letter] ?? letter)
-    .replace(easternDigits, asciiDigit)
     .toLowerCase()
     .replace(/\s+/gu, ' ')
     .trim()

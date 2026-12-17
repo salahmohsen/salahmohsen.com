@@ -1,7 +1,9 @@
+import { sql } from '@payloadcms/db-postgres'
 import {
   APIError,
   type CollectionAfterChangeHook,
   type CollectionAfterDeleteHook,
+  type CollectionAfterReadHook,
   type CollectionBeforeChangeHook,
   type CollectionBeforeDeleteHook,
   type PayloadRequest,
@@ -22,14 +24,44 @@ import {
   linkedSubjects,
   linksTo,
   mergeEntrySubjects,
+  positiveRelationId,
   rewriteLinks,
   type SubjectValue,
 } from '../model/entry-links'
 import { extractEntryText } from '../model/entry-text'
+import { txRows } from './mcp/db'
 
 type Ref = number | string
 
-const findByIds = async <Slug extends 'people' | 'sources'>(
+type BodyNode = { children?: BodyNode[]; type: string; value?: unknown; relationTo?: string }
+
+const privateUpload = (node: BodyNode) =>
+  node.type === 'upload' && node.relationTo === 'private-media'
+
+const uploads: (node: BodyNode) => BodyNode[] = (node) =>
+  privateUpload(node) ? [node] : (node.children ?? []).flatMap(uploads)
+
+const pruneUploads = (node: BodyNode, missing: Set<BodyNode>) => {
+  if (!node.children) return
+  node.children = node.children.filter((child) => !missing.has(child))
+  for (const child of node.children) pruneUploads(child, missing)
+}
+
+/** Keep missing files out of the editor at both scalar and populated read depths. */
+export const omitDeletedUploads: CollectionAfterReadHook = async ({ doc, req }) => {
+  const root = doc.body?.root
+  if (!root) return doc
+  const nodes = uploads(root)
+  if (!nodes.length) return doc
+  const ids = nodes.map((node) => positiveRelationId(node.value)).filter((id) => id !== undefined)
+  const existing = ids.length ? await findByIds(req, 'private-media', ids, {}) : []
+  const found = new Set(existing.map(({ id }) => id))
+  const missing = new Set(nodes.filter((node) => !found.has(positiveRelationId(node.value) ?? 0)))
+  if (missing.size) pruneUploads(root, missing)
+  return doc
+}
+
+const findByIds = async <Slug extends 'people' | 'sources' | 'private-media'>(
   req: PayloadRequest,
   collection: Slug,
   ids: Ref[],
@@ -73,6 +105,7 @@ export const unlinkFromEntries = (relationTo: 'people' | 'sources' | 'entries' |
       collection: 'entries',
       where: { kind: { not_equals: 'correspondence' } },
       select: { body: true },
+      sort: 'id',
       pagination: false,
       trash: true,
       depth: 0,
@@ -81,19 +114,26 @@ export const unlinkFromEntries = (relationTo: 'people' | 'sources' | 'entries' |
     })
     await inSequence(
       docs.filter((doc) => linksTo(doc.body, relationTo, id)),
-      (doc) =>
-        req.payload.update({
+      async (doc) => {
+        const { rows } = await txRows<{ body: Entry['body'] }>(
+          req,
+          sql`SELECT body FROM entries WHERE id = ${doc.id} AND kind <> 'correspondence' FOR UPDATE`,
+        )
+        const body = rows[0]?.body
+        if (!linksTo(body, relationTo, id)) return
+        await req.payload.update({
           collection: 'entries',
           id: doc.id,
           trash: true,
           overrideAccess: true,
           req,
           data: {
-            body: rewriteLinks(doc.body, (fields) =>
+            body: rewriteLinks(body, (fields) =>
               isLinkTo(fields, relationTo, id) ? null : fields,
             ) as typeof doc.body,
           },
-        }),
+        })
+      },
     )
   }) satisfies CollectionAfterDeleteHook
 
@@ -101,6 +141,7 @@ const sentBy = (id: Ref) => ({ 'correspondence.messages.from': { equals: id } })
 
 /** Refuses to hard-delete a person who sent messages in any entry, trashed ones included. */
 export const keepMessageSenders: CollectionBeforeDeleteHook = async ({ id, req }) => {
+  await txRows(req, sql`SELECT id FROM people WHERE id = ${id} FOR UPDATE`)
   const { totalDocs } = await req.payload.count({
     collection: 'entries',
     where: sentBy(id),

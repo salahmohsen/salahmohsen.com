@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { payloadApiHandlers } from '@payloadcms/tanstack-start/routes'
-import { getPayload, handleEndpoints, type Payload, type SanitizedConfig } from 'payload'
+import {
+  getPayload,
+  handleEndpoints,
+  type Payload,
+  type SanitizedConfig,
+  type Where,
+} from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
@@ -566,9 +572,9 @@ describe('agents and MCP', () => {
         await payload.delete({ collection: 'people', id: personId, overrideAccess: true })
       })
 
-      const mcpFind = async (where: object) => {
+      const queryEntries = async (where: object, name: 'findDocuments' | 'countDocuments') => {
         const response = await mcp('tools/call', asAgent(), {
-          name: 'findDocuments',
+          name,
           arguments: { slug: 'entries', where },
         })
         return (await response.json()).result as {
@@ -577,7 +583,7 @@ describe('agents and MCP', () => {
       }
 
       it('gives agents the compiled text, channel, thread reference and senders but no messages', async () => {
-        const result = await mcpFind({ id: { equals: threadId } })
+        const result = await queryEntries({ id: { equals: threadId } }, 'findDocuments')
         const doc = JSON.parse(
           /```json\n([\s\S]*?)\n```/.exec(result.content[0]?.text ?? '')?.[1] ?? 'null',
         )
@@ -592,7 +598,7 @@ describe('agents and MCP', () => {
             channel: 'email',
             threadRef: `gmail:thread:${phrase}`,
           })
-          expect(seen.correspondence.messages ?? []).toEqual([])
+          expect(seen.correspondence).not.toHaveProperty('messages')
           expect(
             seen.subjects.map((subject: { value: number | { id: number } }) =>
               typeof subject.value === 'object' ? subject.value.id : subject.value,
@@ -615,11 +621,29 @@ describe('agents and MCP', () => {
 
         expect(byBody.status).toBe(400)
         expect(bySender.status).toBe(400)
-        for (const where of [
+        const { user } = await payload.auth({ headers: new Headers({ Authorization: asAgent() }) })
+        const selected = await payload.findByID({
+          collection: 'entries',
+          id: threadId,
+          user,
+          overrideAccess: false,
+          select: { correspondence: { channel: true, messages: { from: true, body: true } } },
+        })
+        expect(selected.correspondence).toEqual({ channel: 'email' })
+        const filters: Where[] = [
           { 'correspondence.messages.body': { like: 'x' } },
           { 'correspondence.messages.from': { equals: personId } },
-        ]) {
-          expect((await mcpFind(where)).content[0]?.text).toContain('cannot be queried')
+          { 'correspondence.messages.externalId': { equals: 'test' } },
+        ]
+        for (const where of filters) {
+          for (const name of ['findDocuments', 'countDocuments'] as const) {
+            expect((await queryEntries(where, name)).content[0]?.text).toContain(
+              'cannot be queried',
+            )
+          }
+          await expect(
+            payload.count({ collection: 'entries', user, overrideAccess: false, where }),
+          ).rejects.toMatchObject({ status: 400 })
         }
       })
 

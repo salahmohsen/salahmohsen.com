@@ -23,7 +23,7 @@ import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 import { entryKinds, languages } from '../model/archive-options'
 import { hasEntryTextContent } from '../model/entry-text'
 import { correspondenceField, isCorrespondence } from './entry-correspondence'
-import { entryBeforeChange, unlinkFromEntries } from './entry-links'
+import { entryBeforeChange, omitDeletedUploads, unlinkFromEntries } from './entry-links'
 import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
@@ -47,6 +47,15 @@ export const Entries = {
   trash: true,
   versions: { maxPerDoc: 50 },
   hooks: {
+    afterRead: [
+      omitDeletedUploads,
+      ({ doc, req }) => {
+        if (req.user?.collection === 'agents' && doc.correspondence) {
+          delete doc.correspondence.messages
+        }
+        return doc
+      },
+    ],
     afterDelete: [unlinkFromEntries('entries')],
     beforeChange: [entryBeforeChange],
     beforeDelete: [
@@ -104,7 +113,7 @@ export const Entries = {
                   LinkFeature({
                     enabledCollections: ['people', 'sources', 'entries', 'life-events'],
                   }),
-                  UploadFeature({ collections: { 'private-media': { fields: [] } } }),
+                  UploadFeature({ enabledCollections: ['private-media'] }),
                   InlineToolbarFeature(),
                 ],
                 admin: {

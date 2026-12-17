@@ -194,7 +194,6 @@ const toData = (wanted: Wanted) => ({
 const changed = (stored: Entry, draft: EntryDraft, wanted: Wanted) =>
   [
     stored.title !== draft.title,
-    stored.kind !== draft.kind,
     stored.language !== draft.language,
     stored.datePrecision !== draft.datePrecision,
     instantOf(stored.occurredAt) !== instantOf(draft.occurredAt),
@@ -261,7 +260,22 @@ export const syncEntries = async (
       'processing.importRef': { in: drafts.map((draft) => draft.importRef) },
     }),
   )
-  for (const [ref, doc] of stored) state.entryIds.set(ref, doc.id)
+  for (const draft of drafts) {
+    const doc = stored.get(draft.importRef)
+    if (!doc) continue
+    if (doc.kind !== draft.kind)
+      throw new ImportStateError('entry importRef belongs to a different kind')
+    if (draft.kind === 'correspondence') {
+      if (doc.deletedAt) throw new ImportStateError('replacement thread is trashed')
+      if (
+        doc.correspondence?.threadRef !== draft.importRef ||
+        doc.correspondence.channel !== draft.correspondence.channel
+      ) {
+        throw new ImportStateError('stored thread reference does not match its importRef')
+      }
+    }
+    if (!doc.deletedAt) state.entryIds.set(draft.importRef, doc.id)
+  }
   const items = drafts.map((draft) => plan(draft, state)).filter((item) => !item.empty)
   const result: EntrySyncResult = { ...emptyCounts(), relinked: 0, byKind: {}, needsReview: 0 }
   const written = new Map<string, string>()
@@ -279,11 +293,11 @@ export const syncEntries = async (
   await inSequence(items, async (item) => {
     const { draft } = item
     const existing = stored.get(draft.importRef)
-    const id = state.entryIds.get(draft.importRef)!
     if (existing?.deletedAt) {
       addWarning(state.warnings, 'ENTRY_TRASHED')
       return
     }
+    const id = state.entryIds.get(draft.importRef)!
     const wanted = desired(item, existing, state)
     if (!existing) {
       if (bodyKey(wanted.body) === written.get(draft.importRef)) return

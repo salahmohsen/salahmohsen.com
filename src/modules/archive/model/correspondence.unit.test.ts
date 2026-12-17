@@ -96,6 +96,25 @@ describe('sender helpers', () => {
     expect(inboundSenderIds(rows)).toEqual([7, 99])
   })
 
+  it('limits lookups to positive int32 ids, including populated and string values', () => {
+    const values = [
+      0,
+      -1,
+      3.5,
+      2147483648,
+      '7/../9',
+      '7?x',
+      '7e0',
+      ' 7',
+      '7',
+      { id: 7 },
+      '2147483647',
+    ]
+    expect(inboundSenderIds(values.map((from) => ({ direction: 'inbound', from })))).toEqual([
+      7, 2147483647,
+    ])
+  })
+
   it('storedSender clears outbound and unknown people and keeps known ones', () => {
     expect(rows.map((row) => storedSender(row, names))).toEqual([null, 7, 7, null, null])
   })

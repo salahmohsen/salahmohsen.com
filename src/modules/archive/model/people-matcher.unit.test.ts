@@ -52,6 +52,15 @@ describe('buildPeopleMatcher', () => {
     expect(ids('للسليم', solo)).toEqual([])
   })
 
+  it('does not strip ambiguous whole words or choose among tied prefix interpretations', () => {
+    const solo = person(1, 'سليم')
+    expect(ids('وسليم', [solo, person(2, 'وسليم'), person(3, 'وسليم')])).toEqual([])
+    const tied = [solo, person(2, 'بسليم')]
+    expect(ids('وبسليم', tied)).toEqual([])
+    expect(ids('وبسليم', tied.reverse())).toEqual([])
+    expect(ids('وبسليم', [solo, person(2, 'بسليم', [], 1)])).toEqual([1])
+  })
+
   it('refuses a proclitic on a first token under 4 letters', () => {
     expect(ids('زغم النجار')).toEqual([7])
     expect(ids('وزغم النجار')).toEqual([])
@@ -77,8 +86,8 @@ describe('buildPeopleMatcher', () => {
   it('prefers the longest form over a single-token alias', () => {
     const matcher = buildPeopleMatcher(roster)
     expect(matcher.matchText('Mina Halim and Mina')).toEqual([
-      { personId: 2, form: 0 },
-      { personId: 2, form: 2 },
+      { personId: 2, ownerId: 2, form: 0 },
+      { personId: 2, ownerId: 2, form: 2 },
     ])
   })
 

@@ -1,0 +1,286 @@
+import { randomUUID } from 'node:crypto'
+import { getPayload, type Payload } from 'payload'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+
+import config from '@/payload.config'
+import { plainTextToLexical } from '@/modules/archive/model/entry-text'
+import { timelineBundleSchema, timelinePlan } from '@/modules/archive/model/timeline-bundle'
+import { runImport } from '@/modules/archive/server/archive-import'
+
+const key = randomUUID().replaceAll('-', '')
+const day = '1901-01-01'
+const writtenAt = day + 'T12:00:00.000Z'
+const letters = Array.from({ length: 13 }, (_, index) => ({
+  title: 'Synthetic letter',
+  bodyMarkdown: `Message ${index}`,
+  kind: 'correspondence',
+  language: 'en',
+  datePrecision: 'exact',
+  occurredAt: day,
+  writtenAt,
+  importRef: `gmail:msg:${key}${index}`,
+  subjectPeopleNames: [],
+  correspondence: {
+    sender: 'Owner',
+    recipient: '',
+    direction: 'outbound',
+    threadRef: `gmail:thread:${key}${index < 8 ? 0 : index < 12 ? 1 : 2}`,
+  },
+}))
+const cited = [0, 7, 8, 11].map((index) => letters[index]!)
+const events = cited.map((letter, index) => ({
+  title: `Event ${index}`,
+  importRef: `event:${key}${index}`,
+  occurredAt: day,
+  datePrecision: 'exact',
+  status: 'confirmed',
+  sourceEntryImportRefs: [letter.importRef],
+}))
+const plan = timelinePlan(
+  timelineBundleSchema.parse({
+    version: 1,
+    generatedAt: writtenAt,
+    chapters: [],
+    entries: letters,
+    lifeEvents: events,
+  }),
+)
+const first = letters[0]!
+const options = { overrideAccess: true, depth: 0 } as const
+const refs = [...plan.retiredEntryRefs, ...plan.entries.map(({ importRef }) => importRef)]
+const where = { 'processing.importRef': { in: refs } }
+
+describe('legacy correspondence retirement', () => {
+  let payload: Payload
+  beforeAll(async () => {
+    payload = await getPayload({ config })
+  })
+
+  afterEach(async () => {
+    await payload.delete({
+      collection: 'life-events',
+      where: { importRef: { contains: key } },
+      ...options,
+    })
+    await payload.delete({ collection: 'entries', where, trash: true, ...options })
+  })
+
+  const seed = (letter: typeof first, importRef = letter.importRef) =>
+    payload.create({
+      collection: 'entries',
+      data: {
+        kind: 'correspondence',
+        title: letter.title,
+        processing: { importRef },
+        correspondence: {
+          channel: 'email',
+          threadRef: letter.correspondence.threadRef,
+          messages: [
+            {
+              direction: 'outbound',
+              sentAt: writtenAt,
+              body: letter.bodyMarkdown,
+              externalId: letter.importRef,
+            },
+          ],
+        },
+      },
+      ...options,
+    })
+  const entries = async () =>
+    (
+      await payload.find({
+        collection: 'entries',
+        where,
+        pagination: false,
+        trash: true,
+        sort: 'id',
+        ...options,
+      })
+    ).docs
+
+  const refuses = async (reason: string) => {
+    const before = await entries()
+    for (const apply of [false, true]) {
+      await expect(runImport(payload, plan, apply)).rejects.toThrow(reason)
+      expect(await entries()).toEqual(before)
+    }
+  }
+
+  it.each([
+    [first.importRef, 'legacy correspondence'],
+    [first.correspondence.threadRef, 'different kind'],
+  ])('protects an unrelated diary at %s', async (importRef, reason) => {
+    await payload.create({
+      collection: 'entries',
+      data: {
+        kind: 'diary',
+        title: 'Unrelated',
+        body: plainTextToLexical('Keep') as never,
+        processing: { importRef },
+      },
+      ...options,
+    })
+    await refuses(reason)
+  })
+
+  it('does not retire into trash', async () => {
+    await seed(first)
+    const thread = await seed(first, first.correspondence.threadRef)
+    await payload.update({
+      collection: 'entries',
+      id: thread.id,
+      data: { deletedAt: new Date().toISOString() },
+      ...options,
+    })
+    await refuses('replacement thread is trashed')
+  })
+
+  it('refuses an event outside the bundle or a citation mapped to the wrong thread', async () => {
+    const entry = await seed(first)
+    for (const importRef of [`other:${key}`, events[2]!.importRef]) {
+      const event = await payload.create({
+        collection: 'life-events',
+        data: { title: 'Unmapped', importRef, sourceEntries: [entry.id] },
+        ...options,
+      })
+      await refuses('citation would be lost')
+      const saved = await payload.findByID({ collection: 'life-events', id: event.id, ...options })
+      expect(saved.sourceEntries).toEqual([entry.id])
+      await payload.delete({ collection: 'life-events', id: event.id, ...options })
+    }
+  })
+
+  it('protects creative seed references, including trashed seeds', async () => {
+    const entry = await seed(first)
+    const idea = await payload.create({
+      collection: 'creative-seeds',
+      data: { workingQuestion: 'Synthetic?', seedType: 'arc', riffs: [entry.id] },
+      ...options,
+    })
+    try {
+      await refuses('creative seed')
+      await payload.update({
+        collection: 'creative-seeds',
+        id: idea.id,
+        data: { deletedAt: writtenAt },
+        ...options,
+      })
+      await refuses('creative seed')
+    } finally {
+      await payload.delete({ collection: 'creative-seeds', id: idea.id, trash: true, ...options })
+    }
+  })
+
+  it('protects incoming rich-text links to a legacy message', async () => {
+    const entry = await seed(first)
+    const body = plainTextToLexical('Keep link')
+    const paragraph = body.root.children[0]!
+    const citation = {
+      type: 'link',
+      version: 3,
+      children: paragraph.children,
+      fields: {
+        linkType: 'internal',
+        newTab: false,
+        doc: { relationTo: 'entries', value: entry.id },
+      },
+    }
+    const diary = await payload.create({
+      collection: 'entries',
+      data: {
+        title: 'Holder',
+        kind: 'diary',
+        body: {
+          root: { ...body.root, children: [{ ...paragraph, children: [citation] }] },
+        } as never,
+      },
+      ...options,
+    })
+    try {
+      await refuses('entry links')
+    } finally {
+      await payload.delete({ collection: 'entries', id: diary.id, trash: true, ...options })
+    }
+  })
+
+  it('refuses retirement when the message is missing from the replacement plan', async () => {
+    await seed(first)
+    await expect(
+      runImport(payload, { ...plan, entries: plan.entries.slice(1) }, true),
+    ).rejects.toThrow('replacement message')
+    expect((await entries()).map((row) => row.deletedAt ?? null)).toEqual([null])
+  })
+
+  it('rolls back every replacement when evidence cites a legacy message', async () => {
+    const entry = await seed(first)
+    const claim = await payload.create({
+      collection: 'claims',
+      data: { statement: 'Synthetic claim', kind: 'claim', language: 'en' },
+      ...options,
+    })
+    try {
+      await payload.create({
+        collection: 'mentions',
+        data: {
+          claim: claim.id,
+          entry: entry.id,
+          voiceType: 'self',
+          verbatimExcerpt: first.bodyMarkdown,
+        },
+        ...options,
+      })
+      await refuses('have mentions')
+    } finally {
+      await payload.delete({ collection: 'claims', id: claim.id, ...options })
+    }
+  })
+
+  it('remaps four existing citations from thirteen messages to live threads exactly once', async () => {
+    const predecessors = new Map<string, number>()
+    for (const letter of letters) predecessors.set(letter.importRef, (await seed(letter)).id)
+    const citations = []
+    for (const [index, event] of events.entries()) {
+      const letter = cited[index]!
+      const saved = await payload.create({
+        collection: 'life-events',
+        data: {
+          title: event.title,
+          importRef: event.importRef,
+          sourceEntries: [predecessors.get(letter.importRef)!],
+          status: 'confirmed',
+        },
+        ...options,
+      })
+      citations.push({ id: saved.id, target: letter.correspondence.threadRef })
+    }
+    for (const pass of [1, 2]) {
+      const result = await runImport(payload, plan, true)
+      expect(result.retiredEntries).toEqual(
+        pass === 1 ? { retired: 13, alreadyRetired: 0 } : { retired: 0, alreadyRetired: 13 },
+      )
+      expect(result.entries).toMatchObject({ create: pass === 1 ? 3 : 0, update: 0, relinked: 0 })
+      expect(result.lifeEvents).toEqual({
+        create: 0,
+        update: pass === 1 ? 4 : 0,
+        unchanged: pass === 1 ? 0 : 4,
+      })
+      const live = (await entries()).filter((entry) => !entry.deletedAt)
+      expect(live).toHaveLength(3)
+      for (const thread of live) {
+        const expected = letters.filter(
+          (letter) => letter.correspondence.threadRef === thread.processing?.importRef,
+        )
+        expect(
+          thread.correspondence?.messages?.map((message) => message.externalId).sort(),
+        ).toEqual(expected.map((letter) => letter.importRef).sort())
+      }
+      for (const { id, target } of citations) {
+        const event = await payload.findByID({ collection: 'life-events', id, ...options })
+        expect(event.sourceEntries).toEqual([
+          live.find((entry) => entry.processing?.importRef === target)!.id,
+        ])
+      }
+    }
+  })
+})

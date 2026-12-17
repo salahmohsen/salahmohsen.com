@@ -1,4 +1,4 @@
-import { foldAlef, normalizeArabicSearch, stripArabicMarks } from './arabic-search'
+import { foldAlef, normalizeArabicSearch, normalizeDigits, stripArabicMarks } from './arabic-search'
 import { terminalId } from './terminal-id'
 
 export type MatcherPerson = {
@@ -8,16 +8,14 @@ export type MatcherPerson = {
   mergedInto: number | string | null
 }
 
-export type FormInfo = {
-  personId: number | string
-  form: number
+/** The canonical person and the original owner of the name (0) or alias (1-based). */
+export type MatchHit = { personId: number | string; ownerId: number | string; form: number }
+
+export type FormInfo = MatchHit & {
   tokens: number
   script: 'arabic' | 'latin' | 'mixed'
   excluded?: 'tooShort' | 'blocklisted' | 'ambiguous'
 }
-
-/** `form` 0 is the person's name, `n` is `aliases[n - 1]`. */
-export type MatchHit = { personId: number | string; form: number }
 
 export type PeopleMatcher = {
   forms: readonly FormInfo[]
@@ -36,8 +34,6 @@ const AMBIGUOUS_WORDS = new Set(
 
 const proclitics = ['و', 'ف', 'ب', 'ل', 'ك', 'وب', 'ول', 'وك', 'فب', 'فل', 'فك']
 const invisibleMarks = /[؜​-‏‪-‮⁦-⁩﻿]/gu
-const easternDigits = /[٠-٩۰-۹]/gu
-const asciiDigit = (digit: string) => String.fromCharCode(48 + ((digit.codePointAt(0) ?? 0) & 0xf))
 const minLetters = 4
 
 const tokenize = (text: string) =>
@@ -47,7 +43,7 @@ const tokenize = (text: string) =>
       .replace(invisibleMarks, '')
       .matchAll(/[\p{L}\p{M}\p{N}]+/gu),
   ].map(([surface]) => ({
-    key: foldAlef(stripArabicMarks(surface)).replace(easternDigits, asciiDigit).toLowerCase(),
+    key: normalizeDigits(foldAlef(stripArabicMarks(surface))).toLowerCase(),
     folded: normalizeArabicSearch(surface),
     capitalized: /^\p{Lu}/u.test(surface),
   }))
@@ -74,6 +70,7 @@ const buildForms = (people: MatcherPerson[]) => {
       const tokenList = tokenize(surface)
       if (tokenList.length === 0) return []
       return {
+        ownerId: person.id,
         personId: terminalId(mergedInto, person.id),
         form,
         tokens: tokenList.length,
@@ -122,7 +119,7 @@ export const buildPeopleMatcher = (people: MatcherPerson[]) => {
     byFirst.set(first, [...(byFirst.get(first) ?? []), form])
   }
   const wholeWordKeys = new Set(
-    eligible.filter(({ tokens }) => tokens === 1).map(({ sequence }) => sequence),
+    all.filter(({ tokens }) => tokens === 1).map(({ sequence }) => sequence),
   )
   const candidates = (tokens: Token[], at: number) => {
     const token = tokens[at]!
@@ -146,15 +143,21 @@ export const buildPeopleMatcher = (people: MatcherPerson[]) => {
     const tokens = tokenize(text)
     const hits: MatchHit[] = []
     for (let at = 0; at < tokens.length;) {
-      const found = candidates(tokens, at)[0]
-      if (found) hits.push({ personId: found.personId, form: found.form })
+      const [found, ...others] = candidates(tokens, at)
+      if (
+        found &&
+        !others.some((other) => other.tokens === found.tokens && other.personId !== found.personId)
+      ) {
+        hits.push({ personId: found.personId, ownerId: found.ownerId, form: found.form })
+      }
       at += found?.tokens ?? 1
     }
     return hits
   }
   return {
-    forms: all.map(({ personId, form, tokens, script, excluded }) => ({
+    forms: all.map(({ personId, ownerId, form, tokens, script, excluded }) => ({
       personId,
+      ownerId,
       form,
       tokens,
       script,

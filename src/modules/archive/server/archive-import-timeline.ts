@@ -1,11 +1,12 @@
-import type { LifeEvent } from '@/payload-types'
+import type { Entry, LifeEvent } from '@/payload-types'
 import { inSequence } from '@/shared/lib/in-sequence'
 
-import { relationId } from '../model/entry-links'
+import { linksTo, relationId } from '../model/entry-links'
 import {
   ImportInputError,
   ImportStateError,
   type ChapterDraft,
+  type ImportPlanInput,
   type LifeEventDraft,
 } from '../model/import-plan'
 import type { PeopleMatcher } from '../model/people-matcher'
@@ -47,22 +48,110 @@ export const syncChapters = async (context: ImportContext, drafts: ChapterDraft[
   return counts satisfies SyncCounts
 }
 
-/**
- * Moves the entries named by `refs` to the trash, the ones a thread entry replaces; an entry already in the trash counts as retired.
- * Refuses, before moving any, when evidence points at one of them.
- */
-export const retireEntries = async (context: ImportContext, refs: string[]) => {
-  if (refs.length === 0) return { retired: 0, alreadyRetired: 0 }
-  const rows = await findAll(context, 'entries', { 'processing.importRef': { in: refs } })
-  const live = rows.filter((row) => !row.deletedAt)
-  if (live.length > 0) {
-    const { totalDocs } = await context.payload.count({
-      collection: 'mentions',
-      where: { entry: { in: live.map((row) => row.id) } },
-      ...callOptions(context),
-    })
-    if (totalDocs > 0) throw new ImportStateError('superseded correspondence entries have mentions')
+const replacements = (plan: ImportPlanInput) => {
+  const threads = new Map<string, string>()
+  for (const draft of plan.entries) {
+    if (draft.kind !== 'correspondence') continue
+    const { threadRef, messages } = draft.correspondence
+    if (threadRef !== draft.importRef || draft.correspondence.channel !== 'email') {
+      throw new ImportInputError('replacement thread has a different identity')
+    }
+    for (const { externalId } of messages) {
+      if (threads.has(externalId)) throw new ImportInputError('duplicate message reference')
+      threads.set(externalId, threadRef)
+    }
   }
+  if (!sameSet([...threads.keys()], plan.retiredEntryRefs)) {
+    throw new ImportInputError('each retired entry needs a replacement message')
+  }
+  return threads
+}
+
+const checkIncomingLinks = async (
+  context: ImportContext,
+  targets: Map<number, string>,
+  drafts: LifeEventDraft[],
+) => {
+  const ids = [...targets.keys()]
+  const count = async (collection: 'mentions' | 'creative-seeds', field: string) =>
+    (
+      await context.payload.count({
+        collection,
+        where: { [field]: { in: ids } },
+        trash: true,
+        ...callOptions(context),
+      })
+    ).totalDocs
+  if (await count('mentions', 'entry'))
+    throw new ImportStateError('superseded correspondence entries have mentions')
+  if (await count('creative-seeds', 'riffs'))
+    throw new ImportStateError('a creative seed cites superseded correspondence')
+  const events = await findAll(context, 'life-events', { sourceEntries: { in: ids } })
+  const citations = new Map(
+    drafts.map((draft) => [draft.importRef, new Set(draft.sourceEntryImportRefs)]),
+  )
+  for (const event of events) {
+    const planned = event.importRef && citations.get(event.importRef)
+    for (const source of event.sourceEntries ?? []) {
+      const target = targets.get(typeof source === 'number' ? source : source.id)
+      if (target && (!planned || !planned.has(target))) {
+        throw new ImportStateError('a life event citation would be lost')
+      }
+    }
+  }
+  const { docs } = await context.payload.find({
+    collection: 'entries',
+    select: { body: true },
+    pagination: false,
+    trash: true,
+    where: { kind: { not_equals: 'correspondence' } },
+    ...callOptions(context),
+  })
+  if (docs.some((doc) => ids.some((id) => linksTo(doc.body, 'entries', id)))) {
+    throw new ImportStateError('an entry links to superseded correspondence')
+  }
+}
+
+const replacementFor = (row: Entry, threads: Map<string, string>) => {
+  const ref = row.processing?.importRef
+  const thread = ref && threads.get(ref)
+  const messages = row.correspondence?.messages
+  if (
+    !thread ||
+    row.kind !== 'correspondence' ||
+    row.correspondence?.channel !== 'email' ||
+    row.correspondence.threadRef !== thread ||
+    messages?.length !== 1 ||
+    messages[0]!.externalId !== ref
+  ) {
+    throw new ImportStateError('entry does not match the legacy correspondence message')
+  }
+  return thread
+}
+
+/** Check incoming references before any entry can be rewritten by the import. */
+export const planRetirement = async (context: ImportContext, plan: ImportPlanInput) => {
+  const threads = replacements(plan)
+  const rows = threads.size
+    ? await findAll(context, 'entries', {
+        'processing.importRef': { in: plan.retiredEntryRefs },
+      })
+    : []
+  const targets = new Map(rows.map((row) => [row.id, replacementFor(row, threads)]))
+  if (targets.size) await checkIncomingLinks(context, targets, plan.lifeEvents)
+  return { rows, destinations: new Set(threads.values()) }
+}
+
+/** Trash only single-message predecessors after all replacement threads and citations have synced. */
+export const retireEntries = async (
+  context: ImportContext,
+  { rows, destinations }: Awaited<ReturnType<typeof planRetirement>>,
+  entryIds: Map<string, Ref>,
+) => {
+  for (const ref of destinations) {
+    if (!entryIds.has(ref)) throw new ImportStateError('replacement thread was not stored')
+  }
+  const live = rows.filter((row) => !row.deletedAt)
   if (context.apply) {
     await inSequence(live, (row) =>
       context.payload.update({
@@ -76,13 +165,9 @@ export const retireEntries = async (context: ImportContext, refs: string[]) => {
   return { retired: live.length, alreadyRetired: rows.length - live.length }
 }
 
-const entryIdsOf = (
-  context: ImportContext,
-  draft: LifeEventDraft,
-  entryIds: Map<string, number | string>,
-) =>
+const entryIdsOf = (draft: LifeEventDraft, entryIds: Map<string, number | string>) =>
   draft.sourceEntryImportRefs.map((ref) => {
-    const id = entryIds.get(ref) ?? (context.apply ? undefined : `new:${ref}`)
+    const id = entryIds.get(ref)
     if (id === undefined)
       throw new ImportInputError('a life event cites an entry that was not stored')
     return id
@@ -133,7 +218,7 @@ export const syncLifeEvents = async (
   )
   const counts = emptyCounts()
   await inSequence(drafts, async (draft) => {
-    const sourceEntries = entryIdsOf(context, draft, entryIds)
+    const sourceEntries = entryIdsOf(draft, entryIds)
     const hits = matcher.matchText(draft.title)
     const wantedPeople = union(
       hits.map(({ personId }) => personId),

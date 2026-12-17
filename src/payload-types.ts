@@ -139,21 +139,20 @@ export type SupportedTimezones =
   | 'Pacific/Fiji';
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "LexicalNodes_7012C006".
+ * via the `definition` "LexicalNodes_2DCD1B39".
  */
-export type LexicalNodes_7012C006 =
+export type LexicalNodes_2DCD1B39 =
   | SerializedTextNode
   | SerializedTabNode
   | SerializedLineBreakNode
-  | SerializedParagraphNode<LexicalNodes_7012C006>
-  | SerializedUploadNode<'media'>
+  | SerializedParagraphNode<LexicalNodes_2DCD1B39>
   | SerializedUploadNode<'private-media'>
-  | SerializedAutoLinkNode<LexicalNodes_7012C006, LexicalLinkFields>
-  | SerializedLinkNode<LexicalNodes_7012C006, LexicalLinkFields>
-  | SerializedListNode<LexicalNodes_7012C006>
-  | SerializedListItemNode<LexicalNodes_7012C006>
-  | SerializedQuoteNode<LexicalNodes_7012C006>
-  | SerializedHeadingNode<LexicalNodes_7012C006, 'h2' | 'h3'>;
+  | SerializedAutoLinkNode<LexicalNodes_2DCD1B39, LexicalLinkFields>
+  | SerializedLinkNode<LexicalNodes_2DCD1B39, LexicalLinkFields>
+  | SerializedListNode<LexicalNodes_2DCD1B39>
+  | SerializedListItemNode<LexicalNodes_2DCD1B39>
+  | SerializedQuoteNode<LexicalNodes_2DCD1B39>
+  | SerializedHeadingNode<LexicalNodes_2DCD1B39, 'h2' | 'h3'>;
 /**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "LexicalNodes_3DE324E4".
@@ -634,7 +633,7 @@ export interface Entry {
   id: number;
   title: string;
   kind: 'diary' | 'reflection' | 'dream' | 'poem' | 'correspondence' | 'note';
-  body?: LexicalRichText<LexicalNodes_7012C006>;
+  body?: LexicalRichText<LexicalNodes_2DCD1B39>;
   correspondence?: {
     channel?: ('email' | 'whatsapp' | 'telegram' | 'messenger' | 'other') | null;
     threadRef?: string | null;

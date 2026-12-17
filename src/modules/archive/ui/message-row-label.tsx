@@ -4,11 +4,11 @@ import { useConfig, usePayloadAPI, useRowLabel } from '@payloadcms/ui'
 import { formatAdminURL } from 'payload/shared'
 
 import { cairoDay, OWNER_LABEL } from '../model/correspondence'
-import { relationId } from '../model/entry-links'
+import { positiveRelationId } from '../model/entry-links'
 
 type MessageRow = { direction?: string | null; from?: unknown; sentAt?: string | null }
 
-const PersonName = ({ id }: { id: number | string }) => {
+const PersonName = ({ id }: { id: number }) => {
   const { config } = useConfig()
   const [{ data, isError, isLoading }] = usePayloadAPI(
     formatAdminURL({ apiRoute: config.routes.api, path: `/people/${id}` }),
@@ -23,7 +23,7 @@ const PersonName = ({ id }: { id: number | string }) => {
 export const MessageRowLabel = () => {
   const { data } = useRowLabel<MessageRow>()
   const lead = [cairoDay(data.sentAt), data.direction].filter(Boolean).join(' · ')
-  const fromId = data.direction === 'inbound' ? relationId(data.from) : undefined
+  const fromId = data.direction === 'inbound' ? positiveRelationId(data.from) : undefined
   const who =
     data.direction === 'outbound' ? (
       OWNER_LABEL

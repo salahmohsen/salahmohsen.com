@@ -7,7 +7,12 @@ import { createAliasAudit } from './archive-import-audit'
 import { entryBodyConverter } from './archive-import-body'
 import { runSteps, type ImportContext } from './archive-import-context'
 import { syncEntries } from './archive-import-entries'
-import { retireEntries, syncChapters, syncLifeEvents } from './archive-import-timeline'
+import {
+  planRetirement,
+  retireEntries,
+  syncChapters,
+  syncLifeEvents,
+} from './archive-import-timeline'
 
 const skippedCodes = ['DIARY_EMPTY_BODY', 'DIARY_EXCLUDED', 'ENTRY_TRASHED'] as const
 
@@ -23,6 +28,7 @@ const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
   })
   const matcher = buildPeopleMatcher([...roster.values()])
   const audit = createAliasAudit(matcher)
+  const retirement = await planRetirement(context, plan)
   const rest = await runSteps({
     entries: () =>
       syncEntries(context, plan.entries, {
@@ -34,10 +40,10 @@ const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
         peopleByRef,
         warnings,
       }),
-    retiredEntries: () => retireEntries(context, plan.retiredEntryRefs),
     chapters: () => syncChapters(context, plan.chapters),
     lifeEvents: () =>
       syncLifeEvents(context, plan.lifeEvents, entryIds, { matcher, peopleByRef, audit }),
+    retiredEntries: () => retireEntries(context, retirement, entryIds),
   })
   const skipped = Object.fromEntries(skippedCodes.map((code) => [code, warnings[code] ?? 0]))
   const left = Object.entries(warnings).filter(

@@ -35,7 +35,7 @@ const entrySeeds = [
 
 describe('archive correspondence threads migration', () => {
   let payload: Payload
-  let database: string
+  let database: string | undefined
   let db: ReturnType<typeof drizzle>
   let people: Record<string, number>
   let versionOfExact = 0
@@ -126,8 +126,9 @@ describe('archive correspondence threads migration', () => {
 
   beforeAll(async () => {
     payload = await getPayload({ config })
-    database = `salahmohsen_mig_${process.pid}_${Date.now()}`
-    await payload.db.pool.query(`CREATE DATABASE "${database}"`)
+    const name = `salahmohsen_mig_${process.pid}_${Date.now()}`
+    await payload.db.pool.query(`CREATE DATABASE "${name}"`)
+    database = name
     const url = new URL(process.env.DATABASE_URL ?? '')
     url.pathname = `/${database}`
     db = drizzle({ connection: url.toString() })
@@ -187,23 +188,62 @@ describe('archive correspondence threads migration', () => {
   })
 
   afterAll(async () => {
-    await db.$client.end()
-    await payload.db.pool.query(`DROP DATABASE IF EXISTS "${database}"`)
+    if (!database) return
+    try {
+      await db?.$client.end()
+    } finally {
+      await payload.db.pool.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`)
+    }
   })
 
-  it('refuses to apply while an entry still holds an attachment', async () => {
-    const [entry] = (await query<{ id: number }>('SELECT id FROM entries ORDER BY id LIMIT 1')).rows
+  it.each([
+    ['entries_rels', 'entries', 'attachments'],
+    ['_entries_v_rels', '_entries_v', 'version.attachments'],
+  ])('refuses an attachment in %s independently', async (table, parent, path) => {
+    const [entry] = (await query<{ id: number }>(`SELECT id FROM ${parent} ORDER BY id LIMIT 1`))
+      .rows
     const media = await query<{ id: number }>(
       'INSERT INTO private_media DEFAULT VALUES RETURNING id',
     )
     const relation = await query<{ id: number }>(
-      `INSERT INTO entries_rels (parent_id, path, private_media_id) VALUES ($1, 'attachments', $2) RETURNING id`,
-      [entry?.id, media.rows[0]?.id],
+      `INSERT INTO ${table} (parent_id, path, private_media_id) VALUES ($1, $3, $2) RETURNING id`,
+      [entry?.id, media.rows[0]?.id, path],
     )
 
-    expect(await failure(run('up', target))).toMatch(/attachments still set/)
+    try {
+      expect(await failure(run('up', target))).toContain(
+        `attachments still set: ${table}(private_media_id)=1`,
+      )
+    } finally {
+      await query(`DELETE FROM ${table} WHERE id = $1`, [relation.rows[0]?.id])
+    }
+  })
 
-    await query('DELETE FROM entries_rels WHERE id = $1', [relation.rows[0]?.id])
+  it.each([
+    ['entries', ''],
+    ['_entries_v', 'version_'],
+  ])('blocks dialogue and missing message text in %s before DDL', async (table, prefix) => {
+    const match = `WHERE ${prefix}processing_import_ref = $1`
+    const set = (fields: string) =>
+      query(`UPDATE ${table} SET ${fields} ${match}`, [refs.inboundExact])
+    const direction = prefix + 'correspondence_direction'
+    const body = prefix + 'body'
+    try {
+      await set(`${direction} = 'dialogue'`)
+      expect(await failure(run('up', target))).toContain('dialogue or missing correspondence text')
+      const rich = JSON.stringify({
+        root: {
+          type: 'root',
+          children: [{ type: 'paragraph', children: [{ type: 'text', text: 'Keep' }] }],
+        },
+      })
+      await set(`${direction} = 'inbound', ${body} = '${rich}'::jsonb, ${body}_text = NULL`)
+      expect(await failure(run('up', target))).toContain('dialogue or missing correspondence text')
+    } finally {
+      await set(
+        `${direction} = 'inbound', ${body} = '${lexical}'::jsonb, ${body}_text = 'text of ' || $1`,
+      )
+    }
   })
 
   it('moves each legacy row into one message and links senders by exact name or alias', async () => {

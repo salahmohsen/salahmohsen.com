@@ -70,6 +70,36 @@ describe('archive', () => {
     return doc
   }
 
+  const deleteDuringWrite = async (
+    write: string,
+    params: unknown[],
+    remove: () => Promise<unknown>,
+  ) => {
+    const writer = await payload.db.pool.connect()
+    let deletion: Promise<PromiseSettledResult<unknown>[]> | undefined
+    try {
+      await writer.query('BEGIN')
+      await writer.query(write, params)
+      deletion = Promise.allSettled([remove()])
+      await expect
+        .poll(async () => {
+          const { rowCount } = await writer.query(
+            'SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))',
+          )
+          return rowCount
+        })
+        .toBeGreaterThan(0)
+      await writer.query('COMMIT')
+    } catch (error) {
+      await writer.query('ROLLBACK')
+      throw error
+    } finally {
+      writer.release()
+      await deletion
+    }
+    return (await deletion)[0]
+  }
+
   const joinIds = (join: { docs?: Array<number | { id: number }> } | null | undefined) =>
     (join?.docs ?? []).map((doc) => (typeof doc === 'object' ? doc.id : doc)).sort()
 
@@ -783,6 +813,15 @@ describe('archive', () => {
       expect(paths(blank).some((path) => path.endsWith('body'))).toBe(true)
     })
 
+    it.each(['invalid', '7/../9', 0, -1, 1.5, 2_147_483_648])(
+      'rejects malformed sender %s as a field error',
+      async (from) => {
+        const error = await fail(create(thread([inbound(0, 'x', { from })])))
+        expect(error).toBeInstanceOf(ValidationError)
+        expect(paths(error).some((path) => path.endsWith('from'))).toBe(true)
+      },
+    )
+
     it('needs an existing person for an inbound message and ignores one on an outbound message', async () => {
       const person = await make('people', { name: `Known ${tag}` })
 
@@ -863,6 +902,19 @@ describe('archive', () => {
       expect(
         (await payload.count({ collection: 'entries', where, overrideAccess: true })).totalDocs,
       ).toBe(2)
+    })
+
+    it('checks senders after a concurrent message insertion commits', async () => {
+      const person = await make('people', { name: `Concurrent ${tag}` })
+      const entry = await make('entries', thread([outbound('first')]))
+      const deletion = await deleteDuringWrite(
+        `INSERT INTO entries_correspondence_messages (_order, _parent_id, _uuid, direction, from_id, body)
+         VALUES (2, $1, 'concurrent', 'inbound', $2, 'second')`,
+        [entry.id, person.id],
+        () => payload.delete({ collection: 'people', id: person.id, overrideAccess: true }),
+      )
+      expect(deletion).toMatchObject({ status: 'rejected', reason: { status: 409 } })
+      expect((await read(entry.id)).correspondence?.messages[1]?.from).toBe(person.id)
     })
 
     it('refuses to delete a sender, trashed threads included, until the messages name someone else', async () => {
@@ -1082,6 +1134,29 @@ describe('archive', () => {
         overrideAccess: true,
       })
       expect((await read(entry.id)).title).toBe(`saved ${tag}`)
+    })
+
+    it('unwraps the latest body after a concurrent edit commits', async () => {
+      const target = await payload.create({
+        collection: 'life-events',
+        data: { title: `Editing ${tag}` },
+        overrideAccess: true,
+      })
+      const citation = link('life-events', target.id, 'event')
+      const entry = await make('entries', {
+        kind: 'diary',
+        title: `Holder ${tag}`,
+        body: bodyWith(citation),
+      })
+      const deletion = await deleteDuringWrite(
+        'UPDATE entries SET body = $1::jsonb WHERE id = $2',
+        [JSON.stringify(bodyWith(citation, textNode(' and new text'))), entry.id],
+        () => payload.delete({ collection: 'life-events', id: target.id, overrideAccess: true }),
+      )
+      expect(deletion?.status).toBe('fulfilled')
+      const latest = await read(entry.id)
+      expect(linkCount(latest.body)).toBe(0)
+      expect(latest.bodyText).toBe('see event and new text')
     })
 
     it('unwraps a link to a deleted entry but keeps it while that entry is only trashed', async () => {

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
 import type { Agent, Entry } from '@/payload-types'
-import { extractEntryText, plainTextToLexical } from '@/modules/archive/model/entry-text'
+import { extractEntryText } from '@/modules/archive/model/entry-text'
 import { linkedSubjects } from '@/modules/archive/model/entry-links'
 import { ImportInputError, type ImportPlanInput } from '@/modules/archive/model/import-plan'
 import { nameKey } from '@/modules/archive/model/obsidian-links'
@@ -24,8 +24,8 @@ const letterRef = `gmail:msg:${tag}a`
 const replyRef = `gmail:msg:${tag}d`
 const sentRef = `gmail:msg:${tag}e`
 const lonelyRef = `gmail:msg:${tag}f`
-const threadRef = `gmail:thread:${tag}t1`
-const lonelyThreadRef = `gmail:thread:${tag}t2`
+const threadRef = `gmail:thread:${tag}f1`
+const lonelyThreadRef = `gmail:thread:${tag}f2`
 const gcalDiaryRef = `gcal:diary:${tag}b`
 const eventRef = `gcal:diary:${tag}c`
 const secondEventRef = `gcal:diary:${tag}g`
@@ -266,11 +266,15 @@ describe('archive importers', () => {
       collection: 'entries',
       data: {
         title: `legacy ${tag}`,
-        kind: 'diary',
+        kind: 'correspondence',
         language: 'ar-eg',
         occurredAt: '1902-03-04T00:00:00.000Z',
         datePrecision: 'exact',
-        body: plainTextToLexical('legacy message') as never,
+        correspondence: {
+          channel: 'email',
+          threadRef,
+          messages: [{ direction: 'outbound', body: 'legacy message', externalId: letterRef }],
+        },
         processing: { importRef: letterRef },
       },
       overrideAccess: true,
@@ -465,6 +469,7 @@ describe('archive importers', () => {
 
     const summary = await timeline(true)
     expect(summary.retiredEntries).toMatchObject({ retired: 1 })
+    expect(summary.aliasMatches.lifeEvents).toEqual({ withMatches: 0, peopleAdded: 3 })
     expect(JSON.stringify(summary)).not.toMatch(
       new RegExp([tag, linaAlias, linaName, nadiaName].join('|')),
     )
@@ -536,7 +541,7 @@ describe('archive importers', () => {
     const asAgent = { user: agent, overrideAccess: false, depth: 0 } as const
     const seen = await payload.findByID({ collection: 'entries', id: thread.id, ...asAgent })
     expect(seen.correspondence).toMatchObject({ channel: 'email', threadRef })
-    expect(seen.correspondence?.messages ?? []).toEqual([])
+    expect(seen.correspondence).not.toHaveProperty('messages')
     expect(seen.bodyText).toContain('سطر أول')
     expect('body' in seen).toBe(false)
     expect('importRef' in (seen.processing ?? {})).toBe(false)
@@ -577,6 +582,24 @@ describe('archive importers', () => {
     for (const [id, count] of versions) expect(await versionCount(id)).toBe(count)
     const refs = after.map((entry) => entry.processing?.importRef)
     expect(new Set(refs).size).toBe(refs.length)
+  })
+
+  it('inherits participants from an unchanged thread for a newly cited event', async () => {
+    const plan = await timelineImportPlan({ importer: 'timeline', apply: true, bundle: bundlePath })
+    const importRef = `new-event:${tag}`
+    const event = { ...plan.lifeEvents[0]!, importRef }
+    const result = await runImport(payload, { ...plan, lifeEvents: [event] }, true)
+    expect(result.entries.unchanged).toBe(3)
+    expect(result.aliasMatches.lifeEvents).toEqual({ withMatches: 0, peopleAdded: 1 })
+    const { docs } = await payload.find({
+      collection: 'life-events',
+      where: { importRef: { equals: importRef } },
+      depth: 0,
+      overrideAccess: true,
+    })
+    expect(docs[0]?.people).toEqual(
+      (await entryByRef(threadRef)).subjects?.map(({ value }) => value),
+    )
   })
 
   it('updates only the edited entry and keeps review and processing state', async () => {
@@ -700,19 +723,27 @@ describe('archive importers', () => {
     const plan = await timelineImportPlan({ importer: 'timeline', apply: true, bundle: bundlePath })
     const lonely = plan.entries.find((entry) => entry.importRef === lonelyThreadRef)
     if (lonely?.kind !== 'correspondence') throw new Error('thread missing')
+    const blankRef = `gmail:thread:${tag}ff`
     const blank = {
       ...plan,
       people: [],
       lifeEvents: [],
-      retiredEntryRefs: [],
-      entries: [{ ...lonely, importRef: `blank:${tag}`, subjects: [] }],
+      retiredEntryRefs: [lonelyRef],
+      entries: [
+        {
+          ...lonely,
+          importRef: blankRef,
+          subjects: [],
+          correspondence: { ...lonely.correspondence, threadRef: blankRef },
+        },
+      ],
     } satisfies ImportPlanInput
 
     expect((await runImport(payload, blank, true)).entries).toMatchObject({ create: 1 })
     const again = await runImport(payload, blank, true)
 
     expect(again.entries).toMatchObject({ create: 0, update: 0, unchanged: 1 })
-    const stored = await entryByRef(`blank:${tag}`)
+    const stored = await entryByRef(blankRef)
     expect(stored.correspondence?.messages?.map((message) => message.from)).toEqual([null])
     expect(stored.subjects ?? []).toEqual([])
   })
@@ -762,6 +793,7 @@ describe('archive importers', () => {
     const [first] = plan.entries
     const failing = {
       ...plan,
+      retiredEntryRefs: [],
       people: [{ name: `Rollback ${tag}`, aliases: [], notes: null }],
       entries: refs.map((importRef) => ({ ...first!, importRef })),
       lifeEvents: [
@@ -802,6 +834,7 @@ describe('archive importers', () => {
     const [first] = plan.entries
     const orphan = {
       ...plan,
+      retiredEntryRefs: [],
       entries: [
         {
           ...first!,
@@ -1026,7 +1059,7 @@ describe('archive importers', () => {
         ],
       } satisfies ImportPlanInput
 
-      expect((await runImport(payload, plan, false)).lifeEvents).toEqual({ ...zero, create: 1 })
+      await expect(runImport(payload, plan, false)).rejects.toThrow('cites an entry')
       await expect(runImport(payload, plan, true)).rejects.toThrow('cites an entry')
       const events = await payload.find({
         collection: 'life-events',

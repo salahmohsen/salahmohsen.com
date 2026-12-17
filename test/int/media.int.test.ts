@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { editorConfigFactory } from '@payloadcms/richtext-lexical'
 import sharp from 'sharp'
 import { getPayload, handleEndpoints, type Payload, type SanitizedConfig } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
+import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 const password = randomUUID()
 const email = `media-${randomUUID()}@example.com`
@@ -124,6 +126,69 @@ describe('media storage', () => {
 
     expect(pdf.mimeType).toBe('application/pdf')
     expect(text.mimeType).toBe('text/plain')
+  })
+
+  const entryWithUpload = (relationTo: 'media' | 'private-media', value: number) => {
+    const body = plainTextToLexical('Keep this text')
+    const upload = { type: 'upload', version: 3, relationTo, value, fields: {} }
+    return payload.create({
+      collection: 'entries',
+      overrideAccess: true,
+      depth: 0,
+      data: {
+        title: 'Entry with a file',
+        kind: 'diary',
+        body: { root: { ...body.root, children: [...body.root.children, upload] } } as never,
+      },
+    })
+  }
+
+  it('limits the entry picker, paste and drop to private uploads and rejects public nodes', async () => {
+    const field = payload.collections.entries.config.flattenedFields.find(
+      ({ name }) => name === 'body',
+    )
+    if (field?.type !== 'richText') throw new Error('Missing entry editor')
+    const upload = editorConfigFactory.fromField({ field }).resolvedFeatureMap.get('upload')
+    expect(upload?.clientFeatureProps).toMatchObject({ enabledCollectionSlugs: ['private-media'] })
+    expect(upload?.sanitizedServerFeatureProps).toMatchObject({
+      enabledCollectionSlugs: ['private-media'],
+    })
+    const publicFile = await createMedia(
+      await sharp({ create: raster }).png().toBuffer(),
+      'image/png',
+      'public.png',
+    )
+    await expect(entryWithUpload('media', publicFile.id)).rejects.toMatchObject({
+      name: 'ValidationError',
+      data: { errors: [expect.objectContaining({ path: 'body' })] },
+    })
+  })
+
+  it('keeps surrounding text when a private file disappears at any read depth', async () => {
+    const file = await createPrivate(Buffer.from('fixture'), 'text/plain', 'entry.txt')
+    const entry = await entryWithUpload('private-media', file.id)
+    try {
+      expect(entry.body?.root.children).toHaveLength(2)
+      await payload.delete({ collection: 'private-media', id: file.id, overrideAccess: true })
+      privateIds.splice(privateIds.indexOf(file.id), 1)
+      for (const depth of [0, 2]) {
+        const saved = await payload.findByID({
+          collection: 'entries',
+          id: entry.id,
+          depth,
+          overrideAccess: true,
+        })
+        expect(saved.body?.root.children.map((child) => child.type)).toEqual(['paragraph'])
+        expect(saved.bodyText).toBe('Keep this text')
+      }
+    } finally {
+      await payload.delete({
+        collection: 'entries',
+        id: entry.id,
+        trash: true,
+        overrideAccess: true,
+      })
+    }
   })
 
   it('denies anonymous reads of private-media', async () => {

@@ -13,6 +13,14 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
     IF blockers <> '' THEN
       RAISE EXCEPTION 'cannot apply archive_correspondence_threads, attachments still set:%. Move or remove these attachments first', blockers;
     END IF;
+    SELECT count(*) INTO n FROM (
+      SELECT correspondence_direction::text AS direction, kind::text AS kind, body_text FROM entries
+      UNION ALL
+      SELECT version_correspondence_direction::text, version_kind::text, version_body_text FROM _entries_v
+    ) legacy WHERE direction = 'dialogue' OR (kind = 'correspondence' AND coalesce(body_text, '') !~ '[^[:space:]]');
+    IF n > 0 THEN
+      RAISE EXCEPTION 'cannot apply archive_correspondence_threads, dialogue or missing correspondence text in % entries or versions', n;
+    END IF;
   END $$;`)
   await db.execute(sql`
    CREATE TYPE "public"."enum_entries_correspondence_messages_direction" AS ENUM('outbound', 'inbound');
@@ -73,9 +81,7 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
   INSERT INTO "entries_correspondence_messages"
     ("_order", "_parent_id", "_uuid", "direction", "from_id", "sent_at", "body", "external_id")
   SELECT 1, e."id", substr(md5('entries_correspondence_messages:' || e."id"), 1, 24),
-         (CASE WHEN e."correspondence_direction" IS NULL THEN NULL
-               WHEN e."correspondence_direction" = 'inbound' THEN 'inbound'
-               ELSE 'outbound' END)::"enum_entries_correspondence_messages_direction",
+         e."correspondence_direction"::text::"enum_entries_correspondence_messages_direction",
          CASE WHEN e."correspondence_direction" = 'inbound' THEN s."person_id" END,
          e."written_at", e."body_text", e."processing_import_ref"
   FROM "entries" e
@@ -85,9 +91,7 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
   INSERT INTO "_entries_v_version_correspondence_messages"
     ("_order", "_parent_id", "_uuid", "direction", "from_id", "sent_at", "body", "external_id")
   SELECT 1, v."id", substr(md5('_entries_v_version_correspondence_messages:' || v."id"), 1, 24),
-         (CASE WHEN v."version_correspondence_direction" IS NULL THEN NULL
-               WHEN v."version_correspondence_direction" = 'inbound' THEN 'inbound'
-               ELSE 'outbound' END)::"enum__entries_v_version_correspondence_messages_direction",
+         v."version_correspondence_direction"::text::"enum__entries_v_version_correspondence_messages_direction",
          CASE WHEN v."version_correspondence_direction" = 'inbound' THEN s."person_id" END,
          v."version_written_at", v."version_body_text", v."version_processing_import_ref"
   FROM "_entries_v" v

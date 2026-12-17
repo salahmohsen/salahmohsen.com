@@ -14,7 +14,7 @@ export const createAliasAudit = (matcher: PeopleMatcher) => {
     const counts = new Map<string, FormUse>()
     for (const hit of hits) {
       people.add(hit.personId)
-      const key = `${hit.personId}:${hit.form}`
+      const key = `${hit.ownerId}:${hit.form}`
       counts.set(key, { hit, entries: 1, hits: (counts.get(key)?.hits ?? 0) + 1 })
     }
     for (const [key, count] of counts) {
@@ -35,10 +35,10 @@ export const createAliasAudit = (matcher: PeopleMatcher) => {
       entries.subjectsAdded += subjectsAdded
     },
     lifeEvent: (hits: MatchHit[], peopleAdded: number) => {
+      lifeEvents.peopleAdded += peopleAdded
       if (hits.length === 0) return
       observe(hits)
       lifeEvents.withMatches++
-      lifeEvents.peopleAdded += peopleAdded
     },
     summary: () => ({
       forms: {
@@ -55,10 +55,11 @@ export const createAliasAudit = (matcher: PeopleMatcher) => {
         .slice(0, topFormLimit)
         .map(({ hit, entries: entryCount, hits }) => {
           const info = matcher.forms.find(
-            ({ personId, form }) => personId === hit.personId && form === hit.form,
+            ({ ownerId, form }) => ownerId === hit.ownerId && form === hit.form,
           )
           return {
             person: typeof hit.personId === 'number' ? hit.personId : 'unsaved',
+            owner: typeof hit.ownerId === 'number' ? hit.ownerId : 'unsaved',
             form: hit.form,
             tokens: info?.tokens ?? 0,
             script: info?.script ?? 'latin',
