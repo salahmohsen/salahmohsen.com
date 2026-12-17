@@ -1,0 +1,7 @@
+.bidi-auto .form-input {
+  unicode-bidi: plaintext;
+}
+
+.entry-body .form-input {
+  min-height: 55vh;
+}

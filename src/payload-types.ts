@@ -163,10 +163,19 @@ export interface Config {
     'private-media': PrivateMedia;
     folders: Folder;
     tags: Tag;
+    entries: Entry;
+    works: Work;
+    people: Person;
+    'life-events': LifeEvent;
+    claims: Claim;
+    mentions: Mention;
+    connections: Connection;
+    'creative-seeds': CreativeSeed;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
     'payload-migrations': PayloadMigration;
+    'payload-query-presets': PayloadQueryPreset;
     'payload-llm-instructions': PayloadLlmInstruction;
   };
   collectionsJoins: {
@@ -176,6 +185,24 @@ export interface Config {
     tags: {
       _h_contents: 'tags' | 'media' | 'private-media';
     };
+    entries: {
+      mentions: 'mentions';
+      lifeEvents: 'life-events';
+    };
+    works: {
+      mentions: 'mentions';
+      entries: 'entries';
+    };
+    people: {
+      lifeEvents: 'life-events';
+      mentions: 'mentions';
+      entries: 'entries';
+    };
+    claims: {
+      mentions: 'mentions';
+      outgoingConnections: 'connections';
+      incomingConnections: 'connections';
+    };
   };
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
@@ -184,18 +211,31 @@ export interface Config {
     'private-media': PrivateMediaSelect<false> | PrivateMediaSelect<true>;
     folders: FoldersSelect<false> | FoldersSelect<true>;
     tags: TagsSelect<false> | TagsSelect<true>;
+    entries: EntriesSelect<false> | EntriesSelect<true>;
+    works: WorksSelect<false> | WorksSelect<true>;
+    people: PeopleSelect<false> | PeopleSelect<true>;
+    'life-events': LifeEventsSelect<false> | LifeEventsSelect<true>;
+    claims: ClaimsSelect<false> | ClaimsSelect<true>;
+    mentions: MentionsSelect<false> | MentionsSelect<true>;
+    connections: ConnectionsSelect<false> | ConnectionsSelect<true>;
+    'creative-seeds': CreativeSeedsSelect<false> | CreativeSeedsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
     'payload-migrations': PayloadMigrationsSelect<false> | PayloadMigrationsSelect<true>;
+    'payload-query-presets': PayloadQueryPresetsSelect<false> | PayloadQueryPresetsSelect<true>;
     'payload-llm-instructions': PayloadLlmInstructionsSelect<false> | PayloadLlmInstructionsSelect<true>;
   };
   db: {
     defaultIDType: number;
   };
   fallbackLocale: ('false' | 'none' | 'null') | false | null | ('en' | 'ar') | ('en' | 'ar')[];
-  globals: {};
-  globalsSelect: {};
+  globals: {
+    'archive-profile': ArchiveProfile;
+  };
+  globalsSelect: {
+    'archive-profile': ArchiveProfileSelect<false> | ArchiveProfileSelect<true>;
+  };
   locale: 'en' | 'ar';
   widgets: {
     welcome: WelcomeWidget;
@@ -571,6 +611,392 @@ export interface Tag {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "entries".
+ */
+export interface Entry {
+  id: number;
+  title: string;
+  kind: 'diary' | 'reflection' | 'dream' | 'poem' | 'correspondence';
+  body: string;
+  occurredAt?: string | null;
+  datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
+  observedAt?: string | null;
+  subjects?:
+    | (
+        | {
+            relationTo: 'works';
+            value: number | Work;
+          }
+        | {
+            relationTo: 'people';
+            value: number | Person;
+          }
+      )[]
+    | null;
+  attachments?: (number | PrivateMedia)[] | null;
+  sourceUrl?: string | null;
+  correspondence?: {
+    sender?: string | null;
+    recipient?: string | null;
+    threadRef?: string | null;
+  };
+  mentions?: {
+    docs?: (number | Mention)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  lifeEvents?: {
+    docs?: (number | LifeEvent)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  needsReview?: boolean | null;
+  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
+  processing?: {
+    contentFingerprint?: string | null;
+    lastExtractedFingerprint?: string | null;
+    importRef?: string | null;
+  };
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "works".
+ */
+export interface Work {
+  id: number;
+  title: string;
+  type: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
+  creator?: string | null;
+  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
+  url?: string | null;
+  aliases?:
+    | {
+        value: string;
+        id?: string | null;
+      }[]
+    | null;
+  mentions?: {
+    docs?: (number | Mention)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  entries?: {
+    docs?: (number | Entry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  status?: ('want' | 'in-progress' | 'finished' | 'abandoned') | null;
+  needsReview?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "mentions".
+ */
+export interface Mention {
+  id: number;
+  verbatimExcerpt: string;
+  entry: number | Entry;
+  claim: number | Claim;
+  voiceType: 'self' | 'work' | 'external-person';
+  stance?: ('assert' | 'lean' | 'hunch' | 'reject') | null;
+  work?: (number | null) | Work;
+  person?: (number | null) | Person;
+  speakerLabel?: string | null;
+  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
+  occurredAt?: string | null;
+  observedAt?: string | null;
+  alwaysOnCandidate?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "claims".
+ */
+export interface Claim {
+  id: number;
+  kind: 'claim' | 'observation' | 'question';
+  language: 'ar-eg' | 'ar-msa' | 'en' | 'mixed';
+  statement: string;
+  aliases?:
+    | {
+        value: string;
+        id?: string | null;
+      }[]
+    | null;
+  searchIndex?: {
+    englishPivot?: string | null;
+    normalizedArabic?: string | null;
+    embeddingModel?: string | null;
+  };
+  mentions?: {
+    docs?: (number | Mention)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  outgoingConnections?: {
+    docs?: (number | Connection)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  incomingConnections?: {
+    docs?: (number | Connection)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "connections".
+ */
+export interface Connection {
+  id: number;
+  sourceClaim: number | Claim;
+  type: 'supports' | 'tension' | 'evolves-from' | 'recurs' | 'answers';
+  targetClaim: number | Claim;
+  rationale?: string | null;
+  origin?: ('intra-entry' | 'cross-entry' | 'manual') | null;
+  status?: ('proposed' | 'confirmed' | 'dismissed') | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "people".
+ */
+export interface Person {
+  id: number;
+  name: string;
+  roleLabel?: string | null;
+  aliases?:
+    | {
+        value: string;
+        id?: string | null;
+      }[]
+    | null;
+  mergedInto?: (number | null) | Person;
+  notes?: string | null;
+  lifeEvents?: {
+    docs?: (number | LifeEvent)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  mentions?: {
+    docs?: (number | Mention)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  entries?: {
+    docs?: (number | Entry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  reviewStatus?: ('proposed' | 'verified' | 'merged') | null;
+  isRolePlaceholder?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "life-events".
+ */
+export interface LifeEvent {
+  id: number;
+  title: string;
+  occurredAt?: string | null;
+  datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
+  era?: string | null;
+  sourceEntries?: (number | Entry)[] | null;
+  dateProvenance?: {
+    anchorPhrase?: string | null;
+    computedFrom?: string | null;
+  };
+  possibleDuplicateOf?: (number | null) | LifeEvent;
+  status?: ('proposed' | 'confirmed' | 'dismissed') | null;
+  people?: (number | Person)[] | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "creative-seeds".
+ */
+export interface CreativeSeed {
+  id: number;
+  workingQuestion: string;
+  structuralQuestions?:
+    | {
+        question: string;
+        id?: string | null;
+      }[]
+    | null;
+  riffs?: (number | Entry)[] | null;
+  works?: (number | Work)[] | null;
+  claims?: (number | Claim)[] | null;
+  mentions?: (number | Mention)[] | null;
+  connections?: (number | Connection)[] | null;
+  status?: ('incubating' | 'ready' | 'in-progress' | 'published' | 'compost') | null;
+  seedType: 'convergence' | 'tension' | 'arc' | 'stale-spark';
+  medium?: ('undecided' | 'essay' | 'photography' | 'film' | 'project') | null;
+  score?: number | null;
+  lastActivityAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -616,6 +1042,38 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'tags';
         value: number | Tag;
+      } | null)
+    | ({
+        relationTo: 'entries';
+        value: number | Entry;
+      } | null)
+    | ({
+        relationTo: 'works';
+        value: number | Work;
+      } | null)
+    | ({
+        relationTo: 'people';
+        value: number | Person;
+      } | null)
+    | ({
+        relationTo: 'life-events';
+        value: number | LifeEvent;
+      } | null)
+    | ({
+        relationTo: 'claims';
+        value: number | Claim;
+      } | null)
+    | ({
+        relationTo: 'mentions';
+        value: number | Mention;
+      } | null)
+    | ({
+        relationTo: 'connections';
+        value: number | Connection;
+      } | null)
+    | ({
+        relationTo: 'creative-seeds';
+        value: number | CreativeSeed;
       } | null);
   globalSlug?: string | null;
   user:
@@ -666,6 +1124,55 @@ export interface PayloadMigration {
   id: number;
   name?: string | null;
   batch?: number | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "payload-query-presets".
+ */
+export interface PayloadQueryPreset {
+  id: number;
+  title: string;
+  groupBy?: string | null;
+  columns?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  where?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  isShared?: boolean | null;
+  access?: {
+    read?: {
+      constraint?: ('everyone' | 'onlyMe' | 'specificUsers') | null;
+      users?: (number | User)[] | null;
+    };
+    update?: {
+      constraint?: ('everyone' | 'onlyMe' | 'specificUsers') | null;
+      users?: (number | User)[] | null;
+    };
+    delete?: {
+      constraint?: ('everyone' | 'onlyMe' | 'specificUsers') | null;
+      users?: (number | User)[] | null;
+    };
+  };
+  relatedCollection: 'entries' | 'life-events' | 'connections' | 'creative-seeds';
+  /**
+   * This is a temporary field used to determine if updating the preset would remove the user's access to it. When `true`, this record will be deleted after running the preset's `validate` function.
+   */
+  isTemp?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -897,6 +1404,213 @@ export interface TagsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "entries_select".
+ */
+export interface EntriesSelect<T extends boolean = true> {
+  title?: T;
+  kind?: T;
+  body?: T;
+  occurredAt?: T;
+  datePrecision?: T;
+  observedAt?: T;
+  subjects?: T;
+  attachments?: T;
+  sourceUrl?: T;
+  correspondence?:
+    | T
+    | {
+        sender?: T;
+        recipient?: T;
+        threadRef?: T;
+      };
+  mentions?: T;
+  lifeEvents?: T;
+  needsReview?: T;
+  language?: T;
+  processing?:
+    | T
+    | {
+        contentFingerprint?: T;
+        lastExtractedFingerprint?: T;
+        importRef?: T;
+      };
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  deletedAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "works_select".
+ */
+export interface WorksSelect<T extends boolean = true> {
+  title?: T;
+  type?: T;
+  creator?: T;
+  language?: T;
+  url?: T;
+  aliases?:
+    | T
+    | {
+        value?: T;
+        id?: T;
+      };
+  mentions?: T;
+  entries?: T;
+  status?: T;
+  needsReview?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "people_select".
+ */
+export interface PeopleSelect<T extends boolean = true> {
+  name?: T;
+  roleLabel?: T;
+  aliases?:
+    | T
+    | {
+        value?: T;
+        id?: T;
+      };
+  mergedInto?: T;
+  notes?: T;
+  lifeEvents?: T;
+  mentions?: T;
+  entries?: T;
+  reviewStatus?: T;
+  isRolePlaceholder?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "life-events_select".
+ */
+export interface LifeEventsSelect<T extends boolean = true> {
+  title?: T;
+  occurredAt?: T;
+  datePrecision?: T;
+  era?: T;
+  sourceEntries?: T;
+  dateProvenance?:
+    | T
+    | {
+        anchorPhrase?: T;
+        computedFrom?: T;
+      };
+  possibleDuplicateOf?: T;
+  status?: T;
+  people?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "claims_select".
+ */
+export interface ClaimsSelect<T extends boolean = true> {
+  kind?: T;
+  language?: T;
+  statement?: T;
+  aliases?:
+    | T
+    | {
+        value?: T;
+        id?: T;
+      };
+  searchIndex?:
+    | T
+    | {
+        englishPivot?: T;
+        normalizedArabic?: T;
+        embeddingModel?: T;
+      };
+  mentions?: T;
+  outgoingConnections?: T;
+  incomingConnections?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "mentions_select".
+ */
+export interface MentionsSelect<T extends boolean = true> {
+  verbatimExcerpt?: T;
+  entry?: T;
+  claim?: T;
+  voiceType?: T;
+  stance?: T;
+  work?: T;
+  person?: T;
+  speakerLabel?: T;
+  language?: T;
+  occurredAt?: T;
+  observedAt?: T;
+  alwaysOnCandidate?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "connections_select".
+ */
+export interface ConnectionsSelect<T extends boolean = true> {
+  sourceClaim?: T;
+  type?: T;
+  targetClaim?: T;
+  rationale?: T;
+  origin?: T;
+  status?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "creative-seeds_select".
+ */
+export interface CreativeSeedsSelect<T extends boolean = true> {
+  workingQuestion?: T;
+  structuralQuestions?:
+    | T
+    | {
+        question?: T;
+        id?: T;
+      };
+  riffs?: T;
+  works?: T;
+  claims?: T;
+  mentions?: T;
+  connections?: T;
+  status?: T;
+  seedType?: T;
+  medium?: T;
+  score?: T;
+  lastActivityAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  deletedAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -937,6 +1651,43 @@ export interface PayloadMigrationsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "payload-query-presets_select".
+ */
+export interface PayloadQueryPresetsSelect<T extends boolean = true> {
+  title?: T;
+  groupBy?: T;
+  columns?: T;
+  where?: T;
+  isShared?: T;
+  access?:
+    | T
+    | {
+        read?:
+          | T
+          | {
+              constraint?: T;
+              users?: T;
+            };
+        update?:
+          | T
+          | {
+              constraint?: T;
+              users?: T;
+            };
+        delete?:
+          | T
+          | {
+              constraint?: T;
+              users?: T;
+            };
+      };
+  relatedCollection?: T;
+  isTemp?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-llm-instructions_select".
  */
 export interface PayloadLlmInstructionsSelect<T extends boolean = true> {
@@ -950,6 +1701,46 @@ export interface PayloadLlmInstructionsSelect<T extends boolean = true> {
   updatedBy?: T;
   updatedAt?: T;
   createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "archive-profile".
+ */
+export interface ArchiveProfile {
+  id: number;
+  birthDate?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "archive-profile_select".
+ */
+export interface ArchiveProfileSelect<T extends boolean = true> {
+  birthDate?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -978,7 +1769,21 @@ export interface CollectionsWidget {
 export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
-    relatedCollection: 'users' | 'agents' | 'media' | 'private-media' | 'folders' | 'tags';
+    relatedCollection:
+      | 'users'
+      | 'agents'
+      | 'media'
+      | 'private-media'
+      | 'folders'
+      | 'tags'
+      | 'entries'
+      | 'works'
+      | 'people'
+      | 'life-events'
+      | 'claims'
+      | 'mentions'
+      | 'connections'
+      | 'creative-seeds';
     where?:
       | {
           [k: string]: unknown;
@@ -1000,7 +1805,24 @@ export interface CollectionQueryWidget {
  */
 export interface ActivityWidget {
   data?: {
-    excludedCollections?: ('users' | 'agents' | 'media' | 'private-media' | 'folders' | 'tags')[] | null;
+    excludedCollections?:
+      | (
+          | 'users'
+          | 'agents'
+          | 'media'
+          | 'private-media'
+          | 'folders'
+          | 'tags'
+          | 'entries'
+          | 'works'
+          | 'people'
+          | 'life-events'
+          | 'claims'
+          | 'mentions'
+          | 'connections'
+          | 'creative-seeds'
+        )[]
+      | null;
   };
   width: 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }

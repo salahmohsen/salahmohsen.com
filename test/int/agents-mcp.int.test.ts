@@ -5,8 +5,33 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import config from '@/payload.config'
 
 const missingId = 2_147_483_647
-const readable = ['users', 'agents', 'private-media'] as const
-const writable = ['users', 'agents', 'private-media', 'media', 'folders', 'tags'] as const
+const readable = ['users', 'agents', 'private-media', 'payload-query-presets'] as const
+const writable = [
+  'users',
+  'agents',
+  'private-media',
+  'media',
+  'folders',
+  'tags',
+  'payload-query-presets',
+] as const
+const mcpTools = ['findDocuments', 'countDocuments', 'createDocuments'] as const
+const archiveMcp = {
+  entries: ['findDocuments', 'countDocuments'],
+  works: ['findDocuments', 'countDocuments', 'createDocuments'],
+  people: ['findDocuments', 'countDocuments', 'createDocuments'],
+  'life-events': ['findDocuments', 'countDocuments', 'createDocuments'],
+  claims: ['findDocuments', 'countDocuments'],
+  mentions: ['findDocuments', 'countDocuments'],
+  connections: ['findDocuments', 'countDocuments'],
+  'creative-seeds': ['findDocuments', 'countDocuments'],
+} as const
+const archiveCreates = {
+  works: { title: 'Agent work', type: 'book' },
+  people: { name: 'Agent person' },
+  'life-events': { title: 'Agent event' },
+} as const
+const unexposed = ['users', 'agents', 'private-media', 'media', 'folders', 'tags'] as const
 
 describe('agents and MCP', () => {
   let payload: Payload
@@ -134,15 +159,150 @@ describe('agents and MCP', () => {
       expect(metadata.status).toBe(404)
     })
 
-    it('lists only getConfigInfo to an agent and exposes no collection', async () => {
+    it('lists only the read and create tools and exposes only the archive collections', async () => {
       const list = await mcp('tools/list', asAgent())
       const call = await mcp('tools/call', asAgent(), { name: 'getConfigInfo', arguments: {} })
 
       expect(list.status).toBe(200)
       expect((await list.json()).result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+        'countDocuments',
+        'findDocuments',
+        'createDocuments',
         'getConfigInfo',
       ])
-      expect((await call.json()).result.content[0].text).toBe('Collections: none\nGlobals: none')
+      expect((await call.json()).result.content[0].text).toBe(
+        'Collections: entries, works, people, life-events, claims, mentions, connections, creative-seeds\nGlobals: none',
+      )
+    })
+
+    it.each([
+      'updateDocument',
+      'deleteDocuments',
+      'duplicateDocument',
+      'restoreVersion',
+      'findVersions',
+      'getCollectionSchema',
+      'findGlobal',
+      'updateGlobal',
+    ])('has no %s tool', async (name) => {
+      const response = await mcp('tools/call', asAgent(), { name, arguments: { slug: 'works' } })
+
+      expect((await response.json()).error.message).toBe(`Tool ${name} not found`)
+    })
+
+    describe.each(Object.entries(archiveMcp))('%s tools', (slug, allowed) => {
+      it.each(mcpTools)('%s', async (name) => {
+        const documents = [{ data: archiveCreates[slug as keyof typeof archiveCreates] ?? {} }]
+        const response = await mcp('tools/call', asAgent(), {
+          name,
+          arguments: name === 'createDocuments' ? { slug, documents } : { slug },
+        })
+        const result = (await response.json()).result
+
+        if (!allowed.includes(name as never)) {
+          expect(result.isError).toBe(true)
+          expect(result.content[0].text).toBe(
+            `Error: MCP access to "${name}" is not enabled for collection "${slug}"`,
+          )
+          return
+        }
+        expect(result.isError).not.toBe(true)
+        if (name === 'createDocuments') {
+          const [{ id }] = result.structuredContent.docs
+          await payload.delete({ collection: slug as never, id, overrideAccess: true })
+        }
+      })
+    })
+
+    describe.each(unexposed)('%s tools', (slug) => {
+      it.each(mcpTools)('refuses %s', async (name) => {
+        const response = await mcp('tools/call', asAgent(), {
+          name,
+          arguments: name === 'createDocuments' ? { slug, documents: [{ data: {} }] } : { slug },
+        })
+        const result = (await response.json()).result
+
+        expect(result.isError).toBe(true)
+        expect(result.content[0].text).toBe(
+          `Error: MCP access to "${name}" is not enabled for collection "${slug}"`,
+        )
+      })
+    })
+  })
+
+  describe('archive REST access for agents', () => {
+    it.each(Object.keys(archiveMcp))('reads %s', async (slug) => {
+      expect((await json('GET', `/api/${slug}`, asAgent())).status).toBe(200)
+    })
+
+    it('creates works, people and life-events but never entries or the rest', async () => {
+      for (const [slug, data] of Object.entries(archiveCreates)) {
+        const response = await json('POST', `/api/${slug}`, asAgent(), data)
+        expect(response.status).toBe(201)
+        await payload.delete({
+          collection: slug as never,
+          id: (await response.json()).doc.id,
+          overrideAccess: true,
+        })
+      }
+      for (const slug of ['entries', 'claims', 'mentions', 'connections', 'creative-seeds']) {
+        expect((await json('POST', `/api/${slug}`, asAgent(), {})).status).toBe(403)
+      }
+    })
+
+    it.each(Object.keys(archiveMcp))('never updates or deletes %s', async (slug) => {
+      expect((await json('PATCH', `/api/${slug}/${missingId}`, asAgent())).status).toBe(403)
+      expect((await json('DELETE', `/api/${slug}/${missingId}`, asAgent())).status).toBe(403)
+    })
+
+    it('refuses the archive-profile global', async () => {
+      expect((await json('GET', '/api/globals/archive-profile', asAgent())).status).toBe(403)
+      expect((await json('POST', '/api/globals/archive-profile', asAgent())).status).toBe(403)
+    })
+
+    it.each([
+      ['entries', { title: 'Trashed entry', kind: 'diary', body: 'body' }],
+      ['creative-seeds', { workingQuestion: 'Trashed seed', seedType: 'arc' }],
+    ] as const)('hides a trashed %s from agent reads and counts', async (slug, data) => {
+      const doc = await payload.create({
+        collection: slug,
+        data: data as never,
+        overrideAccess: true,
+      })
+      const where = { id: { equals: doc.id } }
+      const tool = async (name: string) =>
+        (
+          await (
+            await mcp('tools/call', asAgent(), {
+              name,
+              arguments: { slug, trash: true, where },
+            })
+          ).json()
+        ).result.content[0].text as string
+
+      expect(await tool('findDocuments')).toContain('Total: 1 documents')
+      expect(await tool('countDocuments')).toContain('contains 1 matching documents')
+
+      await payload.update({
+        collection: slug,
+        id: doc.id,
+        data: { deletedAt: new Date().toISOString() },
+        overrideAccess: true,
+      })
+      const rest = await json(
+        'GET',
+        `/api/${slug}?trash=true&where[id][equals]=${doc.id}`,
+        asAgent(),
+      )
+
+      expect(await tool('findDocuments')).toContain('Total: 0 documents')
+      expect(await tool('countDocuments')).toContain('contains 0 matching documents')
+      expect((await rest.json()).docs).toEqual([])
+      await payload.delete({ collection: slug, id: doc.id, trash: true, overrideAccess: true })
+    })
+
+    it('never reads entry versions', async () => {
+      expect((await json('GET', '/api/entries/versions', asAgent())).status).toBe(403)
     })
   })
 })

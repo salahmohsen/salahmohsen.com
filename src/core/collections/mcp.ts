@@ -1,9 +1,9 @@
 import type { MCPPluginConfig } from '@payloadcms/plugin-mcp'
-import type { CollectionConfig } from 'payload'
+import type { CollectionConfig, GlobalConfig } from 'payload'
 
 import { Agents } from './Agents'
 
-const deniedTools = {
+const deniedCollectionTools = {
   count: false,
   countVersions: false,
   create: false,
@@ -19,10 +19,38 @@ const deniedTools = {
   update: false,
 } as const
 
-/** MCP plugin config that serves only API-key `agents` and exposes no collection tool until one is allowed here. */
-export const mcpConfig = (collections: readonly Pick<CollectionConfig, 'slug'>[]) =>
+const deniedGlobalTools = {
+  countGlobalVersions: false,
+  find: false,
+  findGlobalVersionByID: false,
+  findGlobalVersions: false,
+  getGlobalSchema: false,
+  restoreGlobalVersion: false,
+  update: false,
+} as const
+
+export type McpCollectionTool = keyof typeof deniedCollectionTools
+
+type McpConfigArgs = {
+  collections: readonly Pick<CollectionConfig, 'slug'>[]
+  globals: readonly Pick<GlobalConfig, 'slug'>[]
+  allowed: Record<string, readonly McpCollectionTool[]>
+}
+
+const collectionTools = (allowed: readonly McpCollectionTool[] = []) => {
+  const permitted = new Set<string>(allowed)
+  return Object.fromEntries(
+    Object.entries(deniedCollectionTools).filter(([tool]) => !permitted.has(tool)),
+  )
+}
+
+/** MCP plugin config that serves only API-key `agents` and exposes a collection tool only when `allowed` lists it; no global is exposed. */
+export const mcpConfig = ({ collections, globals, allowed }: McpConfigArgs) =>
   ({
     oauth: false,
     access: ({ req }) => req.user?.collection === Agents.slug,
-    collections: Object.fromEntries(collections.map(({ slug }) => [slug, { tools: deniedTools }])),
+    collections: Object.fromEntries(
+      collections.map(({ slug }) => [slug, { tools: collectionTools(allowed[slug]) }]),
+    ),
+    globals: Object.fromEntries(globals.map(({ slug }) => [slug, { tools: deniedGlobalTools }])),
   }) satisfies MCPPluginConfig
