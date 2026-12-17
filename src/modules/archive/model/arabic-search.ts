@@ -1,5 +1,6 @@
 const diacritics = /[ؐ-ًؚ-ٰٟۖ-ۭ]/gu
 const invisible = /[ـ​-‏‪-‮⁦-⁩﻿]/gu
+const alefs = /[أإآٱ]/gu
 const foldable = /[أإآٱىةؤئ]/gu
 const easternDigits = /[٠-٩۰-۹]/gu
 const folds: Record<string, string> = {
@@ -14,13 +15,16 @@ const folds: Record<string, string> = {
 }
 const asciiDigit = (digit: string) => String.fromCharCode(48 + ((digit.codePointAt(0) ?? 0) & 0xf))
 
+/** NFKC text without Arabic diacritics, tatweel and invisible or bidi marks. */
+export const stripArabicMarks = (text: string) =>
+  text.normalize('NFKC').replace(diacritics, '').replace(invisible, '').normalize('NFKC')
+
+/** Text with every alef variant written as a bare alef. */
+export const foldAlef = (text: string) => text.replace(alefs, 'ا')
+
 /** Search form of Arabic or English text, used identically when claims are written and queried. Idempotent. */
 export const normalizeArabicSearch = (text: string) =>
-  text
-    .normalize('NFKC')
-    .replace(diacritics, '')
-    .replace(invisible, '')
-    .normalize('NFKC')
+  stripArabicMarks(text)
     .replace(foldable, (letter) => folds[letter] ?? letter)
     .replace(easternDigits, asciiDigit)
     .toLowerCase()

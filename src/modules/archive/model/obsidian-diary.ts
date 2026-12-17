@@ -9,7 +9,13 @@ import {
   type VaultFile,
 } from './obsidian-frontmatter'
 import { linkBasename, prepareObsidianMarkdown, renderObsidianLinks } from './obsidian-markdown'
-import { addWarning, mergeWarnings, type EntryDraft, type Warnings } from './import-plan'
+import {
+  addWarning,
+  mergeWarnings,
+  type EntryDraft,
+  type LinkTarget,
+  type Warnings,
+} from './import-plan'
 import { wallClockToUtc } from './obsidian-timezone'
 
 const excludedTags = new Set(['gmail-archive', 'generated-with-ai'])
@@ -169,7 +175,7 @@ export const parseDiaryEntry = (file: VaultFile, context: DiaryContext) => {
   const normalizedPath = file.path.normalize('NFC')
   const isIndexedDream =
     dreams.paths.has(normalizedPath) || dreams.names.has(nameKey(fileStem(file.path)))
-  return {
+  const draft = {
     importRef: `obsidian:${normalizedPath}`,
     title,
     kind: kindOf(references, tags, isIndexedDream),
@@ -180,13 +186,59 @@ export const parseDiaryEntry = (file: VaultFile, context: DiaryContext) => {
     needsReview: tags.some((tag) => reviewTags.has(tag)),
     blocks: prepared.blocks,
     subjects: resolveSubjects([...prepared.targetKeys, ...references], index, warnings),
-    correspondence: null,
+    links: [] as Array<LinkTarget | null>,
   } satisfies EntryDraft
+  return { draft, pending: prepared.targetKeys.map((key) => linkTarget(key, index)) }
 }
 
-/** One entry per diary note under `6- Diary/`, sorted by path; READMEs are ignored. */
-export const parseDiary = (files: VaultFile[], context: DiaryContext) =>
-  files
+type DiaryIndex = { stems: Map<string, Set<string>>; days: Map<string, Set<string>> }
+
+const addTo = (map: Map<string, Set<string>>, key: string | undefined, importRef: string) => {
+  if (key !== undefined) map.set(key, (map.get(key) ?? new Set()).add(importRef))
+}
+
+const diaryIndex = (drafts: Array<{ importRef: string }>) => {
+  const index: DiaryIndex = { stems: new Map(), days: new Map() }
+  for (const { importRef } of drafts) {
+    const path = importRef.slice('obsidian:'.length)
+    addTo(index.stems, nameKey(fileStem(path)), importRef)
+    addTo(index.days, diaryDay(path), importRef)
+  }
+  return index
+}
+
+const only = (importRefs: Set<string> | undefined) => {
+  const [importRef, ...rest] = importRefs ?? []
+  return importRef !== undefined && rest.length === 0
+    ? ({ relationTo: 'entries', importRef } satisfies LinkTarget)
+    : null
+}
+
+const diaryTarget = (key: string, index: DiaryIndex) => {
+  const stem = index.stems.get(key)
+  return stem?.size ? only(stem) : only(index.days.get(diaryDay(key) ?? ''))
+}
+
+const linkTarget = (key: string, index: LinkIndex) => {
+  const targets = [...(index.get(key)?.values() ?? [])]
+  if (targets.length === 0) return { diaryKey: key }
+  return targets.length === 1 ? targets[0]! : null
+}
+
+/**
+ * One entry per diary note under `6- Diary/`, sorted by path; READMEs are ignored.
+ * A link no contact or source names points at the one diary note whose file stem, or failing that whose date, it names.
+ */
+export const parseDiary = (files: VaultFile[], context: DiaryContext) => {
+  const parsed = files
     .filter(({ path }) => !isReadme(path))
     .sort((a, b) => a.path.localeCompare(b.path))
     .flatMap((file) => parseDiaryEntry(file, context) ?? [])
+  const index = diaryIndex(parsed.map(({ draft }) => draft))
+  return parsed.map(({ draft, pending }) => ({
+    ...draft,
+    links: pending.map((link) =>
+      link !== null && 'diaryKey' in link ? diaryTarget(link.diaryKey, index) : link,
+    ),
+  }))
+}

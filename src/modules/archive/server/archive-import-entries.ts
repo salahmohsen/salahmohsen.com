@@ -1,68 +1,107 @@
 import type { Entry } from '@/payload-types'
+import { inSequence } from '@/shared/lib/in-sequence'
 
-import { hasEntryTextContent } from '../model/entry-text'
+import { mergeEntrySubjects, relationId, type SubjectValue } from '../model/entry-links'
+import { extractEntryText, hasEntryTextContent } from '../model/entry-text'
 import {
   addWarning,
   ImportInputError,
   ImportStateError,
   type EntryDraft,
+  type MarkdownBlock,
   type Warnings,
 } from '../model/import-plan'
+import type { MatchHit, PeopleMatcher } from '../model/people-matcher'
 import type { SubjectIds } from './archive-import-actors'
-import { bodyKey } from './archive-import-body'
+import type { AliasAudit } from './archive-import-audit'
+import { bodyKey, draftBody } from './archive-import-body'
 import {
   callOptions,
   emptyCounts,
   findAll,
-  inSequence,
   instantOf,
   sameSet,
   type ImportContext,
   type SyncCounts,
 } from './archive-import-context'
 
-type EntrySubject = { relationTo: 'people' | 'sources'; value: number }
+type Ref = number | string
+type Thread = Extract<EntryDraft, { kind: 'correspondence' }>['correspondence']
 
-const subjectKeys = (subjects: Array<{ relationTo: string; value: unknown }> | null | undefined) =>
-  (subjects ?? []).map((subject) => {
-    const { value } = subject
-    return `${subject.relationTo}:${typeof value === 'object' && value !== null ? (value as { id: number }).id : String(value)}`
-  })
+/** What entries read from earlier steps and hand to later ones. */
+export type EntrySyncState = {
+  convert: (blocks: MarkdownBlock[]) => unknown
+  matcher: PeopleMatcher
+  audit: AliasAudit
+  ids: SubjectIds
+  entryIds: Map<string, Ref>
+  peopleByRef: Map<string, Ref[]>
+  warnings: Warnings
+}
+
+export type EntrySyncResult = SyncCounts & {
+  relinked: number
+  byKind: Record<string, number>
+  needsReview: number
+}
+
+type Planned = {
+  draft: EntryDraft
+  explicit: SubjectValue[]
+  alias: SubjectValue[]
+  hits: MatchHit[]
+  empty: boolean
+  converted: unknown
+}
+
+const noThread = { channel: null, threadRef: null, messages: [] }
 
 const text = (value: string | null | undefined) => (value === '' ? null : (value ?? null))
 
-const wantedCorrespondence = (draft: EntryDraft['correspondence']) => ({
-  sender: text(draft?.sender),
-  recipient: text(draft?.recipient),
-  threadRef: text(draft?.threadRef),
-  direction: draft?.direction ?? null,
+const subjectKeys = (subjects: Array<{ relationTo: string; value: unknown }> | null | undefined) =>
+  (subjects ?? []).map((subject) => `${subject.relationTo}:${relationId(subject.value)}`)
+
+const relationKey = (value: unknown) => {
+  const id = relationId(value)
+  return id === undefined ? null : String(id)
+}
+
+type ThreadLike = {
+  channel?: string | null
+  threadRef?: string | null
+  messages?: Array<{
+    direction?: string | null
+    from?: unknown
+    sentAt?: string | null
+    body?: string | null
+    externalId?: string | null
+  }>
+} | null
+
+const correspondenceKey = (thread: ThreadLike | undefined) =>
+  JSON.stringify([
+    thread?.channel ?? null,
+    text(thread?.threadRef),
+    (thread?.messages ?? []).map((message) => [
+      message.direction ?? null,
+      relationKey(message.from),
+      instantOf(message.sentAt),
+      message.body ?? '',
+      text(message.externalId),
+    ]),
+  ])
+
+const storedThread = ({ channel, threadRef, messages }: Thread, ids: SubjectIds) => ({
+  channel,
+  threadRef,
+  messages: messages.map(({ direction, fromKey, sentAt, body, externalId }) => ({
+    direction,
+    sentAt,
+    body,
+    externalId,
+    from: fromKey === null ? null : ids.get(`people:${fromKey}`),
+  })),
 })
-
-const correspondenceDiffers = (
-  stored: NonNullable<Entry['correspondence']>,
-  wanted: ReturnType<typeof wantedCorrespondence>,
-) =>
-  text(stored.sender) !== wanted.sender ||
-  text(stored.recipient) !== wanted.recipient ||
-  text(stored.threadRef) !== wanted.threadRef ||
-  (stored.direction ?? null) !== wanted.direction
-
-const changed = (
-  stored: Entry,
-  draft: EntryDraft,
-  owned: { body: unknown; subjects: Array<{ relationTo: string; value: unknown }> },
-) =>
-  [
-    stored.title !== draft.title,
-    stored.kind !== draft.kind,
-    stored.language !== draft.language,
-    stored.datePrecision !== draft.datePrecision,
-    instantOf(stored.occurredAt) !== instantOf(draft.occurredAt),
-    instantOf(stored.writtenAt) !== instantOf(draft.writtenAt),
-    correspondenceDiffers(stored.correspondence ?? {}, wantedCorrespondence(draft.correspondence)),
-    bodyKey(stored.body) !== bodyKey(owned.body),
-    !sameSet(subjectKeys(stored.subjects), subjectKeys(owned.subjects)),
-  ].some(Boolean)
 
 const resolveSubjects = (draft: EntryDraft, ids: SubjectIds, warnings: Warnings) => {
   const resolved = draft.subjects.map((subject) => ({
@@ -74,7 +113,7 @@ const resolveSubjects = (draft: EntryDraft, ids: SubjectIds, warnings: Warnings)
     throw new ImportInputError(`${missing} subject names resolve to no person or source`)
   const known = resolved.filter((subject) => subject.value !== null)
   addWarning(warnings, 'LINK_AMBIGUOUS', resolved.length - known.length)
-  return known as Array<{ relationTo: 'people' | 'sources'; value: number | string }>
+  return known as SubjectValue[]
 }
 
 const groupByRef = (docs: Entry[]) => {
@@ -94,69 +133,121 @@ const rejectDuplicateRefs = (drafts: EntryDraft[]) => {
   }
 }
 
-const upsert = async (
-  context: ImportContext,
-  draft: EntryDraft,
-  resolved: {
-    body: unknown
-    subjects: Array<{ relationTo: 'people' | 'sources'; value: number | string }>
-  },
-  stored: Entry | undefined,
-) => {
-  const { body, subjects } = resolved
-  const owned = {
+const plan = (draft: EntryDraft, state: EntrySyncState) => {
+  const converted = draft.kind === 'correspondence' ? undefined : state.convert(draft.blocks)
+  const texts =
+    draft.kind === 'correspondence'
+      ? [draft.title, ...draft.correspondence.messages.map((message) => message.body)]
+      : [extractEntryText(converted) ?? '']
+  const hits = texts.flatMap((value) => state.matcher.matchText(value))
+  const empty = draft.kind !== 'correspondence' && !hasEntryTextContent(converted)
+  if (empty) addWarning(state.warnings, 'DIARY_EMPTY_BODY')
+  return {
+    draft,
+    explicit: resolveSubjects(draft, state.ids, state.warnings),
+    alias: hits.map(({ personId }) => ({ relationTo: 'people', value: personId }) as const),
+    hits,
+    empty,
+    converted,
+  } satisfies Planned
+}
+
+const desired = (item: Planned, stored: Entry | undefined, state: EntrySyncState) => {
+  const { draft } = item
+  const subjects = mergeEntrySubjects(stored?.subjects ?? [], [...item.explicit, ...item.alias])
+  const common = {
     title: draft.title,
     kind: draft.kind,
     language: draft.language,
     occurredAt: draft.occurredAt,
     datePrecision: draft.datePrecision,
-    body,
-    subjects: subjects as EntrySubject[],
     writtenAt: draft.writtenAt,
-    correspondence: wantedCorrespondence(draft.correspondence),
+    subjects,
   }
-  if (!stored) {
-    const created = context.apply
-      ? await context.payload.create({
-          collection: 'entries',
-          data: {
-            ...owned,
-            body: body as Entry['body'],
-            needsReview: draft.needsReview,
-            processing: { importRef: draft.importRef },
-          },
-          ...callOptions(context),
-        })
-      : undefined
-    return { action: 'create', id: created?.id ?? `new:${draft.importRef}` } as const
+  if (draft.kind === 'correspondence') {
+    const people = subjects.filter(({ relationTo }) => relationTo === 'people')
+    state.peopleByRef.set(
+      draft.importRef,
+      people.map(({ value }) => value),
+    )
+    return { ...common, body: null, correspondence: storedThread(draft.correspondence, state.ids) }
   }
-  if (!changed(stored, draft, owned)) return { action: 'unchanged', id: stored.id } as const
+  const resolveId = (target: Parameters<Parameters<typeof draftBody>[2]>[0]) => {
+    const id =
+      target.relationTo === 'entries'
+        ? state.entryIds.get(target.importRef)
+        : state.ids.get(`${target.relationTo}:${target.key}`)
+    return id ?? undefined
+  }
+  return { ...common, body: draftBody(state.convert, draft, resolveId), correspondence: noThread }
+}
+
+type Wanted = ReturnType<typeof desired>
+
+const toData = (wanted: Wanted) => ({
+  ...wanted,
+  body: wanted.body as Entry['body'],
+  subjects: wanted.subjects as Array<{ relationTo: 'people' | 'sources'; value: number }>,
+  correspondence: wanted.correspondence as Entry['correspondence'],
+})
+
+const changed = (stored: Entry, draft: EntryDraft, wanted: Wanted) =>
+  [
+    stored.title !== draft.title,
+    stored.kind !== draft.kind,
+    stored.language !== draft.language,
+    stored.datePrecision !== draft.datePrecision,
+    instantOf(stored.occurredAt) !== instantOf(draft.occurredAt),
+    instantOf(stored.writtenAt) !== instantOf(draft.writtenAt),
+    bodyKey(stored.body ?? null) !== bodyKey(wanted.body),
+    !sameSet(subjectKeys(stored.subjects), subjectKeys(wanted.subjects)),
+    draft.kind === 'correspondence' &&
+      correspondenceKey(stored.correspondence) !== correspondenceKey(wanted.correspondence),
+  ].some(Boolean)
+
+const recordAudit = (item: Planned, known: Set<string>, state: EntrySyncState) => {
+  const present = new Set([...known, ...subjectKeys(item.explicit)])
+  const added = new Set(subjectKeys(item.alias).filter((key) => !present.has(key)))
+  state.audit.entry(item.hits, added.size)
+}
+
+const tally = (result: EntrySyncResult, draft: EntryDraft) => {
+  result.byKind[draft.kind] = (result.byKind[draft.kind] ?? 0) + 1
+  result.needsReview += draft.needsReview ? 1 : 0
+}
+
+const create = async (context: ImportContext, draft: EntryDraft, wanted: Wanted) => {
+  if (!context.apply) return `new:${draft.importRef}`
+  const created = await context.payload.create({
+    collection: 'entries',
+    data: {
+      ...toData(wanted),
+      needsReview: draft.needsReview,
+      processing: { importRef: draft.importRef },
+    },
+    ...callOptions(context),
+  })
+  return created.id
+}
+
+const update = async (
+  context: ImportContext,
+  id: Ref,
+  data: Partial<ReturnType<typeof toData>>,
+) => {
   if (context.apply) {
     await context.payload.update({
       collection: 'entries',
-      id: stored.id,
-      data: { ...owned, body: body as Entry['body'] },
+      id: id as number,
+      data,
       ...callOptions(context),
     })
   }
-  return { action: 'update', id: stored.id } as const
-}
-
-/** What entries read from earlier steps and hand to later ones: subject ids, the importRef to id map, and the warning counts. */
-export type EntrySyncState = {
-  toBody: (blocks: EntryDraft['blocks']) => unknown
-  ids: SubjectIds
-  entryIds: Map<string, number | string>
-  warnings: Warnings
-}
-
-export type EntrySyncResult = SyncCounts & {
-  byKind: Record<string, number>
-  needsReview: number
 }
 
 /**
  * Creates or updates one entry per draft, keyed by `processing.importRef`, writing only what differs.
+ * Every subject name resolves before the first write. A new entry is created first and rewritten once when it links to a later new entry.
  * An entry in the trash is left alone, and `needsReview` is only set on create so a review done in Admin survives reruns.
  */
 export const syncEntries = async (
@@ -164,31 +255,50 @@ export const syncEntries = async (
   drafts: EntryDraft[],
   state: EntrySyncState,
 ) => {
-  const { toBody, ids, entryIds, warnings } = state
   rejectDuplicateRefs(drafts)
   const stored = groupByRef(
     await findAll(context, 'entries', {
       'processing.importRef': { in: drafts.map((draft) => draft.importRef) },
     }),
   )
-  const counts = emptyCounts()
-  const result: EntrySyncResult = { ...counts, byKind: {}, needsReview: 0 }
-  await inSequence(drafts, async (draft) => {
-    const body = toBody(draft.blocks)
-    const subjects = resolveSubjects(draft, ids, warnings)
+  for (const [ref, doc] of stored) state.entryIds.set(ref, doc.id)
+  const items = drafts.map((draft) => plan(draft, state)).filter((item) => !item.empty)
+  const result: EntrySyncResult = { ...emptyCounts(), relinked: 0, byKind: {}, needsReview: 0 }
+  const written = new Map<string, string>()
+  await inSequence(
+    items.filter(({ draft }) => !stored.has(draft.importRef)),
+    async (item) => {
+      const wanted = desired(item, undefined, state)
+      state.entryIds.set(item.draft.importRef, await create(context, item.draft, wanted))
+      written.set(item.draft.importRef, bodyKey(wanted.body))
+      result.create++
+      tally(result, item.draft)
+      recordAudit(item, new Set(), state)
+    },
+  )
+  await inSequence(items, async (item) => {
+    const { draft } = item
     const existing = stored.get(draft.importRef)
-    if (!hasEntryTextContent(body)) {
-      addWarning(warnings, 'DIARY_EMPTY_BODY')
-    } else if (existing?.deletedAt) {
-      addWarning(warnings, 'ENTRY_TRASHED')
-      entryIds.set(draft.importRef, existing.id)
-    } else {
-      const done = await upsert(context, draft, { body, subjects }, existing)
-      result[done.action]++
-      result.byKind[draft.kind] = (result.byKind[draft.kind] ?? 0) + 1
-      result.needsReview += draft.needsReview ? 1 : 0
-      entryIds.set(draft.importRef, done.id)
+    const id = state.entryIds.get(draft.importRef)!
+    if (existing?.deletedAt) {
+      addWarning(state.warnings, 'ENTRY_TRASHED')
+      return
     }
+    const wanted = desired(item, existing, state)
+    if (!existing) {
+      if (bodyKey(wanted.body) === written.get(draft.importRef)) return
+      await update(context, id, { body: toData(wanted).body })
+      result.relinked++
+      return
+    }
+    tally(result, draft)
+    recordAudit(item, new Set(subjectKeys(existing.subjects)), state)
+    if (!changed(existing, draft, wanted)) {
+      result.unchanged++
+      return
+    }
+    await update(context, id, toData(wanted))
+    result.update++
   })
   return result
 }

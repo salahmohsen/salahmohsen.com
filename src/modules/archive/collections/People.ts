@@ -2,18 +2,24 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
+import { keepMessageSenders, refreshSenderText, unlinkFromEntries } from './entry-links'
 import { aliasesField, bidi } from './fields'
 
 export const People = {
   slug: 'people',
   access: archiveCreateForAgents,
   admin: {
-    group: 'Archive',
+    group: 'Brain',
     useAsTitle: 'name',
     defaultColumns: ['name', 'roleLabel', 'reviewStatus', 'isRolePlaceholder'],
   },
   llmInstructions:
     'People and role placeholders named in the archive. Agents can find, count and create people; check names and aliases first and set isRolePlaceholder when only a role is known.',
+  hooks: {
+    afterChange: [refreshSenderText],
+    afterDelete: [unlinkFromEntries('people')],
+    beforeDelete: [keepMessageSenders],
+  },
   versions: false,
   fields: [
     {
@@ -46,6 +52,7 @@ export const People = {
         },
         {
           name: 'mentions',
+          label: 'Evidence',
           type: 'join',
           collection: 'mentions',
           on: 'person',

@@ -728,6 +728,389 @@ describe('archive', () => {
     })
   })
 
+  describe('correspondence threads', () => {
+    const day1 = '2026-01-01T10:00:00.000Z'
+    const day2 = '2026-01-02T10:00:00.000Z'
+    const thread = (messages: unknown[], extra: Record<string, unknown> = {}) => ({
+      title: `thread ${tag}`,
+      kind: 'correspondence',
+      occurredAt: day1,
+      correspondence: { channel: 'email', threadRef: `gmail:thread:${tag}`, messages },
+      ...extra,
+    })
+    const outbound = (body: string, extra: Record<string, unknown> = {}) => ({
+      direction: 'outbound',
+      sentAt: day1,
+      body,
+      ...extra,
+    })
+    const inbound = (from: number, body: string, extra: Record<string, unknown> = {}) => ({
+      direction: 'inbound',
+      sentAt: day2,
+      from,
+      body,
+      ...extra,
+    })
+    const read = (id: number) =>
+      payload.findByID({ collection: 'entries', id, overrideAccess: true, depth: 0 })
+    const readPerson = (id: number) =>
+      payload.findByID({ collection: 'people', id, overrideAccess: true, depth: 0 })
+    const fail = async (action: Promise<unknown>) =>
+      (await action.then(
+        () => undefined,
+        (error: unknown) => error,
+      )) as ValidationError & { status?: number }
+    const paths = (error: ValidationError) => error.data.errors.map((issue) => issue.path)
+    const create = (data: Record<string, unknown>) =>
+      payload.create({ collection: 'entries', data: data as never, overrideAccess: true })
+    const sender = async (name: string) =>
+      payload.create({
+        collection: 'people',
+        data: { name: `${name} ${tag}` },
+        overrideAccess: true,
+      })
+
+    it('rejects a diary entry without text, an empty thread and a blank message', async () => {
+      const diary = await fail(
+        create({ title: `blank ${tag}`, kind: 'diary', body: richBody('  ') }),
+      )
+      const empty = await fail(create(thread([])))
+      const blank = await fail(create(thread([outbound('   ')])))
+
+      expect(diary).toBeInstanceOf(ValidationError)
+      expect(empty).toBeInstanceOf(ValidationError)
+      expect(blank).toBeInstanceOf(ValidationError)
+      expect(paths(blank).some((path) => path.endsWith('body'))).toBe(true)
+    })
+
+    it('needs an existing person for an inbound message and ignores one on an outbound message', async () => {
+      const person = await make('people', { name: `Known ${tag}` })
+
+      const missing = await fail(create(thread([inbound(0, 'x', { from: undefined })])))
+      const unknown = await fail(create(thread([inbound(missingId, 'x')])))
+      expect(missing).toBeInstanceOf(ValidationError)
+      expect(paths(missing).some((path) => path.endsWith('from'))).toBe(true)
+      expect(unknown).toBeInstanceOf(ValidationError)
+
+      const stored = await make('entries', thread([outbound('hello', { from: person.id })]))
+      expect(
+        (await read(stored.id)).correspondence?.messages?.map((message) => message.from),
+      ).toEqual([null])
+    })
+
+    it('compiles bodyText, adds the senders to subjects and fills their backlinks', async () => {
+      const person = await make('people', { name: `Mina ${tag}` })
+      const book = await make('sources', { title: `book ${tag}`, type: 'book' })
+      const entry = await make(
+        'entries',
+        thread([outbound('first'), inbound(person.id, 'second')], {
+          subjects: [{ relationTo: 'sources', value: book.id }],
+        }),
+      )
+
+      const stored = await read(entry.id)
+
+      expect(stored.body ?? null).toBeNull()
+      expect(stored.bodyText).toBe(
+        `[2026-01-01 | outbound | Owner]\nfirst\n\n[2026-01-02 | inbound | Mina ${tag}]\nsecond`,
+      )
+      expect(stored.subjects).toEqual([
+        { relationTo: 'sources', value: book.id },
+        { relationTo: 'people', value: person.id },
+      ])
+      expect(stored.processing?.contentFingerprint).toMatch(/^[0-9a-f]{64}$/)
+      expect('attachments' in stored).toBe(false)
+      expect(joinIds((await readPerson(person.id)).entries)).toEqual([entry.id])
+    })
+
+    it('keeps the messages through a partial update', async () => {
+      const person = await make('people', { name: `Partial ${tag}` })
+      const entry = await make('entries', thread([inbound(person.id, 'kept')]))
+
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: { needsReview: true },
+        overrideAccess: true,
+      })
+
+      const stored = await read(entry.id)
+      expect(stored.needsReview).toBe(true)
+      expect(stored.correspondence).toMatchObject({
+        channel: 'email',
+        threadRef: `gmail:thread:${tag}`,
+        messages: [{ direction: 'inbound', from: person.id, body: 'kept' }],
+      })
+    })
+
+    it('finds the threads of a sender through the message path', async () => {
+      const one = await make('people', { name: `One ${tag}` })
+      const two = await make('people', { name: `Two ${tag}` })
+      const first = await make('entries', thread([inbound(one.id, 'a')]))
+      const second = await make('entries', thread([inbound(one.id, 'b'), outbound('c')]))
+      await make('entries', thread([inbound(two.id, 'd')]))
+      const where = { 'correspondence.messages.from': { equals: one.id } }
+
+      const found = await payload.find({
+        collection: 'entries',
+        where,
+        pagination: false,
+        overrideAccess: true,
+        depth: 0,
+      })
+
+      expect(found.docs.map((doc) => doc.id).sort()).toEqual([first.id, second.id].sort())
+      expect(
+        (await payload.count({ collection: 'entries', where, overrideAccess: true })).totalDocs,
+      ).toBe(2)
+    })
+
+    it('refuses to delete a sender, trashed threads included, until the messages name someone else', async () => {
+      const keep = await sender('Keep')
+      const other = await sender('Other')
+      const entry = await create(thread([inbound(keep.id, 'hello')]))
+      const refused = await fail(
+        payload.delete({ collection: 'people', id: keep.id, overrideAccess: true }),
+      )
+
+      expect(refused.status).toBe(409)
+      expect((await readPerson(keep.id)).id).toBe(keep.id)
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: { deletedAt: new Date().toISOString() },
+        overrideAccess: true,
+      })
+      expect(
+        (await fail(payload.delete({ collection: 'people', id: keep.id, overrideAccess: true })))
+          .status,
+      ).toBe(409)
+
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        trash: true,
+        data: { correspondence: { messages: [inbound(other.id, 'hello')] } as never },
+        overrideAccess: true,
+      })
+      await payload.delete({ collection: 'people', id: keep.id, overrideAccess: true })
+
+      const trashedEntry = await payload.findByID({
+        collection: 'entries',
+        id: entry.id,
+        trash: true,
+        overrideAccess: true,
+        depth: 0,
+      })
+      expect(trashedEntry.subjects).toEqual(
+        expect.arrayContaining([{ relationTo: 'people', value: other.id }]),
+      )
+      await payload.delete({
+        collection: 'entries',
+        id: entry.id,
+        trash: true,
+        overrideAccess: true,
+      })
+      await payload.delete({ collection: 'people', id: other.id, overrideAccess: true })
+    })
+
+    it('recompiles live threads after a rename, leaves trashed ones until they are restored', async () => {
+      const person = await make('people', { name: `Before ${tag}` })
+      const live = await make('entries', thread([inbound(person.id, 'live')]))
+      const trashed = await make('entries', thread([inbound(person.id, 'gone')]))
+      await trash('entries', trashed.id)
+      const before = await read(live.id)
+      const trashedBefore = await payload.findByID({
+        collection: 'entries',
+        id: trashed.id,
+        trash: true,
+        overrideAccess: true,
+        depth: 0,
+      })
+
+      await payload.update({
+        collection: 'people',
+        id: person.id,
+        data: { name: `After ${tag}` },
+        overrideAccess: true,
+      })
+
+      const after = await read(live.id)
+      expect(after.bodyText).toContain(`inbound | After ${tag}]`)
+      expect(after.processing?.contentFingerprint).not.toBe(before.processing?.contentFingerprint)
+      const stillTrashed = await payload.findByID({
+        collection: 'entries',
+        id: trashed.id,
+        trash: true,
+        overrideAccess: true,
+        depth: 0,
+      })
+      expect(stillTrashed.bodyText).toBe(trashedBefore.bodyText)
+
+      await payload.update({
+        collection: 'entries',
+        id: trashed.id,
+        trash: true,
+        data: { deletedAt: null },
+        overrideAccess: true,
+      })
+      expect((await read(trashed.id)).bodyText).toContain(`inbound | After ${tag}]`)
+    })
+
+    it('clears the shape that the entry kind does not use', async () => {
+      const person = await make('people', { name: `Switch ${tag}` })
+      const entry = await make('entries', thread([inbound(person.id, 'letter')]))
+
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: { kind: 'diary', body: richBody('now a diary') },
+        overrideAccess: true,
+      })
+      const diary = await read(entry.id)
+      expect(diary.bodyText).toBe('now a diary')
+      expect(diary.correspondence?.messages ?? []).toEqual([])
+      expect(diary.correspondence?.threadRef ?? null).toBeNull()
+
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: {
+          kind: 'correspondence',
+          correspondence: { channel: 'email', messages: [outbound('back')] } as never,
+        },
+        overrideAccess: true,
+      })
+      const again = await read(entry.id)
+      expect(again.body ?? null).toBeNull()
+      expect(again.bodyText).toContain('outbound | Owner]\nback')
+    })
+  })
+
+  describe('internal links', () => {
+    const textNode = (value: string) => ({
+      type: 'text',
+      version: 1,
+      text: value,
+      format: 0,
+      style: '',
+      mode: 'normal',
+      detail: 0,
+    })
+    const wrap = (type: string, children: unknown[], extra: Record<string, unknown> = {}) => ({
+      type,
+      version: 1,
+      direction: null,
+      format: '',
+      indent: 0,
+      children,
+      ...extra,
+    })
+    const link = (relationTo: string, value: number, label: string) =>
+      wrap('link', [textNode(label)], {
+        version: 3,
+        fields: { linkType: 'internal', newTab: false, doc: { relationTo, value } },
+      })
+    const bodyWith = (...nodes: unknown[]) =>
+      ({ root: wrap('root', [wrap('paragraph', [textNode('see '), ...nodes])]) }) as never
+    const read = (id: number) =>
+      payload.findByID({ collection: 'entries', id, overrideAccess: true, depth: 0 })
+    const linkCount = (body: unknown) => JSON.stringify(body).split('"linkType"').length - 1
+
+    it('adds the linked people and sources to subjects and keeps a manual subject', async () => {
+      const manual = await make('people', { name: `Manual ${tag}` })
+      const person = await make('people', { name: `Linked ${tag}` })
+      const book = await make('sources', { title: `linked book ${tag}`, type: 'book' })
+      const entry = await make('entries', {
+        title: `linking ${tag}`,
+        kind: 'diary',
+        body: bodyWith(link('people', person.id, 'p'), link('sources', book.id, 'b')),
+        subjects: [{ relationTo: 'people', value: manual.id }],
+      })
+
+      expect((await read(entry.id)).subjects).toEqual([
+        { relationTo: 'people', value: manual.id },
+        { relationTo: 'people', value: person.id },
+        { relationTo: 'sources', value: book.id },
+      ])
+      expect(
+        (
+          await payload.findByID({
+            collection: 'people',
+            id: person.id,
+            overrideAccess: true,
+            depth: 0,
+          })
+        ).entries?.docs,
+      ).toEqual([entry.id])
+      expect(
+        (
+          await payload.findByID({
+            collection: 'sources',
+            id: book.id,
+            overrideAccess: true,
+            depth: 0,
+          })
+        ).entries?.docs,
+      ).toEqual([entry.id])
+    })
+
+    it('unwraps a link to a deleted person and keeps the text and a later save working', async () => {
+      const person = await payload.create({
+        collection: 'people',
+        data: { name: `Doomed ${tag}` },
+        overrideAccess: true,
+      })
+      const entry = await make('entries', {
+        title: `doomed ${tag}`,
+        kind: 'diary',
+        body: bodyWith(link('people', person.id, 'name')),
+      })
+      const before = await read(entry.id)
+
+      await payload.delete({ collection: 'people', id: person.id, overrideAccess: true })
+
+      const after = await read(entry.id)
+      expect(linkCount(before.body)).toBe(1)
+      expect(linkCount(after.body)).toBe(0)
+      expect(after.bodyText).toBe(before.bodyText)
+      expect(after.subjects ?? []).toEqual([])
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: { title: `saved ${tag}` },
+        overrideAccess: true,
+      })
+      expect((await read(entry.id)).title).toBe(`saved ${tag}`)
+    })
+
+    it('unwraps a link to a deleted entry but keeps it while that entry is only trashed', async () => {
+      const target = await payload.create({
+        collection: 'entries',
+        data: { title: `target ${tag}`, kind: 'diary', body: richBody('target') },
+        overrideAccess: true,
+      })
+      const holder = await make('entries', {
+        title: `holder ${tag}`,
+        kind: 'diary',
+        body: bodyWith(link('entries', target.id, 'there')),
+      })
+
+      await trash('entries', target.id)
+      expect(linkCount((await read(holder.id)).body)).toBe(1)
+
+      await payload.delete({
+        collection: 'entries',
+        id: target.id,
+        trash: true,
+        overrideAccess: true,
+      })
+      const after = await read(holder.id)
+      expect(linkCount(after.body)).toBe(0)
+      expect(after.bodyText).toBe('see there')
+    })
+  })
+
   describe('life profile chapters', () => {
     const save = (chapters: unknown[]) =>
       payload.updateGlobal({

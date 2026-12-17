@@ -1,36 +1,55 @@
 import type { Payload } from 'payload'
 
 import { ImportStateError, type ImportPlanInput, type Warnings } from '../model/import-plan'
+import { buildPeopleMatcher, type MatcherPerson } from '../model/people-matcher'
 import { syncPeople, syncSources, type SubjectIds } from './archive-import-actors'
+import { createAliasAudit } from './archive-import-audit'
 import { entryBodyConverter } from './archive-import-body'
 import { runSteps, type ImportContext } from './archive-import-context'
 import { syncEntries } from './archive-import-entries'
-import { syncChapters, syncLifeEvents } from './archive-import-timeline'
+import { retireEntries, syncChapters, syncLifeEvents } from './archive-import-timeline'
 
 const skippedCodes = ['DIARY_EMPTY_BODY', 'DIARY_EXCLUDED', 'ENTRY_TRASHED'] as const
 
 const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
   const ids: SubjectIds = new Map()
   const entryIds = new Map<string, number | string>()
+  const peopleByRef = new Map<string, Array<number | string>>()
+  const roster = new Map<number | string, MatcherPerson>()
   const warnings: Warnings = { ...plan.warnings }
-  const done = await runSteps({
-    people: () => syncPeople(context, plan.people, ids, warnings),
+  const first = await runSteps({
+    people: () => syncPeople(context, plan.people, { ids, warnings, roster }),
     sources: () => syncSources(context, plan.sources, ids),
+  })
+  const matcher = buildPeopleMatcher([...roster.values()])
+  const audit = createAliasAudit(matcher)
+  const rest = await runSteps({
     entries: () =>
       syncEntries(context, plan.entries, {
-        toBody: entryBodyConverter(context.payload),
+        convert: entryBodyConverter(context.payload),
+        matcher,
+        audit,
         ids,
         entryIds,
+        peopleByRef,
         warnings,
       }),
+    retiredEntries: () => retireEntries(context, plan.retiredEntryRefs),
     chapters: () => syncChapters(context, plan.chapters),
-    lifeEvents: () => syncLifeEvents(context, plan.lifeEvents, entryIds),
+    lifeEvents: () =>
+      syncLifeEvents(context, plan.lifeEvents, entryIds, { matcher, peopleByRef, audit }),
   })
   const skipped = Object.fromEntries(skippedCodes.map((code) => [code, warnings[code] ?? 0]))
-  const rest = Object.entries(warnings).filter(
+  const left = Object.entries(warnings).filter(
     ([code]) => !(skippedCodes as readonly string[]).includes(code),
   )
-  return { ...done, entries: { ...done.entries, skipped }, warnings: Object.fromEntries(rest) }
+  return {
+    ...first,
+    ...rest,
+    entries: { ...rest.entries, skipped },
+    aliasMatches: audit.summary(),
+    warnings: Object.fromEntries(left),
+  }
 }
 
 type TransactionalAdapter = Payload['db'] & {

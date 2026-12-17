@@ -9,7 +9,7 @@ export const CreativeSeeds = {
   slug: 'creative-seeds',
   access: archiveTrashHiddenFromAgents,
   admin: {
-    group: 'Archive',
+    group: 'Brain',
     useAsTitle: 'workingQuestion',
     defaultColumns: ['workingQuestion', 'seedType', 'status', 'medium', 'score'],
   },

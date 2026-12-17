@@ -11,8 +11,48 @@ const letter = {
   datePrecision: 'exact',
   occurredAt: '1902-03-04',
   writtenAt: '1902-03-04T10:30:00+02:00',
-  subjectPeopleNames: ['Lina Haddad', ' lina haddad '],
-  correspondence: { sender: 'a', recipient: 'b', threadRef: null, direction: 'inbound' },
+  subjectPeopleNames: ['Mina Halim', ' mina halim '],
+  correspondence: {
+    sender: 'Mina H',
+    recipient: 'Owner Name',
+    threadRef: 'gmail:thread:t1',
+    direction: 'inbound',
+  },
+}
+const reply = {
+  ...letter,
+  importRef: 'gmail:msg:aaa222',
+  title: 'عنوان آخر',
+  language: 'en',
+  occurredAt: '1902-03-05',
+  writtenAt: '1902-03-05T09:00:00+02:00',
+  subjectPeopleNames: [],
+  correspondence: {
+    sender: 'Owner Name',
+    recipient: 'Mina H',
+    threadRef: 'gmail:thread:t1',
+    direction: 'outbound',
+  },
+}
+const earlier = {
+  ...letter,
+  importRef: 'gmail:msg:aaa000',
+  title: 'أول عنوان',
+  language: 'en',
+  occurredAt: '1902-03-03',
+  writtenAt: '1902-03-03T09:00:00+02:00',
+}
+const outboundOnly = {
+  ...reply,
+  importRef: 'gmail:msg:bbb111',
+  language: 'en',
+  subjectPeopleNames: [],
+  correspondence: {
+    sender: 'Owner Name',
+    recipient: 'Nadia Karim',
+    threadRef: 'gmail:thread:t2',
+    direction: 'outbound',
+  },
 }
 const note = {
   ...letter,
@@ -28,36 +68,103 @@ const event = {
   occurredAt: '1902-03-04',
   datePrecision: 'exact',
   status: 'confirmed',
-  sourceEntryImportRefs: ['gmail:msg:aaa111'],
+  sourceEntryImportRefs: ['gmail:msg:aaa111', 'gmail:msg:aaa222', 'gcal:diary:bbb222'],
 }
 const bundle = {
   version: 1,
   generatedAt: '1903-01-01T00:00:00Z',
   chapters: [{ label: 'فصل', startDate: '1901-01-01', endDate: null }],
-  entries: [letter, note],
+  entries: [letter, reply, earlier, outboundOnly, note],
   lifeEvents: [event],
 }
 
 const parse = (change: (value: typeof bundle) => unknown = (value) => value) =>
   timelineBundleSchema.safeParse(change(structuredClone(bundle)))
 
-describe('timelineBundleSchema', () => {
-  it('accepts a valid bundle and plans it', () => {
-    const parsed = parse()
-    expect(parsed.success).toBe(true)
-    const plan = timelinePlan(timelineBundleSchema.parse(bundle))
+const correspondenceOf = (change: Partial<typeof letter.correspondence>, base = letter) => ({
+  ...base,
+  correspondence: { ...base.correspondence, ...change },
+})
+
+describe('timelinePlan', () => {
+  const plan = timelinePlan(timelineBundleSchema.parse(bundle))
+  const thread = plan.entries.find((entry) => entry.importRef === 'gmail:thread:t1')
+  const only = plan.entries.find((entry) => entry.importRef === 'gmail:thread:t2')
+
+  it('groups messages by thread and keeps diary entries one to one', () => {
+    expect(plan.entries.map((entry) => entry.importRef)).toEqual([
+      'gcal:diary:bbb222',
+      'gmail:thread:t1',
+      'gmail:thread:t2',
+    ])
     expect(plan.entries[0]).toMatchObject({
+      kind: 'diary',
+      links: [],
       occurredAt: '1902-03-04T00:00:00.000Z',
-      writtenAt: '1902-03-04T08:30:00.000Z',
-      subjects: [{ relationTo: 'people', key: 'lina haddad' }],
     })
-    expect(plan.entries[0]?.blocks).toEqual([
-      { type: 'prose', text: 'سطر أول\nسطر ثان' },
-      { type: 'prose', text: '[https://example.com/x](https://example.com/x)' },
+    expect(plan.entries[0]).toHaveProperty('blocks')
+  })
+
+  it('orders messages by writtenAt and takes the earliest title, language and day', () => {
+    expect(thread).toMatchObject({
+      kind: 'correspondence',
+      title: 'أول عنوان',
+      language: 'mixed',
+      occurredAt: '1902-03-03T00:00:00.000Z',
+      datePrecision: 'exact',
+      writtenAt: '1902-03-05T07:00:00.000Z',
+      needsReview: false,
+    })
+    expect(
+      thread?.kind === 'correspondence' && thread.correspondence.messages.map((m) => m.externalId),
+    ).toEqual(['gmail:msg:aaa000', 'gmail:msg:aaa111', 'gmail:msg:aaa222'])
+  })
+
+  it('keeps one language when every message agrees', () => {
+    expect(only).toMatchObject({ language: 'en', title: 'عنوان آخر' })
+  })
+
+  it('names the sender key on inbound messages and none on outbound ones', () => {
+    const messages = thread?.kind === 'correspondence' ? thread.correspondence.messages : []
+    expect(messages.map((m) => [m.direction, m.fromKey])).toEqual([
+      ['inbound', 'mina h'],
+      ['inbound', 'mina h'],
+      ['outbound', null],
+    ])
+    expect(messages[1]).toMatchObject({
+      sentAt: '1902-03-04T08:30:00.000Z',
+      body: expect.stringContaining('سطر أول'),
+    })
+  })
+
+  it('subjects are the bundle names, inbound senders and outbound recipients', () => {
+    expect(thread?.subjects).toEqual([
+      { relationTo: 'people', key: 'mina halim' },
+      { relationTo: 'people', key: 'mina h' },
+    ])
+    expect(only?.subjects).toEqual([{ relationTo: 'people', key: 'nadia karim' }])
+  })
+
+  it('remaps life event sources to thread refs without duplicates and retires the messages', () => {
+    expect(plan.lifeEvents[0]?.sourceEntryImportRefs).toEqual([
+      'gmail:thread:t1',
+      'gcal:diary:bbb222',
+    ])
+    expect(plan.retiredEntryRefs).toEqual([
+      'gmail:msg:aaa111',
+      'gmail:msg:aaa222',
+      'gmail:msg:aaa000',
+      'gmail:msg:bbb111',
     ])
     expect(plan.chapters).toEqual([
       { label: 'فصل', startDate: '1901-01-01T00:00:00.000Z', endDate: null },
     ])
+  })
+})
+
+describe('timelineBundleSchema', () => {
+  it('accepts a valid bundle', () => {
+    expect(parse().success).toBe(true)
   })
 
   it.each([
@@ -117,10 +224,42 @@ describe('timelineBundleSchema', () => {
       'a bad direction',
       (value: typeof bundle) => ({
         ...value,
+        entries: [correspondenceOf({ direction: 'sideways' }), note],
+      }),
+    ],
+    [
+      'the dialogue direction',
+      (value: typeof bundle) => ({
+        ...value,
+        entries: [correspondenceOf({ direction: 'dialogue' }), note],
+      }),
+    ],
+    [
+      'a null threadRef',
+      (value: typeof bundle) => ({
+        ...value,
         entries: [
-          { ...letter, correspondence: { ...letter.correspondence, direction: 'sideways' } },
+          { ...letter, correspondence: { ...letter.correspondence, threadRef: null } },
           note,
         ],
+      }),
+    ],
+    [
+      'a null writtenAt on a letter',
+      (value: typeof bundle) => ({ ...value, entries: [{ ...letter, writtenAt: null }, note] }),
+    ],
+    [
+      'a blank inbound sender',
+      (value: typeof bundle) => ({
+        ...value,
+        entries: [correspondenceOf({ sender: '  ' }), note],
+      }),
+    ],
+    [
+      'a thread ref that is an entry importRef',
+      (value: typeof bundle) => ({
+        ...value,
+        entries: [correspondenceOf({ threadRef: 'gcal:diary:bbb222' }), note],
       }),
     ],
     [

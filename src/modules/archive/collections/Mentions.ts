@@ -8,6 +8,7 @@ import { bidi, validateCalendarDate } from './fields'
 export const Mentions = {
   slug: 'mentions',
   access: archiveReadOnlyForAgents,
+  labels: { singular: 'Evidence', plural: 'Evidence' },
   admin: {
     group: 'Engine',
     useAsTitle: 'verbatimExcerpt',

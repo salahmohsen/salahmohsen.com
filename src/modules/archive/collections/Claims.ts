@@ -83,6 +83,7 @@ export const Claims = {
       fields: [
         {
           name: 'mentions',
+          label: 'Evidence',
           type: 'join',
           collection: 'mentions',
           on: 'claim',

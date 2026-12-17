@@ -1,7 +1,8 @@
 import { convertMarkdownToLexical, editorConfigFactory } from '@payloadcms/richtext-lexical'
 import type { Payload, RichTextField } from 'payload'
 
-import { ImportStateError, type MarkdownBlock } from '../model/import-plan'
+import { relationId, rewriteLinks } from '../model/entry-links'
+import { ImportStateError, type LinkTarget, type MarkdownBlock } from '../model/import-plan'
 
 type LexicalChild = { type?: string; children?: unknown[] }
 
@@ -50,10 +51,17 @@ const withoutLinkIds: (node: unknown) => unknown = (node) => {
   if (Array.isArray(node)) return node.map(withoutLinkIds)
   if (typeof node !== 'object' || node === null) return node
   const isLink = (node as { type?: unknown }).type === 'link'
-  const entries = Object.entries(node).filter(
-    ([key, value]) => value !== undefined && !(isLink && key === 'id'),
-  )
+  const entries = Object.entries(node)
+    .filter(([key, value]) => value !== undefined && !(isLink && key === 'id'))
+    .map(([key, value]) => [key, key === 'fields' && isLink ? scalarDoc(value) : value] as const)
   return Object.fromEntries(entries.map(([key, value]) => [key, withoutLinkIds(value)]))
+}
+
+const scalarDoc = (fields: unknown) => {
+  const doc = (fields as { doc?: { value?: unknown } | null } | null)?.doc
+  return typeof doc === 'object' && doc !== null
+    ? { ...(fields as object), doc: { ...doc, value: relationId(doc.value) } }
+    : fields
 }
 
 const sortedJson: (value: unknown) => string = (value) => {
@@ -63,5 +71,23 @@ const sortedJson: (value: unknown) => string = (value) => {
   return `{${entries.map(([key, child]) => `${JSON.stringify(key)}:${sortedJson(child)}`).join(',')}}`
 }
 
-/** Canonical text of a Lexical state for comparison: key order and the random `id` of link nodes do not matter. */
+/** Canonical text of a Lexical state for comparison: key order, the random `id` of link nodes, and populated against scalar link targets do not matter. */
 export const bodyKey = (body: unknown) => sortedJson(withoutLinkIds(body))
+
+const placeholder = /^obsidian-link:(\d+)$/
+
+/** The entry body of `draft`: Markdown converted, then each `obsidian-link:<n>` placeholder made an internal link to the resolved id, or unwrapped to its text. */
+export const draftBody = (
+  convert: (blocks: MarkdownBlock[]) => unknown,
+  draft: { blocks: MarkdownBlock[]; links: Array<LinkTarget | null> },
+  resolveId: (target: LinkTarget) => number | string | undefined,
+) =>
+  rewriteLinks(convert(draft.blocks), (fields) => {
+    const at = placeholder.exec(String(fields.url ?? ''))
+    if (!at) return fields
+    const target = draft.links[Number(at[1])]
+    const id = target ? resolveId(target) : undefined
+    return target === null || target === undefined || id === undefined
+      ? null
+      : { linkType: 'internal', newTab: false, doc: { relationTo: target.relationTo, value: id } }
+  })

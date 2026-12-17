@@ -9,6 +9,7 @@ import {
   OrderedListFeature,
   ParagraphFeature,
   UnorderedListFeature,
+  UploadFeature,
 } from '@payloadcms/richtext-lexical'
 import { validations, type CollectionConfig, type RichTextField } from 'payload'
 
@@ -19,9 +20,10 @@ import {
 } from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
-import { contentFingerprint } from '../model/content-fingerprint'
-import { extractEntryText, hasEntryTextContent } from '../model/entry-text'
-import { correspondenceDirections, entryKinds, languages } from '../model/archive-options'
+import { entryKinds, languages } from '../model/archive-options'
+import { hasEntryTextContent } from '../model/entry-text'
+import { correspondenceField, isCorrespondence } from './entry-correspondence'
+import { entryBeforeChange, unlinkFromEntries } from './entry-links'
 import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
@@ -34,31 +36,19 @@ export const Entries = {
   slug: 'entries',
   access: archiveTrashHiddenFromAgents,
   admin: {
-    group: 'Archive',
+    group: 'Brain',
     useAsTitle: 'title',
     defaultColumns: ['title', 'kind', 'occurredAt', 'language', 'needsReview'],
     listSearchableFields: ['title', 'bodyText'],
   },
   enableQueryPresets: true,
   llmInstructions:
-    'Personal journal entries in Arabic, English or both. Read-only for agents: find and count only. Read bodyText, the canonical plain text with block prefixes (## heading, > quote, - bullet, 1. number); the rich body is not available to agents. Use subjects to see the sources and people an entry is about.',
+    'Personal journal entries in Arabic, English or both. Read-only for agents: find and count only. Read bodyText, the canonical plain text with block prefixes (## heading, > quote, - bullet, 1. number); the rich body is not available to agents. Use subjects to see the sources and people an entry is about. For correspondence, bodyText is the whole thread. Each message is a `[YYYY-MM-DD | outbound | Owner]` or `[YYYY-MM-DD | inbound | <person name>]` line, then its text. Owner is the archive author. Every person who sent a message is in subjects. correspondence.channel and correspondence.threadRef are readable; individual messages are not.',
   trash: true,
   versions: { maxPerDoc: 50 },
   hooks: {
-    beforeChange: [
-      ({ data, originalDoc }) => {
-        const merged = { ...originalDoc, ...data }
-        const bodyText = extractEntryText(merged.body) ?? null
-        const fingerprint =
-          bodyText === null ? undefined : contentFingerprint({ ...merged, bodyText })
-        if (fingerprint === undefined) return { ...data, bodyText }
-        return {
-          ...data,
-          bodyText,
-          processing: { ...data.processing, contentFingerprint: fingerprint },
-        }
-      },
-    ],
+    afterDelete: [unlinkFromEntries('entries')],
+    beforeChange: [entryBeforeChange],
     beforeDelete: [
       async ({ id, req }) => {
         await req.payload.delete({
@@ -100,7 +90,7 @@ export const Entries = {
               type: 'richText',
               required: true,
               access: { read: isAdminUserField },
-              admin: { className: ENTRY_BODY_CLASS },
+              admin: { className: ENTRY_BODY_CLASS, condition: (data) => !isCorrespondence(data) },
               validate: validateEntryBody,
               editor: lexicalEditor({
                 features: [
@@ -111,7 +101,10 @@ export const Entries = {
                   BlockquoteFeature(),
                   UnorderedListFeature(),
                   OrderedListFeature(),
-                  LinkFeature({ enabledCollections: [] }),
+                  LinkFeature({
+                    enabledCollections: ['people', 'sources', 'entries', 'life-events'],
+                  }),
+                  UploadFeature({ collections: { 'private-media': { fields: [] } } }),
                   InlineToolbarFeature(),
                 ],
                 admin: {
@@ -123,6 +116,7 @@ export const Entries = {
                 },
               }),
             },
+            correspondenceField,
             {
               name: 'bodyText',
               type: 'textarea',
@@ -134,38 +128,14 @@ export const Entries = {
         {
           label: 'Context & Links',
           fields: [
-            {
-              type: 'row',
-              fields: [
-                { name: 'occurredAt', type: 'date', validate: validateCalendarDate },
-                datePrecisionField(),
-                { name: 'writtenAt', type: 'date', validate: validateCalendarDate },
-              ],
-            },
+            { name: 'writtenAt', type: 'date', validate: validateCalendarDate },
             {
               name: 'subjects',
               type: 'relationship',
               relationTo: ['sources', 'people'],
               hasMany: true,
             },
-            {
-              name: 'attachments',
-              type: 'upload',
-              relationTo: 'private-media',
-              hasMany: true,
-            },
             { name: 'sourceUrl', type: 'text' },
-            {
-              name: 'correspondence',
-              type: 'group',
-              admin: { condition: (data) => data.kind === 'correspondence' },
-              fields: [
-                { name: 'sender', type: 'text', admin: bidi },
-                { name: 'recipient', type: 'text', admin: bidi },
-                { name: 'threadRef', type: 'text' },
-                { name: 'direction', type: 'select', options: [...correspondenceDirections] },
-              ],
-            },
           ],
         },
         {
@@ -173,6 +143,7 @@ export const Entries = {
           fields: [
             {
               name: 'mentions',
+              label: 'Evidence',
               type: 'join',
               collection: 'mentions',
               on: 'entry',
@@ -195,7 +166,13 @@ export const Entries = {
         },
       ],
     },
-    { name: 'needsReview', type: 'checkbox', defaultValue: false, admin: { position: 'sidebar' } },
+    {
+      name: 'occurredAt',
+      type: 'date',
+      validate: validateCalendarDate,
+      admin: { position: 'sidebar' },
+    },
+    { ...datePrecisionField(), admin: { position: 'sidebar' } },
     {
       name: 'language',
       type: 'select',
@@ -203,6 +180,7 @@ export const Entries = {
       defaultValue: 'ar-eg',
       admin: { position: 'sidebar' },
     },
+    { name: 'needsReview', type: 'checkbox', defaultValue: false, admin: { position: 'sidebar' } },
     {
       type: 'collapsible',
       label: 'Processing',

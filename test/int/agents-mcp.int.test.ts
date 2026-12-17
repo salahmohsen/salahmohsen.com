@@ -520,6 +520,118 @@ describe('agents and MCP', () => {
       })
     })
 
+    describe('correspondence threads', () => {
+      const phrase = `رسالة سرية ${randomUUID()}`
+      let personId: number
+      let threadId: number
+
+      beforeAll(async () => {
+        const person = await payload.create({
+          collection: 'people',
+          data: { name: `sender ${phrase}` },
+          overrideAccess: true,
+        })
+        const thread = await payload.create({
+          collection: 'entries',
+          data: {
+            title: `thread ${phrase}`,
+            kind: 'correspondence',
+            correspondence: {
+              channel: 'email',
+              threadRef: `gmail:thread:${phrase}`,
+              messages: [
+                { direction: 'outbound', sentAt: '2026-01-01T10:00:00.000Z', body: 'first' },
+                {
+                  direction: 'inbound',
+                  sentAt: '2026-01-02T10:00:00.000Z',
+                  from: person.id,
+                  body: phrase,
+                },
+              ],
+            },
+          },
+          overrideAccess: true,
+        })
+        personId = person.id
+        threadId = thread.id
+      })
+
+      afterAll(async () => {
+        await payload.delete({
+          collection: 'entries',
+          id: threadId,
+          trash: true,
+          overrideAccess: true,
+        })
+        await payload.delete({ collection: 'people', id: personId, overrideAccess: true })
+      })
+
+      const mcpFind = async (where: object) => {
+        const response = await mcp('tools/call', asAgent(), {
+          name: 'findDocuments',
+          arguments: { slug: 'entries', where },
+        })
+        return (await response.json()).result as {
+          content: Array<{ text: string }>
+        }
+      }
+
+      it('gives agents the compiled text, channel, thread reference and senders but no messages', async () => {
+        const result = await mcpFind({ id: { equals: threadId } })
+        const doc = JSON.parse(
+          /```json\n([\s\S]*?)\n```/.exec(result.content[0]?.text ?? '')?.[1] ?? 'null',
+        )
+        const rest = (
+          await (await json('GET', `/api/entries?where[id][equals]=${threadId}`, asAgent())).json()
+        ).docs[0]
+
+        for (const seen of [doc, rest]) {
+          expect(seen.bodyText).toContain(phrase)
+          expect(seen).not.toHaveProperty('body')
+          expect(seen.correspondence).toMatchObject({
+            channel: 'email',
+            threadRef: `gmail:thread:${phrase}`,
+          })
+          expect(seen.correspondence.messages ?? []).toEqual([])
+          expect(
+            seen.subjects.map((subject: { value: number | { id: number } }) =>
+              typeof subject.value === 'object' ? subject.value.id : subject.value,
+            ),
+          ).toEqual([personId])
+        }
+      })
+
+      it('refuses agent filters on the message text and the message sender', async () => {
+        const byBody = await json(
+          'GET',
+          '/api/entries?where[correspondence.messages.body][like]=x',
+          asAgent(),
+        )
+        const bySender = await json(
+          'GET',
+          `/api/entries?where[correspondence.messages.from][equals]=${personId}`,
+          asAgent(),
+        )
+
+        expect(byBody.status).toBe(400)
+        expect(bySender.status).toBe(400)
+        for (const where of [
+          { 'correspondence.messages.body': { like: 'x' } },
+          { 'correspondence.messages.from': { equals: personId } },
+        ]) {
+          expect((await mcpFind(where)).content[0]?.text).toContain('cannot be queried')
+        }
+      })
+
+      it('lets users read the messages', async () => {
+        const doc = await (await json('GET', `/api/entries/${threadId}`, `JWT ${userToken}`)).json()
+
+        expect(
+          doc.correspondence.messages.map((message: { direction: string }) => message.direction),
+        ).toEqual(['outbound', 'inbound'])
+      })
+    })
+
     it('never reads entry versions', async () => {
       expect((await json('GET', '/api/entries/versions', asAgent())).status).toBe(403)
     })

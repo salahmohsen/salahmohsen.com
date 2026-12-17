@@ -1,12 +1,14 @@
 import type { Person, Source } from '@/payload-types'
+import { inSequence } from '@/shared/lib/in-sequence'
 
 import { nameKey } from '../model/obsidian-links'
 import { addWarning, type PersonDraft, type SourceDraft, type Warnings } from '../model/import-plan'
+import type { MatcherPerson } from '../model/people-matcher'
+import { terminalId } from '../model/terminal-id'
 import {
   callOptions,
   emptyCounts,
   findAll,
-  inSequence,
   type ImportContext,
   type SyncCounts,
 } from './archive-import-context'
@@ -14,9 +16,16 @@ import {
 /** Ids of people and sources by `<relationTo>:<match key>`; a row a dry run would create gets a `new:` placeholder, and `null` marks a key that names several rows. */
 export type SubjectIds = Map<string, number | string | null>
 
+/** What people sync shares with later steps: subject ids, warning counts, and the matcher roster it fills. */
+export type PeopleSyncState = {
+  ids: SubjectIds
+  warnings: Warnings
+  roster: Map<number | string, MatcherPerson>
+}
+
 type Aliased = { name?: string; title?: string; aliases?: Array<{ value: string }> | null }
 
-type PersonState = Pick<Person, 'name' | 'aliases' | 'notes' | 'reviewStatus'> & {
+type PersonState = Pick<Person, 'name' | 'aliases' | 'notes' | 'reviewStatus' | 'mergedInto'> & {
   id: number | string
 }
 
@@ -61,22 +70,18 @@ const sourceUpdate = (source: SourceState, draft: SourceDraft) => {
   }
 }
 
-const mergedIntoId = (person: Person | undefined) => {
+const mergedIntoId = (person: Pick<Person, 'reviewStatus' | 'mergedInto'> | undefined) => {
   const target = person?.reviewStatus === 'merged' ? person.mergedInto : undefined
   return typeof target === 'object' && target !== null ? target.id : (target ?? undefined)
 }
 
-const terminalId = (byId: Map<number, Person>, start: number) => {
-  const seen = new Set([start])
-  let current = start
-  let next = mergedIntoId(byId.get(current))
-  while (next !== undefined && byId.has(next) && !seen.has(next)) {
-    seen.add(next)
-    current = next
-    next = mergedIntoId(byId.get(current))
-  }
-  return current
-}
+const rosterEntry = (id: number | string, state: PersonState) =>
+  ({
+    id,
+    name: state.name,
+    aliases: (state.aliases ?? []).map((alias) => alias.value),
+    mergedInto: state.reviewStatus === 'merged' ? (mergedIntoId(state) ?? null) : null,
+  }) satisfies MatcherPerson
 
 const matched = async <State extends { id: number | string }, Data extends object>(
   match: State,
@@ -155,6 +160,7 @@ const upsertSource = async (
 
 const peopleRegistry = (existing: Person[], ids: SubjectIds) => {
   const fetched = new Map(existing.map((person) => [person.id, person]))
+  const mergedInto = new Map(existing.map((person) => [person.id, mergedIntoId(person)]))
   const states = new Map<number | string, PersonState>(fetched)
   const owners = new Map<string, Set<number | string>>()
   const claim = (id: number | string, doc: PersonState) => {
@@ -165,7 +171,7 @@ const peopleRegistry = (existing: Person[], ids: SubjectIds) => {
       else ids.delete(`people:${key}`)
     }
   }
-  for (const person of existing) claim(terminalId(fetched, person.id), person)
+  for (const person of existing) claim(terminalId(mergedInto, person.id), person)
   return { states, owners, claim }
 }
 
@@ -173,12 +179,12 @@ const peopleRegistry = (existing: Person[], ids: SubjectIds) => {
  * Creates the people the vault names and adds missing aliases, and notes only where the person has none, to the ones that exist (matched by name or alias key; a merged person resolves to the one it was merged into).
  * A key that names several people is counted as `PERSON_AMBIGUOUS` and left alone.
  * Registers every unambiguous person key of the database in `ids`, so bundle names resolve even when no draft names them.
+ * Fills `roster` with every person as the matcher sees them, dry-run creations included; it is an out-parameter so no name reaches a step result.
  */
 export const syncPeople = async (
   context: ImportContext,
   drafts: PersonDraft[],
-  ids: SubjectIds,
-  warnings: Warnings,
+  { ids, warnings, roster }: PeopleSyncState,
 ) => {
   const { states, owners, claim } = peopleRegistry(await findAll(context, 'people'), ids)
   const counts = emptyCounts()
@@ -199,6 +205,7 @@ export const syncPeople = async (
     states.set(found.state.id, found.state)
     claim(found.state.id, found.state)
   })
+  for (const [id, state] of states) roster.set(id, rosterEntry(id, state))
   return counts satisfies SyncCounts
 }
 

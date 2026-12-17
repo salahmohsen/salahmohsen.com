@@ -214,3 +214,38 @@ describe('containsVerbatimExcerpt', () => {
     expect(containsVerbatimExcerpt(entry, '   \u200F ')).toBe(false)
   })
 })
+
+describe('links and uploads in a body', () => {
+  const text = (value: string, format = 0) => ({ type: 'text', text: value, format })
+  const link = (...children: unknown[]) => ({
+    type: 'link',
+    fields: { linkType: 'internal', doc: { relationTo: 'people', value: 1 } },
+    children,
+  })
+  const body = (...children: unknown[]) => ({ root: { type: 'root', children } })
+
+  it('adds nothing for an upload node and rejects an upload-only body', () => {
+    const upload = { type: 'upload', value: 3, relationTo: 'private-media' }
+    expect(extractEntryText(body(upload))).toBe('')
+    expect(hasEntryTextContent(body(upload))).toBe(false)
+    expect(extractEntryText(body({ type: 'paragraph', children: [text('a')] }, upload))).toBe('a')
+  })
+
+  it('keeps the text of a link with formatted children verbatim', () => {
+    const paragraph = {
+      type: 'paragraph',
+      children: [text('a '), link(text('b', 1), text('c', 2)), text(' d')],
+    }
+    expect(extractEntryText(body(paragraph))).toBe('a bc d')
+  })
+
+  it('reads a link inside a heading and a list item', () => {
+    const heading = { type: 'heading', children: [text('h '), link(text('x'))] }
+    const list = {
+      type: 'list',
+      listType: 'bullet',
+      children: [{ type: 'listitem', children: [link(text('y')), text(' z')] }],
+    }
+    expect(extractEntryText(body(heading, list))).toBe('## h x\n- y z')
+  })
+})

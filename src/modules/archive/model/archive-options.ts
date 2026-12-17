@@ -14,5 +14,12 @@ export const entryKinds = [
   'correspondence',
   'note',
 ] as const
-export const correspondenceDirections = ['outbound', 'inbound', 'dialogue'] as const
+export const messageDirections = ['outbound', 'inbound'] as const
+export const correspondenceChannels = [
+  'email',
+  'whatsapp',
+  'telegram',
+  'messenger',
+  'other',
+] as const
 export const sourceTypes = ['book', 'film', 'series', 'poem', 'essay', 'podcast', 'other'] as const

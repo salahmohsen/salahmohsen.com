@@ -1,0 +1,332 @@
+import { drizzle } from '@payloadcms/db-postgres/drizzle/node-postgres'
+import { getPayload, type Payload } from 'payload'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { migrations } from '@/migrations'
+import config from '@/payload.config'
+
+type Migration = (typeof migrations)[number]
+
+const target = migrations.at(-1) as Migration
+const earlier = migrations.slice(0, -1)
+const owner = 'Owner Name'
+const lexical = JSON.stringify({ root: { type: 'root', children: [], version: 1 } })
+const writtenAt = '1902-03-04T08:30:00.000Z'
+
+const refs = {
+  inboundExact: 'gmail:msg:test-1',
+  inboundAlias: 'gmail:msg:test-2',
+  inboundAmbiguous: 'gmail:msg:test-3',
+  inboundUnmatched: 'gmail:msg:test-4',
+  outbound: 'gmail:msg:test-5',
+  dirty: 'gmail:msg:test-6',
+  diary: 'diary:test-7',
+}
+
+const entrySeeds = [
+  [refs.inboundExact, 'correspondence', '  mina halim ', 'inbound'],
+  [refs.inboundAlias, 'correspondence', 'Mina H', 'inbound'],
+  [refs.inboundAmbiguous, 'correspondence', 'T.H.', 'inbound'],
+  [refs.inboundUnmatched, 'correspondence', 'ليلى مراد', 'inbound'],
+  [refs.outbound, 'correspondence', owner, 'outbound'],
+  [refs.dirty, 'correspondence', '', null],
+  [refs.diary, 'diary', null, null],
+] as const
+
+describe('archive correspondence threads migration', () => {
+  let payload: Payload
+  let database: string
+  let db: ReturnType<typeof drizzle>
+  let people: Record<string, number>
+  let versionOfExact = 0
+
+  const query = <Row extends Record<string, unknown>>(text: string, values: unknown[] = []) =>
+    db.$client.query<Row>(text, values)
+
+  const run = (direction: 'up' | 'down', migration: Migration) =>
+    migration[direction]({ db, payload, req: {} } as never)
+
+  const failure = async (action: Promise<unknown>) => {
+    const outcome = await action.then(
+      () => undefined,
+      (error: unknown) => error as { message: string; cause?: { message: string } },
+    )
+    return outcome?.cause?.message ?? outcome?.message ?? ''
+  }
+
+  const messages = async () =>
+    (
+      await query<{
+        ref: string
+        direction: string | null
+        sent_at: Date | null
+        body: string | null
+        external_id: string | null
+        _order: number
+        _uuid: string
+        from_id: number | null
+      }>(
+        `SELECT e.processing_import_ref AS ref, m.direction, m.sent_at, m.body, m.external_id, m._order, m._uuid, m.from_id
+         FROM entries_correspondence_messages m JOIN entries e ON e.id = m._parent_id ORDER BY e.id`,
+      )
+    ).rows
+
+  const columns = async (table: string) =>
+    (
+      await query<{ column_name: string; is_nullable: string }>(
+        'SELECT column_name, is_nullable FROM information_schema.columns WHERE table_name = $1',
+        [table],
+      )
+    ).rows
+
+  const expectedSenders = () => ({
+    [refs.inboundExact]: people.mina,
+    [refs.inboundAlias]: people.mina,
+    [refs.inboundAmbiguous]: null,
+    [refs.inboundUnmatched]: null,
+    [refs.outbound]: null,
+    [refs.dirty]: null,
+  })
+
+  const expectMigrated = async () => {
+    const rows = await messages()
+    expect(rows.map((row) => row.ref)).toEqual(Object.keys(expectedSenders()))
+    expect(Object.fromEntries(rows.map((row) => [row.ref, row.from_id]))).toEqual(expectedSenders())
+    for (const row of rows) {
+      expect(row._order).toBe(1)
+      expect(row._uuid).toMatch(/^[0-9a-f]{24}$/)
+      expect(row.external_id).toBe(row.ref)
+      expect(row.body).toBe(`text of ${row.ref}`)
+      expect(row.sent_at?.toISOString()).toBe(writtenAt)
+    }
+    expect(Object.fromEntries(rows.map((row) => [row.ref, row.direction]))).toEqual({
+      [refs.inboundExact]: 'inbound',
+      [refs.inboundAlias]: 'inbound',
+      [refs.inboundAmbiguous]: 'inbound',
+      [refs.inboundUnmatched]: 'inbound',
+      [refs.outbound]: 'outbound',
+      [refs.dirty]: null,
+    })
+    const channels = await query<{ ref: string; channel: string | null }>(
+      'SELECT processing_import_ref AS ref, correspondence_channel AS channel FROM entries ORDER BY id',
+    )
+    expect(Object.fromEntries(channels.rows.map((row) => [row.ref, row.channel]))).toEqual({
+      ...Object.fromEntries(Object.keys(expectedSenders()).map((ref) => [ref, 'email'])),
+      [refs.diary]: null,
+    })
+    const versions = await query<{ from_id: number | null; channel: string | null; kind: string }>(
+      `SELECT m.from_id, v.version_correspondence_channel AS channel, v.version_kind AS kind
+       FROM _entries_v v LEFT JOIN _entries_v_version_correspondence_messages m ON m._parent_id = v.id ORDER BY v.id`,
+    )
+    expect(versions.rows).toEqual([
+      { from_id: people.mina, channel: 'email', kind: 'correspondence' },
+      { from_id: null, channel: null, kind: 'diary' },
+    ])
+  }
+
+  beforeAll(async () => {
+    payload = await getPayload({ config })
+    database = `salahmohsen_mig_${process.pid}_${Date.now()}`
+    await payload.db.pool.query(`CREATE DATABASE "${database}"`)
+    const url = new URL(process.env.DATABASE_URL ?? '')
+    url.pathname = `/${database}`
+    db = drizzle({ connection: url.toString() })
+    for (const migration of earlier) await run('up', migration)
+
+    const person = async (name: string, aliases: string[] = []) => {
+      const { rows } = await query<{ id: number }>(
+        'INSERT INTO people (name) VALUES ($1) RETURNING id',
+        [name],
+      )
+      const id = rows[0]?.id ?? 0
+      for (const [order, value] of aliases.entries()) {
+        await query('INSERT INTO people_aliases (_order, _parent_id, value) VALUES ($1, $2, $3)', [
+          order + 1,
+          id,
+          value,
+        ])
+      }
+      return id
+    }
+    people = {
+      mina: await person('Mina Halim', ['Mina H']),
+      nadia: await person('Nadia Karim'),
+      tarek: await person('Tarek Hossam', ['T.H.']),
+      salim: await person('سليم', ['T.H.']),
+    }
+    for (const [ref, kind, sender, direction] of entrySeeds) {
+      const { rows } = await query<{ id: number }>(
+        `INSERT INTO entries (title, kind, body, body_text, written_at, processing_import_ref,
+           correspondence_thread_ref, correspondence_sender, correspondence_recipient, correspondence_direction)
+         VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [
+          ref,
+          kind,
+          lexical,
+          `text of ${ref}`,
+          writtenAt,
+          ref,
+          kind === 'correspondence' ? 'gmail:thread:test' : null,
+          sender,
+          sender === null ? null : direction === 'outbound' ? 'Nadia Karim' : owner,
+          direction,
+        ],
+      )
+      const id = rows[0]?.id ?? 0
+      const exactOrDiary = ref === refs.inboundExact || ref === refs.diary
+      if (exactOrDiary) {
+        const version = await query<{ id: number }>(
+          `INSERT INTO _entries_v (parent_id, version_title, version_kind, version_body, version_body_text,
+             version_written_at, version_processing_import_ref, version_correspondence_sender, version_correspondence_direction)
+           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9) RETURNING id`,
+          [id, ref, kind, lexical, `text of ${ref}`, writtenAt, ref, sender, direction],
+        )
+        if (ref === refs.inboundExact) versionOfExact = version.rows[0]?.id ?? 0
+      }
+    }
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+    await payload.db.pool.query(`DROP DATABASE IF EXISTS "${database}"`)
+  })
+
+  it('refuses to apply while an entry still holds an attachment', async () => {
+    const [entry] = (await query<{ id: number }>('SELECT id FROM entries ORDER BY id LIMIT 1')).rows
+    const media = await query<{ id: number }>(
+      'INSERT INTO private_media DEFAULT VALUES RETURNING id',
+    )
+    const relation = await query<{ id: number }>(
+      `INSERT INTO entries_rels (parent_id, path, private_media_id) VALUES ($1, 'attachments', $2) RETURNING id`,
+      [entry?.id, media.rows[0]?.id],
+    )
+
+    expect(await failure(run('up', target))).toMatch(/attachments still set/)
+
+    await query('DELETE FROM entries_rels WHERE id = $1', [relation.rows[0]?.id])
+  })
+
+  it('moves each legacy row into one message and links senders by exact name or alias', async () => {
+    await run('up', target)
+
+    await expectMigrated()
+    const entryColumns = await columns('entries')
+    expect(entryColumns.map((column) => column.column_name)).not.toEqual(
+      expect.arrayContaining(['correspondence_sender']),
+    )
+    expect(entryColumns.find((column) => column.column_name === 'body')?.is_nullable).toBe('YES')
+    for (const table of ['entries', '_entries_v', 'entries_rels', '_entries_v_rels']) {
+      const names = (await columns(table)).map((column) => column.column_name)
+      expect(
+        names.filter((name) => /correspondence_(sender|recipient|direction)/.test(name)),
+      ).toEqual([])
+      expect(names).not.toContain('private_media_id')
+    }
+    const constraints = await query<{ conname: string; confdeltype: string }>(
+      `SELECT conname, confdeltype FROM pg_constraint WHERE conname IN (
+         'entries_correspondence_messages_from_id_people_id_fk',
+         '_entries_v_version_correspondence_messages_from_id_people_id_fk')`,
+    )
+    expect(constraints.rows.map((row) => row.confdeltype)).toEqual(['n', 'n'])
+    const leftover = await query<{ n: string }>(
+      "SELECT count(*) AS n FROM pg_class WHERE relname = '_sender_person'",
+    )
+    expect(leftover.rows[0]?.n).toBe('0')
+  })
+
+  describe.each([
+    [
+      'several messages',
+      `INSERT INTO entries_correspondence_messages (_order, _parent_id, _uuid, body)
+       SELECT 2, id, 'extra', 'x' FROM entries WHERE processing_import_ref = '${refs.inboundExact}'`,
+      `DELETE FROM entries_correspondence_messages WHERE _uuid = 'extra'`,
+    ],
+    [
+      'a thread without a body',
+      `UPDATE entries SET body = NULL WHERE processing_import_ref = '${refs.inboundExact}'`,
+      `UPDATE entries SET body = '${lexical}'::jsonb WHERE processing_import_ref = '${refs.inboundExact}'`,
+    ],
+    [
+      'a channel other than email',
+      `UPDATE entries SET correspondence_channel = 'whatsapp' WHERE processing_import_ref = '${refs.inboundExact}'`,
+      `UPDATE entries SET correspondence_channel = 'email' WHERE processing_import_ref = '${refs.inboundExact}'`,
+    ],
+    [
+      'a message text that differs from the entry text',
+      `UPDATE entries_correspondence_messages SET body = 'changed' WHERE external_id = '${refs.inboundExact}'`,
+      `UPDATE entries_correspondence_messages SET body = 'text of ${refs.inboundExact}' WHERE external_id = '${refs.inboundExact}'`,
+    ],
+  ])('rolling back with %s', (_name, damage, repair) => {
+    it('is refused', async () => {
+      await query(damage)
+
+      expect(await failure(run('down', target))).toMatch(
+        /cannot roll back archive_correspondence_threads/,
+      )
+
+      await query(repair)
+    })
+  })
+
+  it('rolls back to the legacy columns with the sender restored as the person name', async () => {
+    await run('down', target)
+
+    const rows = (
+      await query<{
+        ref: string
+        direction: string | null
+        sender: string | null
+        recipient: string | null
+        written_at: Date
+        body_text: string
+        body: unknown
+      }>(
+        `SELECT processing_import_ref AS ref, correspondence_direction AS direction,
+           correspondence_sender AS sender, correspondence_recipient AS recipient, written_at, body_text, body
+         FROM entries ORDER BY id`,
+      )
+    ).rows
+    expect(Object.fromEntries(rows.map((row) => [row.ref, row.direction]))).toEqual({
+      [refs.inboundExact]: 'inbound',
+      [refs.inboundAlias]: 'inbound',
+      [refs.inboundAmbiguous]: 'inbound',
+      [refs.inboundUnmatched]: 'inbound',
+      [refs.outbound]: 'outbound',
+      [refs.dirty]: null,
+      [refs.diary]: null,
+    })
+    expect(Object.fromEntries(rows.map((row) => [row.ref, row.sender]))).toEqual({
+      [refs.inboundExact]: 'Mina Halim',
+      [refs.inboundAlias]: 'Mina Halim',
+      [refs.inboundAmbiguous]: null,
+      [refs.inboundUnmatched]: null,
+      [refs.outbound]: null,
+      [refs.dirty]: null,
+      [refs.diary]: null,
+    })
+    expect(rows.every((row) => row.recipient === null)).toBe(true)
+    for (const row of rows) {
+      expect(row.written_at.toISOString()).toBe(writtenAt)
+      expect(row.body_text).toBe(`text of ${row.ref}`)
+      expect(row.body).toEqual(JSON.parse(lexical))
+    }
+    const version = await query<{ sender: string | null }>(
+      'SELECT version_correspondence_sender AS sender FROM _entries_v WHERE id = $1',
+      [versionOfExact],
+    )
+    expect(version.rows[0]?.sender).toBe('Mina Halim')
+    const gone = await query<{ n: string }>(
+      `SELECT count(*) AS n FROM pg_class WHERE relname IN
+         ('entries_correspondence_messages', '_entries_v_version_correspondence_messages')`,
+    )
+    expect(gone.rows[0]?.n).toBe('0')
+    const body = (await columns('entries')).find((column) => column.column_name === 'body')
+    expect(body?.is_nullable).toBe('NO')
+  })
+
+  it('applies again and resolves the restored sender names to the same people', async () => {
+    await run('up', target)
+
+    await expectMigrated()
+  })
+})
