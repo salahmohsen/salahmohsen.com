@@ -973,6 +973,32 @@ describe('archive', () => {
     const renamePerson = (id: number, name: string, req?: PayloadRequest) =>
       payload.update({ collection: 'people', id, data: { name }, req, overrideAccess: true })
 
+    it.each([
+      ['rename', 'id'],
+      ['notes', 'id'],
+      ['rename', 'bulk'],
+      ['notes', 'bulk'],
+    ])('keeps the sender name and notes when %s commits first (%s)', async (first, path) => {
+      const { id } = await make('people', { name: `Initial ${tag}`, notes: 'original' })
+      const entry = await make('entries', thread([inbound(id, 'hello')]))
+      const name = `Renamed ${tag}`
+      const notes = 'revised'
+      const options = { collection: 'people', overrideAccess: true } as const
+      const [initial, data] = first === 'rename' ? [{ name }, { notes }] : [{ notes }, { name }]
+      const save = await duringWrite(
+        (req) => payload.update({ ...options, id, data: initial, req }),
+        () =>
+          path === 'id'
+            ? payload.update({ ...options, id, data })
+            : payload.update({ ...options, where: { id: { equals: id } }, data }),
+      )
+      expect(save?.status).toBe('fulfilled')
+      expect(await readPerson(id)).toMatchObject({ name, notes })
+      const saved = await read(entry.id)
+      expect(saved.bodyText).toBe(`[2026-01-02 | inbound | ${name}]\nhello`)
+      expect(saved.processing?.contentFingerprint).toBe(contentFingerprint(saved))
+    })
+
     it('recompiles the latest messages when a rename waits for an edit', async () => {
       const person = await make('people', { name: `Initial ${tag}` })
       const entry = await make('entries', thread([inbound(person.id, 'old')]))
