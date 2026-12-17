@@ -2,6 +2,10 @@
   unicode-bidi: plaintext;
 }
 
-.entry-body .form-input {
+.entry-body .ContentEditable__root {
   min-height: 55vh;
+}
+
+.bidi-auto .ContentEditable__root li {
+  unicode-bidi: plaintext;
 }

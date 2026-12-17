@@ -1,10 +1,29 @@
-import type { CollectionConfig } from 'payload'
+import {
+  BlockquoteFeature,
+  BoldFeature,
+  HeadingFeature,
+  InlineToolbarFeature,
+  ItalicFeature,
+  LinkFeature,
+  lexicalEditor,
+  OrderedListFeature,
+  ParagraphFeature,
+  UnorderedListFeature,
+} from '@payloadcms/richtext-lexical'
+import { validations, type CollectionConfig, type RichTextField } from 'payload'
 
-import { archiveTrashHiddenFromAgents } from '@/core/server/access'
+import { archiveTrashHiddenFromAgents, isAdminUserField } from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
 import { contentFingerprint } from '../model/content-fingerprint'
+import { extractEntryText } from '../model/entry-text'
 import { bidi, datePrecisionField, languages, validateCalendarDate } from './fields'
+
+const validateEntryBody: RichTextField['validate'] = async (value, options) => {
+  const standard = await validations.richText(value, options)
+  if (standard !== true) return standard
+  return extractEntryText(value) ? true : options.req.t('validation:required')
+}
 
 export const Entries = {
   slug: 'entries',
@@ -13,18 +32,26 @@ export const Entries = {
     group: 'Archive',
     useAsTitle: 'title',
     defaultColumns: ['title', 'kind', 'occurredAt', 'language', 'needsReview'],
+    listSearchableFields: ['title', 'bodyText'],
   },
   enableQueryPresets: true,
   llmInstructions:
-    'Personal journal entries in Arabic, English or both. Read-only for agents: find and count only. Use subjects to see the works and people an entry is about.',
+    'Personal journal entries in Arabic, English or both. Read-only for agents: find and count only. Read bodyText, the canonical plain text with block prefixes (## heading, > quote, - bullet, 1. number); the rich body is not available to agents. Use subjects to see the sources and people an entry is about.',
   trash: true,
   versions: { maxPerDoc: 50 },
   hooks: {
     beforeChange: [
       ({ data, originalDoc }) => {
-        const fingerprint = contentFingerprint({ ...originalDoc, ...data })
-        if (fingerprint === undefined) return data
-        return { ...data, processing: { ...data.processing, contentFingerprint: fingerprint } }
+        const merged = { ...originalDoc, ...data }
+        const bodyText = extractEntryText(merged.body) ?? null
+        const fingerprint =
+          bodyText === null ? undefined : contentFingerprint({ ...merged, bodyText })
+        if (fingerprint === undefined) return { ...data, bodyText }
+        return {
+          ...data,
+          bodyText,
+          processing: { ...data.processing, contentFingerprint: fingerprint },
+        }
       },
     ],
     beforeDelete: [
@@ -58,16 +85,44 @@ export const Entries = {
                   name: 'kind',
                   type: 'select',
                   required: true,
-                  options: ['diary', 'reflection', 'dream', 'poem', 'correspondence'],
+                  options: ['diary', 'reflection', 'dream', 'poem', 'correspondence', 'note'],
                   admin: { width: '30%' },
                 },
               ],
             },
             {
               name: 'body',
-              type: 'textarea',
+              type: 'richText',
               required: true,
+              access: { read: isAdminUserField },
               admin: { className: ENTRY_BODY_CLASS },
+              validate: validateEntryBody,
+              editor: lexicalEditor({
+                features: [
+                  ParagraphFeature(),
+                  HeadingFeature({ enabledHeadingSizes: ['h2', 'h3'] }),
+                  BoldFeature(),
+                  ItalicFeature(),
+                  BlockquoteFeature(),
+                  UnorderedListFeature(),
+                  OrderedListFeature(),
+                  LinkFeature({ enabledCollections: [] }),
+                  InlineToolbarFeature(),
+                ],
+                admin: {
+                  hideGutter: true,
+                  hideAddBlockButton: true,
+                  hideDraggableBlockElement: true,
+                  hideInsertParagraphAtEnd: true,
+                  placeholder: 'Write freely…',
+                },
+              }),
+            },
+            {
+              name: 'bodyText',
+              type: 'textarea',
+              admin: { hidden: true, disabled: { column: true, groupBy: true, bulkEdit: true } },
+              validate: () => true,
             },
           ],
         },
@@ -79,13 +134,13 @@ export const Entries = {
               fields: [
                 { name: 'occurredAt', type: 'date', validate: validateCalendarDate },
                 datePrecisionField(),
-                { name: 'observedAt', type: 'date', validate: validateCalendarDate },
+                { name: 'writtenAt', type: 'date', validate: validateCalendarDate },
               ],
             },
             {
               name: 'subjects',
               type: 'relationship',
-              relationTo: ['works', 'people'],
+              relationTo: ['sources', 'people'],
               hasMany: true,
             },
             {
@@ -94,11 +149,7 @@ export const Entries = {
               relationTo: 'private-media',
               hasMany: true,
             },
-            {
-              name: 'sourceUrl',
-              type: 'text',
-              admin: { condition: (data) => data.kind === 'reflection' },
-            },
+            { name: 'sourceUrl', type: 'text' },
             {
               name: 'correspondence',
               type: 'group',

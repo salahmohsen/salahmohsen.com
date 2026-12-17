@@ -2,18 +2,18 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
-import { aliasesField, bidi, languages } from './fields'
+import { aliasesField, bidi } from './fields'
 
-export const Works = {
-  slug: 'works',
+export const Sources = {
+  slug: 'sources',
   access: archiveCreateForAgents,
   admin: {
     group: 'Archive',
     useAsTitle: 'title',
-    defaultColumns: ['title', 'type', 'creator', 'status', 'needsReview'],
+    defaultColumns: ['title', 'kind', 'creator', 'year', 'needsReview'],
   },
   llmInstructions:
-    'Books, films, series, poems, essays and podcasts the archive refers to. Agents can find, count and create works; check for an existing title or alias before creating one.',
+    'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Agents can find, count and create sources; check for an existing title or alias before creating one.',
   hooks: {
     beforeChange: [
       ({ data, operation, req }) =>
@@ -27,14 +27,9 @@ export const Works = {
     {
       type: 'row',
       fields: [
+        { name: 'title', type: 'text', required: true, admin: { ...bidi, width: '65%' } },
         {
-          name: 'title',
-          type: 'text',
-          required: true,
-          admin: { ...bidi, width: '65%' },
-        },
-        {
-          name: 'type',
+          name: 'kind',
           type: 'select',
           required: true,
           options: ['book', 'film', 'series', 'poem', 'essay', 'podcast', 'other'],
@@ -46,7 +41,7 @@ export const Works = {
       type: 'row',
       fields: [
         { name: 'creator', type: 'text', admin: bidi },
-        { name: 'language', type: 'select', options: languages },
+        { name: 'year', type: 'number' },
       ],
     },
     { name: 'url', type: 'text' },
@@ -64,7 +59,7 @@ export const Works = {
           name: 'mentions',
           type: 'join',
           collection: 'mentions',
-          on: 'work',
+          on: 'source',
           admin: {
             allowCreate: false,
             defaultColumns: ['verbatimExcerpt', 'stance', 'occurredAt'],
@@ -78,12 +73,6 @@ export const Works = {
           admin: { allowCreate: false, defaultColumns: ['title', 'kind', 'occurredAt'] },
         },
       ],
-    },
-    {
-      name: 'status',
-      type: 'select',
-      options: ['want', 'in-progress', 'finished', 'abandoned'],
-      admin: { position: 'sidebar' },
     },
     {
       name: 'needsReview',

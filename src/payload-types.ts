@@ -139,6 +139,21 @@ export type SupportedTimezones =
   | 'Pacific/Fiji';
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "LexicalNodes_3201F576".
+ */
+export type LexicalNodes_3201F576 =
+  | SerializedTextNode
+  | SerializedTabNode
+  | SerializedLineBreakNode
+  | SerializedParagraphNode<LexicalNodes_3201F576>
+  | SerializedAutoLinkNode<LexicalNodes_3201F576, LexicalLinkFields>
+  | SerializedLinkNode<LexicalNodes_3201F576, LexicalLinkFields>
+  | SerializedListNode<LexicalNodes_3201F576>
+  | SerializedListItemNode<LexicalNodes_3201F576>
+  | SerializedQuoteNode<LexicalNodes_3201F576>
+  | SerializedHeadingNode<LexicalNodes_3201F576, 'h2' | 'h3'>;
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "LexicalNodes_3DE324E4".
  */
 export type LexicalNodes_3DE324E4 =
@@ -164,7 +179,7 @@ export interface Config {
     folders: Folder;
     tags: Tag;
     entries: Entry;
-    works: Work;
+    sources: Source;
     people: Person;
     'life-events': LifeEvent;
     claims: Claim;
@@ -189,7 +204,7 @@ export interface Config {
       mentions: 'mentions';
       lifeEvents: 'life-events';
     };
-    works: {
+    sources: {
       mentions: 'mentions';
       entries: 'entries';
     };
@@ -212,7 +227,7 @@ export interface Config {
     folders: FoldersSelect<false> | FoldersSelect<true>;
     tags: TagsSelect<false> | TagsSelect<true>;
     entries: EntriesSelect<false> | EntriesSelect<true>;
-    works: WorksSelect<false> | WorksSelect<true>;
+    sources: SourcesSelect<false> | SourcesSelect<true>;
     people: PeopleSelect<false> | PeopleSelect<true>;
     'life-events': LifeEventsSelect<false> | LifeEventsSelect<true>;
     claims: ClaimsSelect<false> | ClaimsSelect<true>;
@@ -616,16 +631,17 @@ export interface Tag {
 export interface Entry {
   id: number;
   title: string;
-  kind: 'diary' | 'reflection' | 'dream' | 'poem' | 'correspondence';
-  body: string;
+  kind: 'diary' | 'reflection' | 'dream' | 'poem' | 'correspondence' | 'note';
+  body: LexicalRichText<LexicalNodes_3201F576>;
+  bodyText?: string | null;
   occurredAt?: string | null;
   datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
-  observedAt?: string | null;
+  writtenAt?: string | null;
   subjects?:
     | (
         | {
-            relationTo: 'works';
-            value: number | Work;
+            relationTo: 'sources';
+            value: number | Source;
           }
         | {
             relationTo: 'people';
@@ -681,14 +697,14 @@ export interface Entry {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "works".
+ * via the `definition` "sources".
  */
-export interface Work {
+export interface Source {
   id: number;
   title: string;
-  type: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
+  kind: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
   creator?: string | null;
-  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
+  year?: number | null;
   url?: string | null;
   aliases?:
     | {
@@ -706,7 +722,6 @@ export interface Work {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
-  status?: ('want' | 'in-progress' | 'finished' | 'abandoned') | null;
   needsReview?: boolean | null;
   createdBy?:
     | ({
@@ -738,15 +753,13 @@ export interface Mention {
   verbatimExcerpt: string;
   entry: number | Entry;
   claim: number | Claim;
-  voiceType: 'self' | 'work' | 'external-person';
+  voiceType: 'self' | 'source' | 'external-person';
   stance?: ('assert' | 'lean' | 'hunch' | 'reject') | null;
-  work?: (number | null) | Work;
+  source?: (number | null) | Source;
   person?: (number | null) | Person;
   speakerLabel?: string | null;
   language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
   occurredAt?: string | null;
-  observedAt?: string | null;
-  alwaysOnCandidate?: boolean | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -777,12 +790,6 @@ export interface Claim {
   kind: 'claim' | 'observation' | 'question';
   language: 'ar-eg' | 'ar-msa' | 'en' | 'mixed';
   statement: string;
-  aliases?:
-    | {
-        value: string;
-        id?: string | null;
-      }[]
-    | null;
   searchIndex?: {
     englishPivot?: string | null;
     normalizedArabic?: string | null;
@@ -920,7 +927,6 @@ export interface LifeEvent {
   title: string;
   occurredAt?: string | null;
   datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
-  era?: string | null;
   sourceEntries?: (number | Entry)[] | null;
   dateProvenance?: {
     anchorPhrase?: string | null;
@@ -964,9 +970,8 @@ export interface CreativeSeed {
       }[]
     | null;
   riffs?: (number | Entry)[] | null;
-  works?: (number | Work)[] | null;
+  sources?: (number | Source)[] | null;
   claims?: (number | Claim)[] | null;
-  mentions?: (number | Mention)[] | null;
   connections?: (number | Connection)[] | null;
   status?: ('incubating' | 'ready' | 'in-progress' | 'published' | 'compost') | null;
   seedType: 'convergence' | 'tension' | 'arc' | 'stale-spark';
@@ -1048,8 +1053,8 @@ export interface PayloadLockedDocument {
         value: number | Entry;
       } | null)
     | ({
-        relationTo: 'works';
-        value: number | Work;
+        relationTo: 'sources';
+        value: number | Source;
       } | null)
     | ({
         relationTo: 'people';
@@ -1410,9 +1415,10 @@ export interface EntriesSelect<T extends boolean = true> {
   title?: T;
   kind?: T;
   body?: T;
+  bodyText?: T;
   occurredAt?: T;
   datePrecision?: T;
-  observedAt?: T;
+  writtenAt?: T;
   subjects?: T;
   attachments?: T;
   sourceUrl?: T;
@@ -1442,13 +1448,13 @@ export interface EntriesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "works_select".
+ * via the `definition` "sources_select".
  */
-export interface WorksSelect<T extends boolean = true> {
+export interface SourcesSelect<T extends boolean = true> {
   title?: T;
-  type?: T;
+  kind?: T;
   creator?: T;
-  language?: T;
+  year?: T;
   url?: T;
   aliases?:
     | T
@@ -1458,7 +1464,6 @@ export interface WorksSelect<T extends boolean = true> {
       };
   mentions?: T;
   entries?: T;
-  status?: T;
   needsReview?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -1498,7 +1503,6 @@ export interface LifeEventsSelect<T extends boolean = true> {
   title?: T;
   occurredAt?: T;
   datePrecision?: T;
-  era?: T;
   sourceEntries?: T;
   dateProvenance?:
     | T
@@ -1522,12 +1526,6 @@ export interface ClaimsSelect<T extends boolean = true> {
   kind?: T;
   language?: T;
   statement?: T;
-  aliases?:
-    | T
-    | {
-        value?: T;
-        id?: T;
-      };
   searchIndex?:
     | T
     | {
@@ -1553,13 +1551,11 @@ export interface MentionsSelect<T extends boolean = true> {
   claim?: T;
   voiceType?: T;
   stance?: T;
-  work?: T;
+  source?: T;
   person?: T;
   speakerLabel?: T;
   language?: T;
   occurredAt?: T;
-  observedAt?: T;
-  alwaysOnCandidate?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -1594,9 +1590,8 @@ export interface CreativeSeedsSelect<T extends boolean = true> {
         id?: T;
       };
   riffs?: T;
-  works?: T;
+  sources?: T;
   claims?: T;
-  mentions?: T;
   connections?: T;
   status?: T;
   seedType?: T;
@@ -1709,6 +1704,14 @@ export interface PayloadLlmInstructionsSelect<T extends boolean = true> {
 export interface ArchiveProfile {
   id: number;
   birthDate?: string | null;
+  chapters?:
+    | {
+        label: string;
+        startDate: string;
+        endDate?: string | null;
+        id?: string | null;
+      }[]
+    | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -1736,6 +1739,14 @@ export interface ArchiveProfile {
  */
 export interface ArchiveProfileSelect<T extends boolean = true> {
   birthDate?: T;
+  chapters?:
+    | T
+    | {
+        label?: T;
+        startDate?: T;
+        endDate?: T;
+        id?: T;
+      };
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -1777,7 +1788,7 @@ export interface CollectionQueryWidget {
       | 'folders'
       | 'tags'
       | 'entries'
-      | 'works'
+      | 'sources'
       | 'people'
       | 'life-events'
       | 'claims'
@@ -1814,7 +1825,7 @@ export interface ActivityWidget {
           | 'folders'
           | 'tags'
           | 'entries'
-          | 'works'
+          | 'sources'
           | 'people'
           | 'life-events'
           | 'claims'
@@ -1895,6 +1906,26 @@ export interface SerializedParagraphNode<TChildren> extends SerializedLexicalEle
   textStyle: string;
 }
 
+export interface LexicalLinkFields {
+  [k: string]: unknown;
+  doc?: {
+    relationTo: string;
+    value: Config['db']['defaultIDType'] | { [k: string]: unknown; id: Config['db']['defaultIDType'] };
+  } | null;
+  linkType: 'custom' | 'internal';
+  newTab: boolean;
+  url?: string;
+}
+export interface SerializedLinkNode<TChildren, TFields = LexicalLinkFields> extends SerializedLexicalElementBase<TChildren> {
+  type: 'link';
+  fields: TFields;
+  id?: string;
+}
+export interface SerializedAutoLinkNode<TChildren, TFields = LexicalLinkFields> extends SerializedLexicalElementBase<TChildren> {
+  type: 'autolink';
+  fields: TFields;
+}
+
 export interface SerializedListNode<TChildren> extends SerializedLexicalElementBase<TChildren> {
   type: 'list';
   checked?: boolean;
@@ -1907,6 +1938,10 @@ export interface SerializedListItemNode<TChildren> extends SerializedLexicalElem
   type: 'listitem';
   checked?: boolean;
   value: number;
+}
+
+export interface SerializedQuoteNode<TChildren> extends SerializedLexicalElementBase<TChildren> {
+  type: 'quote';
 }
 
 export interface SerializedHeadingNode<

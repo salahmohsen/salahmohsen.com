@@ -36,3 +36,22 @@ export const validateCalendarDate: DateFieldValidation = (value, options) => {
     parsed.getUTCDate() === day
   return isRealDate || `${year}-${match[2]}-${match[3]} is not a real calendar date.`
 }
+
+const calendarDay = (value: unknown) => {
+  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) {
+    return undefined
+  }
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return undefined
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+}
+
+/** Chapter `endDate` validator: a real calendar date that is not before the row's `startDate`; an empty end means ongoing. */
+export const validateChapterEnd: DateFieldValidation = (value, options) => {
+  const standard = validateCalendarDate(value, options)
+  if (standard !== true) return standard
+  const end = calendarDay(value)
+  const start = calendarDay((options.siblingData as { startDate?: unknown } | undefined)?.startDate)
+  if (end === undefined || start === undefined) return true
+  return end >= start || 'A chapter cannot end before it starts.'
+}

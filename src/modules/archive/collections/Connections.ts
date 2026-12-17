@@ -62,7 +62,7 @@ export const Connections = {
   slug: 'connections',
   access: archiveReadOnlyForAgents,
   admin: {
-    group: 'Archive',
+    group: 'Engine',
     useAsTitle: 'type',
     defaultColumns: ['sourceClaim', 'type', 'targetClaim', 'origin', 'status'],
   },

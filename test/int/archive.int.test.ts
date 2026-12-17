@@ -11,11 +11,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
 import type { Agent, User } from '@/payload-types'
+import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 const missingId = 2_147_483_647
 const archiveCollections = [
   'entries',
-  'works',
+  'sources',
   'people',
   'life-events',
   'claims',
@@ -26,6 +27,8 @@ const archiveCollections = [
 
 const basis = (...weights: number[]) =>
   Array.from({ length: 1024 }, (_, index) => weights[index] ?? 0)
+
+const richBody = (text: string) => plainTextToLexical(text) as never
 
 const vectorLiteral = (values: number[]) => `[${values.join(',')}]`
 
@@ -128,7 +131,7 @@ describe('archive', () => {
   })
 
   describe('calendar date validation', () => {
-    const base = { title: `تاريخ ${tag}`, kind: 'diary', body: 'body' } as const
+    const base = { title: `تاريخ ${tag}`, kind: 'diary', body: richBody('body') } as const
 
     it('rejects an impossible date with a field validation error', async () => {
       const error = await payload
@@ -150,14 +153,14 @@ describe('archive', () => {
   })
 
   describe('entry content fingerprint', () => {
-    const base = { title: `عنوان ${tag}`, kind: 'diary', body: 'سطر أول\nline two' }
+    const base = { title: `عنوان ${tag}`, kind: 'diary', body: richBody('سطر أول\nline two') }
     const read = (id: number) =>
       payload.findByID({ collection: 'entries', id, overrideAccess: true })
 
     it('is a SHA-256 hex digest that equal content shares', async () => {
       const first = await make('entries', base)
       const second = await make('entries', base)
-      const crlf = await make('entries', { ...base, body: 'سطر أول\r\nline two  ' })
+      const crlf = await make('entries', { ...base, body: richBody('سطر أول\r\nline two  ') })
 
       const fingerprint = (await read(first.id)).processing?.contentFingerprint
       expect(fingerprint).toMatch(/^[0-9a-f]{64}$/)
@@ -183,7 +186,7 @@ describe('archive', () => {
       await payload.update({
         collection: 'entries',
         id: entry.id,
-        data: { body: 'new body' },
+        data: { body: richBody('new body') },
         overrideAccess: true,
       })
       const after = await read(entry.id)
@@ -216,7 +219,9 @@ describe('archive', () => {
     beforeAll(async () => {
       const claim = (statement: string) =>
         make('claims', { kind: 'claim', language: 'en', statement: `${statement} ${tag}` })
-      entry = (await make('entries', { title: `entry ${tag}`, kind: 'diary', body: 'body' })).id
+      entry = (
+        await make('entries', { title: `entry ${tag}`, kind: 'diary', body: richBody('body') })
+      ).id
       claimA = (await claim('A')).id
       claimB = (await claim('B')).id
       claimC = (await claim('C')).id
@@ -253,7 +258,7 @@ describe('archive', () => {
     })
 
     it('rejects an invalid entry date as a validation error', async () => {
-      const entryData = { title: `date ${tag}`, kind: 'diary' as const, body: 'body' }
+      const entryData = { title: `date ${tag}`, kind: 'diary' as const, body: richBody('body') }
       const dated = await make('entries', { ...entryData, occurredAt: '2020-01-01T00:00:00.000Z' })
 
       await expect(
@@ -282,7 +287,7 @@ describe('archive', () => {
       await payload.update({
         collection: 'mentions',
         id: fromVoice.id,
-        data: { voiceType: 'work' },
+        data: { voiceType: 'source' },
         overrideAccess: true,
       })
 
@@ -317,7 +322,7 @@ describe('archive', () => {
   })
 
   describe('agent-created records', () => {
-    const create = async <Slug extends 'life-events' | 'people' | 'works'>(
+    const create = async <Slug extends 'life-events' | 'people' | 'sources'>(
       collection: Slug,
       data: Record<string, unknown>,
       user: typeof asAgent | typeof asUser,
@@ -359,12 +364,12 @@ describe('archive', () => {
       expect(byUser.mergedInto).toBe(target.id)
     })
 
-    it('flags every agent work for review and leaves user works as written', async () => {
-      const data = { title: `work ${tag}`, type: 'book', needsReview: false }
+    it('flags every agent source for review and leaves user sources as written', async () => {
+      const data = { title: `source ${tag}`, kind: 'book', needsReview: false }
 
-      const byAgent = await create('works', data, asAgent)
-      const byUser = await create('works', data, asUser)
-      const flagged = await create('works', { ...data, needsReview: true }, asUser)
+      const byAgent = await create('sources', data, asAgent)
+      const byUser = await create('sources', data, asUser)
+      const flagged = await create('sources', { ...data, needsReview: true }, asUser)
 
       expect(byAgent.needsReview).toBe(true)
       expect(byUser.needsReview).toBe(false)
@@ -382,7 +387,7 @@ describe('archive', () => {
 
   describe('trashed documents', () => {
     const trashed = {
-      entries: { title: `trashed ${tag}`, kind: 'diary', body: 'body' },
+      entries: { title: `trashed ${tag}`, kind: 'diary', body: richBody('body') },
       'creative-seeds': { workingQuestion: `trashed ${tag}`, seedType: 'arc' },
     } as const
 
@@ -416,12 +421,16 @@ describe('archive', () => {
     const mention = (entry: number, claim: number) =>
       payload.create({
         collection: 'mentions',
-        data: { verbatimExcerpt: `quote ${tag}`, entry, claim, voiceType: 'work' },
+        data: { verbatimExcerpt: `quote ${tag}`, entry, claim, voiceType: 'source' },
         overrideAccess: true,
       })
 
     it('removes the mentions and connections of a permanently deleted claim', async () => {
-      const entry = await make('entries', { title: `delete ${tag}`, kind: 'diary', body: 'body' })
+      const entry = await make('entries', {
+        title: `delete ${tag}`,
+        kind: 'diary',
+        body: richBody('body'),
+      })
       const other = await make('claims', { kind: 'claim', language: 'en', statement: `o ${tag}` })
       const claim = await payload.create({
         collection: 'claims',
@@ -448,7 +457,7 @@ describe('archive', () => {
       const claim = await make('claims', { kind: 'claim', language: 'en', statement: `k ${tag}` })
       const entry = await payload.create({
         collection: 'entries',
-        data: { title: `gone ${tag}`, kind: 'diary', body: 'body' },
+        data: { title: `gone ${tag}`, kind: 'diary', body: richBody('body') },
         overrideAccess: true,
       })
       const mentioned = await mention(entry.id, claim.id)
@@ -470,26 +479,26 @@ describe('archive', () => {
     const ids: Record<string, number> = {}
 
     beforeAll(async () => {
-      const work = await make('works', { title: `work ${tag}`, type: 'book' })
+      const source = await make('sources', { title: `source ${tag}`, kind: 'book' })
       const person = await make('people', { name: `person ${tag}` })
       const entry = await make('entries', {
         title: `entry ${tag}`,
         kind: 'diary',
-        body: 'body',
+        body: richBody('body'),
         subjects: [
-          { relationTo: 'works', value: work.id },
+          { relationTo: 'sources', value: source.id },
           { relationTo: 'people', value: person.id },
         ],
       })
-      const source = await make('claims', { kind: 'claim', language: 'en', statement: `s ${tag}` })
+      const from = await make('claims', { kind: 'claim', language: 'en', statement: `s ${tag}` })
       const target = await make('claims', { kind: 'claim', language: 'en', statement: `t ${tag}` })
       const mention = await make('mentions', {
         verbatimExcerpt: `quote ${tag}`,
         entry: entry.id,
-        claim: source.id,
+        claim: from.id,
         voiceType: 'external-person',
         person: person.id,
-        work: work.id,
+        source: source.id,
       })
       const lifeEvent = await make('life-events', {
         title: `event ${tag}`,
@@ -497,15 +506,15 @@ describe('archive', () => {
         people: [person.id],
       })
       const connection = await make('connections', {
-        sourceClaim: source.id,
+        sourceClaim: from.id,
         type: 'supports',
         targetClaim: target.id,
       })
       Object.assign(ids, {
-        work: work.id,
+        source: source.id,
         person: person.id,
         entry: entry.id,
-        source: source.id,
+        from: from.id,
         target: target.id,
         mention: mention.id,
         lifeEvent: lifeEvent.id,
@@ -525,16 +534,16 @@ describe('archive', () => {
       expect(joinIds(entry.lifeEvents)).toEqual([ids.lifeEvent])
     })
 
-    it('fills the work backlinks', async () => {
-      const work = await payload.findByID({
-        collection: 'works',
-        id: ids.work ?? 0,
+    it('fills the source backlinks', async () => {
+      const source = await payload.findByID({
+        collection: 'sources',
+        id: ids.source ?? 0,
         depth: 0,
         overrideAccess: true,
       })
 
-      expect(joinIds(work.mentions)).toEqual([ids.mention])
-      expect(joinIds(work.entries)).toEqual([ids.entry])
+      expect(joinIds(source.mentions)).toEqual([ids.mention])
+      expect(joinIds(source.entries)).toEqual([ids.entry])
     })
 
     it('fills the person backlinks', async () => {
@@ -553,7 +562,7 @@ describe('archive', () => {
     it('fills the claim backlinks', async () => {
       const source = await payload.findByID({
         collection: 'claims',
-        id: ids.source ?? 0,
+        id: ids.from ?? 0,
         depth: 0,
         overrideAccess: true,
       })
@@ -568,6 +577,199 @@ describe('archive', () => {
       expect(joinIds(source.outgoingConnections)).toEqual([ids.connection])
       expect(joinIds(source.incomingConnections)).toEqual([])
       expect(joinIds(target.incomingConnections)).toEqual([ids.connection])
+    })
+  })
+
+  describe('entry body', () => {
+    const text = (value: string, format = 0) => ({
+      type: 'text',
+      version: 1,
+      text: value,
+      format,
+      style: '',
+      mode: 'normal',
+      detail: 0,
+    })
+    const block = (type: string, children: unknown[], extra: Record<string, unknown> = {}) => ({
+      type,
+      version: 1,
+      direction: null,
+      format: '',
+      indent: 0,
+      children,
+      ...extra,
+    })
+    const lexical = (...children: unknown[]) => ({ root: block('root', children) }) as never
+    const read = (id: number) =>
+      payload.findByID({ collection: 'entries', id, overrideAccess: true })
+    const base = { title: `body ${tag}`, kind: 'diary' } as const
+
+    it('derives bodyText and a fingerprint that ignore bold, links and heading size', async () => {
+      const plain = await make('entries', {
+        ...base,
+        body: lexical(
+          block('heading', [text('عنوان فرعي')], { tag: 'h2' }),
+          block('paragraph', [text('نص عادي')]),
+        ),
+      })
+      const styled = await make('entries', {
+        ...base,
+        body: lexical(
+          block('heading', [text('عنوان فرعي', 1)], { tag: 'h3' }),
+          block('paragraph', [
+            block('link', [text('نص', 2)], { fields: { url: 'https://example.com' } }),
+            text(' عادي'),
+          ]),
+        ),
+      })
+      const quoted = await make('entries', {
+        ...base,
+        body: lexical(
+          block('heading', [text('عنوان فرعي')], { tag: 'h2' }),
+          block('quote', [text('نص عادي')]),
+        ),
+      })
+
+      const [a, b, c] = await Promise.all([read(plain.id), read(styled.id), read(quoted.id)])
+      expect(a.bodyText).toBe('## عنوان فرعي\nنص عادي')
+      expect(b.bodyText).toBe(a.bodyText)
+      expect(b.processing?.contentFingerprint).toBe(a.processing?.contentFingerprint)
+      expect(c.bodyText).toBe('## عنوان فرعي\n> نص عادي')
+      expect(c.processing?.contentFingerprint).not.toBe(a.processing?.contentFingerprint)
+    })
+
+    it('overwrites a submitted bodyText and follows body changes only', async () => {
+      const entry = await make('entries', {
+        ...base,
+        body: richBody('first'),
+        bodyText: 'forged',
+      })
+      expect((await read(entry.id)).bodyText).toBe('first')
+
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: { title: `renamed ${tag}` },
+        overrideAccess: true,
+      })
+      expect((await read(entry.id)).bodyText).toBe('first')
+
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: { body: richBody('second') },
+        overrideAccess: true,
+      })
+      expect((await read(entry.id)).bodyText).toBe('second')
+    })
+
+    it.each([
+      ['whitespace-only', lexical(block('paragraph', [text('   ')]), block('paragraph', []))],
+      ['not Lexical', 'plain string'],
+    ])('rejects a %s body', async (_label, body) => {
+      const error = await payload
+        .create({
+          collection: 'entries',
+          data: { ...base, body } as never,
+          overrideAccess: true,
+        })
+        .catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(ValidationError)
+      expect((error as ValidationError).data.errors[0]?.path).toBe('body')
+    })
+
+    it('stores a body past the 40,000 character text default', async () => {
+      const long = 'ا'.repeat(45_000)
+      const entry = await make('entries', { ...base, body: richBody(long) })
+
+      expect((await read(entry.id)).bodyText).toHaveLength(45_000)
+    })
+
+    it('files a URL note with its written date', async () => {
+      const entry = await make('entries', {
+        ...base,
+        kind: 'note',
+        body: richBody('highlight'),
+        sourceUrl: 'https://example.com/post',
+        writtenAt: '2024-03-01T00:00:00.000Z',
+      })
+      const stored = await read(entry.id)
+
+      expect(stored).toMatchObject({
+        kind: 'note',
+        sourceUrl: 'https://example.com/post',
+        writtenAt: '2024-03-01T00:00:00.000Z',
+      })
+    })
+
+    it('finds an entry by a word of its bodyText in Arabic and English', async () => {
+      const entry = await make('entries', {
+        ...base,
+        title: `search ${tag}`,
+        body: richBody('كلمة نادرة وسط النص with rareenglishword inside'),
+      })
+      const search = async (like: string) =>
+        (
+          await payload.find({
+            collection: 'entries',
+            where: { or: [{ title: { like } }, { bodyText: { like } }] },
+            user: asUser,
+            overrideAccess: false,
+            depth: 0,
+          })
+        ).docs.map((doc) => doc.id)
+
+      expect(await search('نادرة')).toContain(entry.id)
+      expect(await search('rareenglishword')).toContain(entry.id)
+    })
+  })
+
+  describe('life profile chapters', () => {
+    const save = (chapters: unknown[]) =>
+      payload.updateGlobal({
+        slug: 'archive-profile',
+        data: { chapters } as never,
+        overrideAccess: true,
+      })
+
+    afterAll(async () => {
+      await save([])
+    })
+
+    it('stores chapters, an ongoing chapter and a same-day chapter', async () => {
+      const profile = await save([
+        {
+          label: 'الطفولة',
+          startDate: '1990-01-01T00:00:00.000Z',
+          endDate: '2000-01-01T00:00:00.000Z',
+        },
+        {
+          label: 'Same day',
+          startDate: '2001-05-05T08:00:00.000Z',
+          endDate: '2001-05-05T00:00:00.000Z',
+        },
+        { label: 'Now', startDate: '2020-01-01T00:00:00.000Z' },
+      ])
+
+      expect(profile.chapters?.map((chapter) => chapter.label)).toEqual([
+        'الطفولة',
+        'Same day',
+        'Now',
+      ])
+    })
+
+    it('rejects a chapter that ends before it starts', async () => {
+      const error = await save([
+        {
+          label: 'Backwards',
+          startDate: '2000-01-02T00:00:00.000Z',
+          endDate: '2000-01-01T00:00:00.000Z',
+        },
+      ]).catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(ValidationError)
+      expect((error as ValidationError).data.errors[0]?.path).toBe('chapters.0.endDate')
     })
   })
 

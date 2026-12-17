@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-const textFields = ['title', 'kind', 'body', 'language'] as const
+const textFields = ['title', 'kind', 'bodyText', 'language'] as const
 const trailingFields = ['datePrecision', 'sourceUrl'] as const
 
 type FingerprintField = (typeof textFields)[number] | (typeof trailingFields)[number] | 'occurredAt'
