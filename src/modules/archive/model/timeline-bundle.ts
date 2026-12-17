@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 import { datePrecisions, entryKinds, languages, messageDirections } from './archive-options'
 import { nameKey } from './obsidian-links'
-import { normalizeEntryText } from './entry-text'
 import { prepareObsidianMarkdown } from './obsidian-markdown'
 import {
   mergeWarnings,
@@ -159,7 +158,7 @@ const counterpartName = ({ correspondence }: Message) =>
 const messageDraft = ({ correspondence, writtenAt, bodyMarkdown, importRef }: Message) => {
   const base = {
     sentAt: new Date(writtenAt ?? 0).toISOString(),
-    body: normalizeEntryText(bodyMarkdown),
+    body: bodyMarkdown,
     externalId: importRef,
   }
   return correspondence.direction === 'inbound'

@@ -28,6 +28,8 @@ import {
   mergeEntrySubjects,
   positiveRelationId,
   privateUploadId,
+  privateUploads,
+  pruneUploads,
   rewriteLinks,
   type SubjectValue,
 } from '../model/entry-links'
@@ -58,25 +60,11 @@ export const requireLiveEntries: FieldHook = async ({ value, previousValue, req 
   return value
 }
 
-type BodyNode = { children?: BodyNode[]; type: string; value?: unknown; relationTo?: string }
-
-const privateUpload = (node: BodyNode) =>
-  node.type === 'upload' && node.relationTo === 'private-media'
-
-const uploads: (node: BodyNode) => BodyNode[] = (node) =>
-  privateUpload(node) ? [node] : (node.children ?? []).flatMap(uploads)
-
-const pruneUploads = (node: BodyNode, missing: Set<BodyNode>) => {
-  if (!node.children) return
-  node.children = node.children.filter((child) => !missing.has(child))
-  for (const child of node.children) pruneUploads(child, missing)
-}
-
 /** Keep missing files out of the editor at both scalar and populated read depths. */
 export const omitDeletedUploads: CollectionAfterReadHook = async ({ doc, req }) => {
   const root = doc.body?.root
   if (!root) return doc
-  const nodes = uploads(root)
+  const nodes = privateUploads(root)
   if (!nodes.length) return doc
   const ids = nodes.map(privateUploadId).filter((id) => id !== undefined)
   const existing = ids.length ? await findByIds(req, 'private-media', ids, {}) : []
@@ -116,11 +104,15 @@ export const shareSenderNames = (req: PayloadRequest) =>
 
 /** Order entry and citation writes before Payload reads omitted fields or removes Admin edit locks. */
 export const lockEntryLinks: CollectionBeforeOperationHook = async ({
+  args,
   collection,
   operation,
   req,
 }) => {
-  if (operation === 'delete' || (collection.slug === 'people' && operation === 'update')) {
+  if (collection.slug === 'entries' && operation === 'update' && args.trash) {
+    await lockSenderNames(req)
+    req.context.restoringMessages = new Set<string>()
+  } else if (operation === 'delete' || (collection.slug === 'people' && operation === 'update')) {
     await lockSenderNames(req)
   } else if (
     (collection.slug === 'entries' || collection.slug === 'life-events') &&

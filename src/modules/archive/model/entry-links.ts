@@ -34,6 +34,20 @@ export const privateUploadId = (node: { relationTo?: string; value?: unknown }) 
 
 const childrenOf = (node: Node) => (Array.isArray(node.children) ? node.children : [])
 
+type BodyNode = { children?: BodyNode[]; type: string; value?: unknown; relationTo?: string }
+
+const privateUpload = (node: BodyNode) =>
+  node.type === 'upload' && node.relationTo === 'private-media'
+
+export const privateUploads: (node: BodyNode) => BodyNode[] = (node) =>
+  privateUpload(node) ? [node] : (node.children ?? []).flatMap(privateUploads)
+
+export const pruneUploads = (node: BodyNode, missing: Set<BodyNode>) => {
+  if (!node.children) return
+  node.children = node.children.filter((child) => !missing.has(child))
+  for (const child of node.children) pruneUploads(child, missing)
+}
+
 const walk = (node: unknown, visit: (link: Node) => void) => {
   if (!isNode(node)) return
   if (node.type === 'link') visit(node)

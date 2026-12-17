@@ -464,6 +464,26 @@ describe('archive importers', () => {
   })
 
   it('applies the timeline bundle as threads with life events that cite them', async () => {
+    await expect(timeline(false)).rejects.toThrow('message content')
+    const sender = (await taggedPeople()).find((person) => person.name === linaName)!
+    await payload.update({
+      collection: 'entries',
+      id: (await entryByRef(letterRef)).id,
+      overrideAccess: true,
+      data: {
+        correspondence: {
+          messages: [
+            {
+              direction: 'inbound',
+              from: sender.id,
+              sentAt: '1902-03-04T08:30:00.000Z',
+              body: `سطر أول ${letterRef}\nسطر ثان\nhttps://example.com/letter`,
+              externalId: letterRef,
+            },
+          ],
+        },
+      },
+    })
     const dry = await timeline(false)
     expect(dry.entries).toMatchObject({ create: 3, byKind: { correspondence: 2, diary: 1 } })
     expect(dry.lifeEvents).toEqual({ ...zero, create: 2 })

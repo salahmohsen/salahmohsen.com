@@ -41,12 +41,17 @@ const tokenize = (text: string) =>
     ...text
       .normalize('NFKC')
       .replace(invisibleMarks, '')
-      .matchAll(/[\p{L}\p{M}\p{N}]+/gu),
-  ].map(([surface]) => ({
-    key: normalizeDigits(foldAlef(stripArabicMarks(surface))).toLowerCase(),
-    folded: normalizeArabicSearch(surface),
-    capitalized: /^\p{Lu}/u.test(surface),
-  }))
+      .matchAll(/([\p{L}\p{M}\p{N}]+)([^\p{L}\p{M}\p{N}]*)/gu),
+  ].map(([, word, gap]) => {
+    const surface = word!
+    return {
+      key: normalizeDigits(foldAlef(stripArabicMarks(surface))).toLowerCase(),
+      folded: normalizeArabicSearch(surface),
+      capitalized: /^\p{Lu}/u.test(surface),
+      terminal: /[\p{Sentence_Terminal}…\r\n\u2028\u2029]/u.test(gap!),
+      initial: /^\p{L}$/u.test(surface) && /^\.[\p{Zs}\t]*$/u.test(gap!),
+    }
+  })
 
 type Token = ReturnType<typeof tokenize>[number]
 
@@ -101,9 +106,11 @@ const buildForms = (people: MatcherPerson[]) => {
 }
 
 const startsWithKeys = (tokens: Token[], at: number, form: Form, first: string) =>
-  form.tokenList.every(
-    ({ key }, offset) => (offset === 0 ? first : tokens[at + offset]?.key) === key,
-  )
+  form.tokenList.every(({ key, initial }, offset) => {
+    const token = tokens[at + offset]
+    if (!token || (offset === 0 ? first : token.key) !== key) return false
+    return offset === form.tokens - 1 || !token.terminal || (initial && token.initial)
+  })
 
 /**
  * Matcher over people's names and aliases for plain text, built to prefer a miss over a wrong person.
@@ -139,7 +146,7 @@ export const buildPeopleMatcher = (people: MatcherPerson[]) => {
     })
     return [...direct, ...clitic].sort((a, b) => b.tokens - a.tokens)
   }
-  const matchSegment = (text: string) => {
+  const matchText = (text: string) => {
     const tokens = tokenize(text)
     const hits: MatchHit[] = []
     for (let at = 0; at < tokens.length;) {
@@ -168,7 +175,6 @@ export const buildPeopleMatcher = (people: MatcherPerson[]) => {
       script,
       ...(excluded ? { excluded } : {}),
     })),
-    matchText: (text: string) =>
-      text.split(/[\p{Sentence_Terminal}…\r\n\u2028\u2029]+/u).flatMap(matchSegment),
+    matchText,
   } satisfies PeopleMatcher
 }

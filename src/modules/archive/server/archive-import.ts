@@ -36,6 +36,7 @@ const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
     entries: () =>
       syncEntries(context, plan.entries, {
         convert: entryBodyConverter(context.payload),
+        predecessors: retirement.stored,
         matcher,
         audit,
         ids,

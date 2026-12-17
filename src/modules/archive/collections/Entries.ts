@@ -23,7 +23,7 @@ import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
 import { entryKinds, languages } from '../model/archive-options'
 import { hasEntryTextContent } from '../model/entry-text'
-import { correspondenceField, isCorrespondence } from './entry-correspondence'
+import { correspondenceField, guardMessageRestore, isCorrespondence } from './entry-correspondence'
 import {
   entryBeforeChange,
   lockEntryLinks,
@@ -70,7 +70,7 @@ export const Entries = {
     ],
     afterDelete: [unlinkFromEntries('entries')],
     beforeOperation: [lockEntryLinks],
-    beforeChange: [entryBeforeChange],
+    beforeChange: [guardMessageRestore, entryBeforeChange],
     beforeDelete: [
       async ({ id, req }) => {
         await req.payload.delete({

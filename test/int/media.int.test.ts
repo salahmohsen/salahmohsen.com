@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
+import { timelineBundleSchema, timelinePlan } from '@/modules/archive/model/timeline-bundle'
+import { runImport } from '@/modules/archive/server/archive-import'
 
 const password = randomUUID()
 const email = `media-${randomUUID()}@example.com`
@@ -142,6 +144,69 @@ describe('media storage', () => {
       },
     })
   }
+
+  it.each(['root', 'nested'])(
+    'protects a %s private upload during preview and apply',
+    async (position) => {
+      const tag = `diary-${randomUUID()}`
+      const file = await createPrivate(Buffer.from('private'), 'text/plain', 'keep.txt')
+      const entry = {
+        title: 'Synthetic diary',
+        importRef: tag,
+        kind: 'diary',
+        language: 'en',
+        bodyMarkdown: 'Original',
+        datePrecision: 'exact',
+        occurredAt: '1901-01-01',
+        writtenAt: null,
+        subjectPeopleNames: [],
+        correspondence: null,
+      }
+      const plan = (entries: (typeof entry)[]) =>
+        timelinePlan(
+          timelineBundleSchema.parse({
+            version: 1,
+            generatedAt: '1901-01-01T00:00:00Z',
+            entries,
+            chapters: [],
+            lifeEvents: [],
+          }),
+        )
+      const where = { 'processing.importRef': { contains: tag } }
+      const options = { collection: 'entries', overrideAccess: true, depth: 0 } as const
+      const read = async () => (await payload.find({ ...options, where, trash: true })).docs
+      try {
+        await runImport(payload, plan([entry]), true)
+        const [original] = await read()
+        const root = original!.body!.root
+        const upload = {
+          type: 'upload',
+          version: 3,
+          relationTo: 'private-media',
+          value: file.id,
+          fields: {},
+        }
+        const node =
+          position === 'root' ? upload : { type: 'quote', version: 1, children: [upload] }
+        await payload.update({
+          ...options,
+          id: original!.id,
+          data: {
+            body: { root: { ...root, children: [...root.children, node] } } as never,
+          },
+        })
+        const before = await read()
+        expect(JSON.stringify(before[0]!.body)).toContain('private-media')
+        const next = plan([{ ...entry, importRef: tag + '-new' }, entry])
+        for (const apply of [false, true]) {
+          await expect(runImport(payload, next, apply)).rejects.toThrow('private upload')
+          expect(await read()).toEqual(before)
+        }
+      } finally {
+        await payload.delete({ ...options, where, trash: true })
+      }
+    },
+  )
 
   it('limits the entry picker, paste and drop to private uploads and rejects public nodes', async () => {
     const field = payload.collections.entries.config.flattenedFields.find(

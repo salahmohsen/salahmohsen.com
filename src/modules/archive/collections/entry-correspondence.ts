@@ -1,9 +1,40 @@
-import type { Field } from 'payload'
+import { sql } from '@payloadcms/db-postgres'
+import { APIError, type CollectionBeforeChangeHook, type Field } from 'payload'
 
 import { isAdminUserField } from '@/core/server/access'
+import type { Entry } from '@/payload-types'
 
 import { correspondenceChannels, messageDirections } from '../model/archive-options'
 import { bidi, requiredTrimmed } from './fields'
+import { txRows } from './mcp/db'
+
+const messageIds = (entry: Partial<Entry>) =>
+  (entry.correspondence?.messages ?? [])
+    .map(({ externalId }) => externalId)
+    .filter((value): value is string => typeof value === 'string' && value !== '')
+
+/** A restore may not bring a transferred message back alongside its current owner. */
+export const guardMessageRestore: CollectionBeforeChangeHook<Entry> = async ({
+  req,
+  originalDoc,
+  data,
+}) => {
+  if (!originalDoc?.deletedAt || !('deletedAt' in data) || data.deletedAt) return
+  const ids = [...new Set([...messageIds(originalDoc), ...messageIds(data)])]
+  if (!ids.length) return
+  const { rows } = await txRows(
+    req,
+    sql`
+    SELECT 1 FROM entries_correspondence_messages m JOIN entries e ON e.id = m._parent_id
+    WHERE e.deleted_at IS NULL AND e.id <> ${originalDoc.id} AND m.external_id IN ${ids} LIMIT 1`,
+  )
+  // WARNING: Payload processes a bulk restore in parallel on one transaction.
+  const restoring = req.context.restoringMessages as Set<string>
+  if (rows.length || ids.some((value) => restoring.has(value))) {
+    throw new APIError('Another live thread already owns a message in this entry.', 409)
+  }
+  for (const value of ids) restoring.add(value)
+}
 
 export const isCorrespondence = (data: { kind?: unknown } | undefined) =>
   data?.kind === 'correspondence'

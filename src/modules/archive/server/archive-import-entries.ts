@@ -3,13 +3,18 @@ import { getDataLoader } from 'payload'
 import type { Entry } from '@/payload-types'
 import { inSequence } from '@/shared/lib/in-sequence'
 
-import { mergeEntrySubjects, relationId, type SubjectValue } from '../model/entry-links'
+import {
+  mergeEntrySubjects,
+  privateUploads,
+  relationId,
+  type SubjectValue,
+} from '../model/entry-links'
 import { extractEntryText, hasEntryTextContent } from '../model/entry-text'
 import {
   addWarning,
   ImportInputError,
+  ImportStateError,
   type EntryDraft,
-  type MarkdownBlock,
   type Warnings,
 } from '../model/import-plan'
 import type { MatchHit, PeopleMatcher } from '../model/people-matcher'
@@ -25,16 +30,14 @@ import {
   type SyncCounts,
 } from './archive-import-context'
 import { entriesForDrafts } from './archive-import-entry-identity'
+import { correspondenceKey, storedThread, type MessageState } from './archive-import-messages'
 
 type Ref = number | string
-type Thread = Extract<EntryDraft, { kind: 'correspondence' }>['correspondence']
 
 /** What entries read from earlier steps and hand to later ones. */
-export type EntrySyncState = {
-  convert: (blocks: MarkdownBlock[]) => unknown
+export type EntrySyncState = MessageState & {
   matcher: PeopleMatcher
   audit: AliasAudit
-  ids: SubjectIds
   entryIds: Map<string, Ref>
   peopleByRef: Map<string, Ref[]>
   warnings: Warnings
@@ -57,52 +60,8 @@ type Planned = {
 
 const noThread = { channel: null, threadRef: null, messages: [] }
 
-const text = (value: string | null | undefined) => (value === '' ? null : (value ?? null))
-
 const subjectKeys = (subjects: Array<{ relationTo: string; value: unknown }> | null | undefined) =>
   (subjects ?? []).map((subject) => `${subject.relationTo}:${relationId(subject.value)}`)
-
-const relationKey = (value: unknown) => {
-  const id = relationId(value)
-  return id === undefined ? null : String(id)
-}
-
-type ThreadLike = {
-  channel?: string | null
-  threadRef?: string | null
-  messages?: Array<{
-    direction?: string | null
-    from?: unknown
-    sentAt?: string | null
-    body?: string | null
-    externalId?: string | null
-  }>
-} | null
-
-const correspondenceKey = (thread: ThreadLike | undefined) =>
-  JSON.stringify([
-    thread?.channel ?? null,
-    text(thread?.threadRef),
-    (thread?.messages ?? []).map((message) => [
-      message.direction ?? null,
-      relationKey(message.from),
-      instantOf(message.sentAt),
-      message.body ?? '',
-      text(message.externalId),
-    ]),
-  ])
-
-const storedThread = ({ channel, threadRef, messages }: Thread, ids: SubjectIds) => ({
-  channel,
-  threadRef,
-  messages: messages.map(({ direction, fromKey, sentAt, body, externalId }) => ({
-    direction,
-    sentAt,
-    body,
-    externalId,
-    from: fromKey === null ? null : ids.get(`people:${fromKey}`),
-  })),
-})
 
 const resolveSubjects = (draft: EntryDraft, ids: SubjectIds, warnings: Warnings) => {
   const resolved = draft.subjects.map((subject) => ({
@@ -154,7 +113,11 @@ const desired = (item: Planned, stored: Entry | undefined, state: EntrySyncState
       draft.importRef,
       people.map(({ value }) => value),
     )
-    return { ...common, body: null, correspondence: storedThread(draft.correspondence, state.ids) }
+    return {
+      ...common,
+      body: null,
+      correspondence: storedThread(draft.correspondence, stored, state),
+    }
   }
   const resolveId = (target: Parameters<Parameters<typeof draftBody>[2]>[0]) => {
     const id =
@@ -280,6 +243,9 @@ export const syncEntries = async (
     if (!changed(existing, draft, wanted)) {
       result.unchanged++
       return
+    }
+    if (existing.body?.root && privateUploads(existing.body.root).length) {
+      throw new ImportStateError('import would replace a body containing a private upload')
     }
     await update(context, id, toData(wanted))
     result.update++

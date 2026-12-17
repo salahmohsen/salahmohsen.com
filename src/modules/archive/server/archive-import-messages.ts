@@ -1,7 +1,128 @@
 import type { Entry } from '@/payload-types'
 
-import { ImportStateError } from '../model/import-plan'
-import { findAll, type ImportContext } from './archive-import-context'
+import { relationId } from '../model/entry-links'
+import { extractEntryText, normalizeEntryText } from '../model/entry-text'
+import {
+  ImportInputError,
+  ImportStateError,
+  type EntryDraft,
+  type MarkdownBlock,
+} from '../model/import-plan'
+import { prepareObsidianMarkdown, renderObsidianLinks } from '../model/obsidian-markdown'
+import type { SubjectIds } from './archive-import-actors'
+import { bodyKey } from './archive-import-body'
+import { callOptions, findAll, instantOf, type ImportContext } from './archive-import-context'
+
+type Thread = Extract<EntryDraft, { kind: 'correspondence' }>['correspondence']
+
+export type MessageState = {
+  predecessors: Map<string, Entry>
+  convert: (blocks: MarkdownBlock[]) => unknown
+  ids: SubjectIds
+}
+
+const text = (value: string | null | undefined) => (value === '' ? null : (value ?? null))
+
+const relationKey = (value: unknown) => {
+  const id = relationId(value)
+  return id === undefined ? null : String(id)
+}
+
+type MessageLike = {
+  direction?: string | null
+  from?: unknown
+  sentAt?: string | null
+  body?: string | null
+  externalId?: string | null
+}
+
+type ThreadLike = {
+  channel?: string | null
+  threadRef?: string | null
+  messages?: MessageLike[]
+} | null
+
+const messageKey = (message: MessageLike) =>
+  JSON.stringify([
+    message.direction ?? null,
+    relationKey(message.from),
+    instantOf(message.sentAt),
+    message.body,
+    text(message.externalId),
+  ])
+
+export const correspondenceKey = (thread: ThreadLike | undefined) =>
+  JSON.stringify([
+    thread?.channel ?? null,
+    text(thread?.threadRef),
+    (thread?.messages ?? []).map(messageKey),
+  ])
+
+const verifyLegacyMessage = (row: Entry, wanted: MessageLike, legacy: unknown) => {
+  const original = row.correspondence!.messages[0]!
+  if (
+    messageKey(original) !== messageKey({ ...wanted, body: extractEntryText(legacy) }) ||
+    (row.body && bodyKey(row.body) !== bodyKey(legacy))
+  ) {
+    throw new ImportStateError('legacy message content differs from the bundle')
+  }
+}
+
+/** Compare the current thread to Markdown and the predecessor to the original Lexical conversion. */
+export const storedThread = (
+  { channel, threadRef, messages }: Thread,
+  stored: Entry | undefined,
+  state: MessageState,
+) => {
+  const current = new Map(
+    stored?.correspondence?.messages.map((message) => [message.externalId, message]),
+  )
+  return {
+    channel,
+    threadRef,
+    messages: messages.map(({ direction, fromKey, sentAt, body, externalId }) => {
+      const from = fromKey === null ? null : state.ids.get(`people:${fromKey}`)
+      if (fromKey !== null && !from)
+        throw new ImportInputError('message sender does not resolve to one person')
+      const wanted = { direction, from, sentAt, externalId, body: normalizeEntryText(body) }
+      const previous = current.get(externalId)
+      if (previous && messageKey(previous) !== messageKey(wanted)) {
+        throw new ImportStateError('stored message content differs from the bundle')
+      }
+      const predecessor = state.predecessors.get(externalId)
+      if (predecessor) {
+        const legacy = state.convert(prepareObsidianMarkdown(body, renderObsidianLinks).blocks)
+        verifyLegacyMessage(predecessor, wanted, legacy)
+      }
+      return wanted
+    }),
+  }
+}
+
+/** A metadata save can clear the migrated rich body before retirement. Only recover the link evidence, never the current message. */
+export const legacyBodies = async (context: ImportContext, stored: Map<string, Entry>) => {
+  const missing = [...stored.values()].filter((row) => !row.body && !row.deletedAt)
+  if (!missing.length) return stored
+  const { docs } = await context.payload.findVersions({
+    collection: 'entries',
+    where: {
+      parent: { in: missing.map(({ id }) => id) },
+      'version.kind': { equals: 'correspondence' },
+      'version.body': { exists: true },
+    },
+    sort: '-id',
+    pagination: false,
+    ...callOptions(context),
+  })
+  const result = new Map(stored)
+  for (const { parent, version } of docs) {
+    const ref = version.processing?.importRef
+    const row = ref && result.get(ref)
+    if (ref && row && row.id === relationId(parent) && !row.body)
+      result.set(ref, { ...row, body: version.body })
+  }
+  return result
+}
 
 const checkOwner = (row: Entry, threads: Map<string, string>, destinations: Set<string>) => {
   const ref = row.processing?.importRef

@@ -25,7 +25,7 @@ import {
   type SyncCounts,
 } from './archive-import-context'
 import { entriesByRef } from './archive-import-entry-identity'
-import { checkStoredMessages } from './archive-import-messages'
+import { checkStoredMessages, legacyBodies } from './archive-import-messages'
 
 type Ref = number | string
 
@@ -144,19 +144,19 @@ export const planRetirement = async (context: ImportContext, plan: ImportPlanInp
     targets.set(row.id, replacementFor(row, ref, threads.get(ref)))
   }
   if (targets.size) await checkIncomingLinks(context, targets, plan.lifeEvents)
-  return { rows, targets, destinations }
+  return { stored: await legacyBodies(context, stored), targets, destinations }
 }
 
 /** Trash only single-message predecessors after all replacement threads and citations have synced. */
 export const retireEntries = async (
   context: ImportContext,
-  { rows, destinations }: Awaited<ReturnType<typeof planRetirement>>,
+  { stored, destinations }: Awaited<ReturnType<typeof planRetirement>>,
   entryIds: Map<string, Ref>,
 ) => {
   for (const ref of destinations) {
     if (!entryIds.has(ref)) throw new ImportStateError('replacement thread was not stored')
   }
-  const live = rows.filter((row) => !row.deletedAt)
+  const live = [...stored.values()].filter((row) => !row.deletedAt)
   if (context.apply) {
     await inSequence(live, (row) =>
       context.payload.update({
@@ -167,7 +167,7 @@ export const retireEntries = async (
       }),
     )
   }
-  return { retired: live.length, alreadyRetired: rows.length - live.length }
+  return { retired: live.length, alreadyRetired: stored.size - live.length }
 }
 
 const entryIdsOf = (draft: LifeEventDraft, entryIds: Map<string, number | string>) =>

@@ -137,6 +137,175 @@ describe('legacy correspondence retirement', () => {
     await refuses('legacy correspondence')
   })
 
+  const correctMessage = async (id: number, change: Record<string, unknown>) => {
+    const entry = (await entries()).find((row) => row.id === id)!
+    const message = entry.correspondence!.messages[0]!
+    await payload.update({
+      collection: 'entries',
+      id,
+      ...options,
+      data: { correspondence: { messages: [{ ...message, ...change }] } },
+    })
+  }
+
+  it.each(['body', 'line breaks', 'time', 'direction', 'sender'])(
+    'protects a corrected legacy %s and its citation',
+    async (field) => {
+      const name = `Sender ${field} ${archive.tag}`
+      const sender = await archive.make('people', { name })
+      const other = await archive.make('people', { name: `Other ${archive.tag}` })
+      const letter = {
+        ...first,
+        bodyMarkdown: 'First\n\nLast',
+        correspondence: { ...first.correspondence, direction: 'inbound', sender: name },
+      }
+      const predecessor = await seed({ ...letter, bodyMarkdown: 'First\nLast' })
+      const changes: Record<string, object> = {
+        body: { body: 'Correction' },
+        'line breaks': { body: 'First\n\n\nLast' },
+        time: { sentAt: day + 'T12:01:00.000Z' },
+        direction: { direction: 'outbound', from: null },
+        sender: { from: other.id },
+      }
+      await correctMessage(predecessor.id, {
+        direction: 'inbound',
+        from: sender.id,
+        ...changes[field],
+      })
+      const event = await payload.create({
+        collection: 'life-events',
+        ...options,
+        data: { title: 'Before', importRef: events[0]!.importRef, sourceEntries: [predecessor.id] },
+      })
+      await refuses('message content', bundlePlan([letter], [events[0]!]))
+      expect(
+        (await payload.findByID({ collection: 'life-events', id: event.id, ...options }))
+          .sourceEntries,
+      ).toEqual([predecessor.id])
+    },
+  )
+
+  it('checks the retained legacy link destination and accepts the exact previous conversion', async () => {
+    const predecessor = await seed({ ...first, bodyMarkdown: 'First\nsite' })
+    const body = plainTextToLexical('First\nsite')
+    const paragraph = body.root.children[1]!
+    const link = {
+      type: 'link',
+      version: 1,
+      format: '',
+      indent: 0,
+      direction: null,
+      children: paragraph.children,
+      fields: { linkType: 'custom', newTab: false, url: 'https://example.test/one' },
+    }
+    const rich = {
+      root: { ...body.root, children: [body.root.children[0], { ...paragraph, children: [link] }] },
+    }
+    await payload.db.pool.query('UPDATE entries SET body = $1 WHERE id = $2', [
+      rich,
+      predecessor.id,
+    ])
+    const input = (path: string) =>
+      bundlePlan([{ ...first, bodyMarkdown: `First\n\n[site](https://example.test/${path})` }])
+    await refuses('message content', input('two'))
+    await payload.db.pool.query('UPDATE _entries_v SET version_body = $1 WHERE parent_id = $2', [
+      rich,
+      predecessor.id,
+    ])
+    const saved = await payload.update({
+      collection: 'entries',
+      id: predecessor.id,
+      data: { needsReview: true },
+      ...options,
+    })
+    expect(saved.body ?? null).toBeNull()
+    await refuses('message content', input('two'))
+    expect((await runImport(payload, input('one'), false)).retiredEntries.retired).toBe(1)
+    expect((await runImport(payload, input('one'), true)).retiredEntries.retired).toBe(1)
+    expect((await runImport(payload, input('one'), true)).entries.unchanged).toBe(1)
+    await refuses('message content', input('two'))
+  })
+
+  const restore = (id: number) =>
+    payload.update({
+      collection: 'entries',
+      id,
+      data: { deletedAt: null },
+      trash: true,
+      ...options,
+    })
+
+  it('protects a correction to the replacement after the predecessor is retired', async () => {
+    await seed(first)
+    const input = bundlePlan([first])
+    await runImport(payload, input, true)
+    const thread = (await entries()).find((row) => !row.deletedAt)!
+    await correctMessage(thread.id, { body: 'Corrected after retirement' })
+    await refuses('message content', input)
+  })
+
+  it('allows a restore beside a live thread with a different message', async () => {
+    const predecessor = await seed(first)
+    await archive.trash(predecessor.id)
+    await runImport(payload, bundlePlan([letters[1]!]), true)
+    expect((await restore(predecessor.id)).deletedAt ?? null).toBeNull()
+    expect((await entries()).filter((row) => !row.deletedAt)).toHaveLength(2)
+  })
+
+  it('refuses an Admin trash restore of a transferred message', async () => {
+    const predecessor = await seed(first)
+    await runImport(payload, plan, true)
+    const user = await payload.create({
+      collection: 'users',
+      data: { email: `${key}@example.test`, password: randomUUID() },
+      ...options,
+    })
+    try {
+      const result = await payload.update({
+        collection: 'entries',
+        where: { id: { equals: predecessor.id } },
+        trash: true,
+        data: { deletedAt: null },
+        overrideAccess: false,
+        user: { ...user, collection: 'users' },
+      })
+      expect(result.errors).toHaveLength(1)
+      await expect(restore(predecessor.id)).rejects.toThrow('live thread')
+      expect((await entries()).filter((row) => !row.deletedAt)).toHaveLength(3)
+    } finally {
+      await payload.delete({ collection: 'users', id: user.id, ...options })
+    }
+  })
+
+  it('keeps one owner when both records are selected in one bulk restore', async () => {
+    await seed(first)
+    await runImport(payload, bundlePlan([first]), true)
+    const thread = (await entries()).find((row) => !row.deletedAt)!
+    await archive.trash(thread.id)
+    const result = await payload.update({
+      collection: 'entries',
+      where,
+      data: { deletedAt: null },
+      trash: true,
+      ...options,
+    })
+    expect(result.errors).toHaveLength(1)
+    expect((await entries()).filter((row) => !row.deletedAt)).toHaveLength(1)
+  })
+
+  it('allows just one concurrent restore when both records are in trash', async () => {
+    const predecessor = await seed(first)
+    await runImport(payload, bundlePlan([first]), true)
+    const thread = (await entries()).find((row) => !row.deletedAt)!
+    await archive.trash(thread.id)
+    const results = await Promise.allSettled([restore(predecessor.id), restore(thread.id)])
+    expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(results.find((result) => result.status === 'rejected')?.reason.message).toContain(
+      'live thread',
+    )
+    expect((await entries()).filter((row) => !row.deletedAt)).toHaveLength(1)
+  })
+
   it('refuses a partial replay and preserves every stored message', async () => {
     const original = bundlePlan(letters.slice(0, 2))
     await runImport(payload, original, true)

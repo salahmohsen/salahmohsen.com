@@ -138,6 +138,15 @@ describe('buildPeopleMatcher', () => {
     expect(ids('Nadia‑Karim')).toEqual([4])
   })
 
+  it('lets a registered dotted initial compete before choosing a shorter name', () => {
+    const people = [person(1, 'Nadia K'), person(2, 'Nadia K. Karim')]
+    expect(ids('I met Nadia K. Karim.', people)).toEqual([2])
+    expect(ids('Nadia K. Karim', [...people, person(3, 'Nadia K. Karim')])).toEqual([])
+    expect(ids('Nadia K.\nKarim', people)).toEqual([1])
+    expect(ids('Nadia K... Karim', people)).toEqual([1])
+    expect(ids('Nadia K. Karim', [person(4, 'Nadia K Karim')])).toEqual([])
+  })
+
   it('splits tokens at hyphens, ZWNJ and punctuation but not inside words', () => {
     expect(ids('Nadia-Karim')).toEqual([4])
     expect(ids('Nadia\u200CKarim')).toEqual([])
