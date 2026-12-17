@@ -702,9 +702,9 @@ export interface Entry {
 export interface Source {
   id: number;
   title: string;
-  kind: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
+  type: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
   creator?: string | null;
-  year?: number | null;
+  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
   url?: string | null;
   aliases?:
     | {
@@ -722,6 +722,7 @@ export interface Source {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
+  status?: ('want' | 'in-progress' | 'finished' | 'abandoned') | null;
   needsReview?: boolean | null;
   createdBy?:
     | ({
@@ -1452,9 +1453,9 @@ export interface EntriesSelect<T extends boolean = true> {
  */
 export interface SourcesSelect<T extends boolean = true> {
   title?: T;
-  kind?: T;
+  type?: T;
   creator?: T;
-  year?: T;
+  language?: T;
   url?: T;
   aliases?:
     | T
@@ -1464,6 +1465,7 @@ export interface SourcesSelect<T extends boolean = true> {
       };
   mentions?: T;
   entries?: T;
+  status?: T;
   needsReview?: T;
   createdBy?: T;
   updatedBy?: T;

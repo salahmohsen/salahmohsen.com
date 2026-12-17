@@ -29,7 +29,7 @@ const archiveMcp = {
   'creative-seeds': ['findDocuments', 'countDocuments'],
 } as const
 const archiveCreates = {
-  sources: { title: 'Agent source', kind: 'book' },
+  sources: { title: 'Agent source', type: 'book' },
   people: { name: 'Agent person' },
   'life-events': { title: 'Agent event' },
 } as const
@@ -337,6 +337,8 @@ describe('agents and MCP', () => {
       let entryId: number
       let claimId: number
       let mentionId: number
+      let sourceId: number
+      let seedId: number
 
       beforeAll(async () => {
         const entry = await payload.create({
@@ -360,6 +362,22 @@ describe('agents and MCP', () => {
           },
           overrideAccess: true,
         })
+        const source = await payload.create({
+          collection: 'sources',
+          data: { title: `source ${phrase}`, type: 'book' },
+          overrideAccess: true,
+        })
+        await payload.update({
+          collection: 'entries',
+          id: entry.id,
+          data: { subjects: [{ relationTo: 'sources', value: source.id }] },
+          overrideAccess: true,
+        })
+        const seed = await payload.create({
+          collection: 'creative-seeds',
+          data: { workingQuestion: `seed ${phrase}`, seedType: 'arc', riffs: [entry.id] },
+          overrideAccess: true,
+        })
         const claim = await payload.create({
           collection: 'claims',
           data: { kind: 'claim', language: 'en', statement: `claim ${phrase}` },
@@ -373,11 +391,15 @@ describe('agents and MCP', () => {
         entryId = entry.id
         claimId = claim.id
         mentionId = mention.id
+        sourceId = source.id
+        seedId = seed.id
       })
 
       afterAll(async () => {
         await payload.delete({ collection: 'mentions', id: mentionId, overrideAccess: true })
         await payload.delete({ collection: 'claims', id: claimId, overrideAccess: true })
+        await payload.delete({ collection: 'creative-seeds', id: seedId, overrideAccess: true })
+        await payload.delete({ collection: 'sources', id: sourceId, overrideAccess: true })
         await payload.delete({
           collection: 'entries',
           id: entryId,
@@ -432,6 +454,32 @@ describe('agents and MCP', () => {
 
         expect(mention.entry.bodyText).toBe(bodyText)
         expect(mention.entry).not.toHaveProperty('body')
+      })
+
+      it('gives agents bodyText and never the rich body on a source entries join', async () => {
+        const response = await json(
+          'GET',
+          `/api/sources?depth=1&where[id][equals]=${sourceId}`,
+          asAgent(),
+        )
+        const [source] = (await response.json()).docs
+        const [entry] = source.entries.docs
+
+        expect(entry.bodyText).toBe(bodyText)
+        expect(entry).not.toHaveProperty('body')
+      })
+
+      it('gives agents bodyText and never the rich body on populated seed riffs', async () => {
+        const response = await json(
+          'GET',
+          `/api/creative-seeds?depth=1&where[id][equals]=${seedId}`,
+          asAgent(),
+        )
+        const [seed] = (await response.json()).docs
+        const [riff] = seed.riffs
+
+        expect(riff.bodyText).toBe(bodyText)
+        expect(riff).not.toHaveProperty('body')
       })
 
       it('lets users read the rich body', async () => {

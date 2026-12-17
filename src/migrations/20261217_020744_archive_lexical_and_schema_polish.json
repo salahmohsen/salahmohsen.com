@@ -5365,9 +5365,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "kind": {
-          "name": "kind",
-          "type": "enum_sources_kind",
+        "type": {
+          "name": "type",
+          "type": "enum_sources_type",
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
@@ -5378,15 +5378,23 @@
           "primaryKey": false,
           "notNull": false
         },
-        "year": {
-          "name": "year",
-          "type": "numeric",
+        "language": {
+          "name": "language",
+          "type": "enum_sources_language",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": false
         },
         "url": {
           "name": "url",
           "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "enum_sources_status",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": false
         },
@@ -10174,10 +10182,20 @@
       "schema": "public",
       "values": ["ar-eg", "ar-msa", "en", "mixed"]
     },
-    "public.enum_sources_kind": {
-      "name": "enum_sources_kind",
+    "public.enum_sources_type": {
+      "name": "enum_sources_type",
       "schema": "public",
       "values": ["book", "film", "series", "poem", "essay", "podcast", "other"]
+    },
+    "public.enum_sources_language": {
+      "name": "enum_sources_language",
+      "schema": "public",
+      "values": ["ar-eg", "ar-msa", "en", "mixed"]
+    },
+    "public.enum_sources_status": {
+      "name": "enum_sources_status",
+      "schema": "public",
+      "values": ["want", "in-progress", "finished", "abandoned"]
     },
     "public.enum_people_review_status": {
       "name": "enum_people_review_status",
@@ -10300,6 +10318,6 @@
     "tables": {},
     "columns": {}
   },
-  "id": "c4442618-272d-4578-bf41-25cd071de261",
+  "id": "64539367-6454-49b5-817f-1f3322aa65b2",
   "prevId": "00000000-0000-0000-0000-000000000000"
 }

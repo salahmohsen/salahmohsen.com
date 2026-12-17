@@ -2,7 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
-import { aliasesField, bidi } from './fields'
+import { aliasesField, bidi, languages } from './fields'
 
 export const Sources = {
   slug: 'sources',
@@ -10,7 +10,7 @@ export const Sources = {
   admin: {
     group: 'Archive',
     useAsTitle: 'title',
-    defaultColumns: ['title', 'kind', 'creator', 'year', 'needsReview'],
+    defaultColumns: ['title', 'type', 'creator', 'status', 'needsReview'],
   },
   llmInstructions:
     'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Agents can find, count and create sources; check for an existing title or alias before creating one.',
@@ -29,7 +29,7 @@ export const Sources = {
       fields: [
         { name: 'title', type: 'text', required: true, admin: { ...bidi, width: '65%' } },
         {
-          name: 'kind',
+          name: 'type',
           type: 'select',
           required: true,
           options: ['book', 'film', 'series', 'poem', 'essay', 'podcast', 'other'],
@@ -41,7 +41,7 @@ export const Sources = {
       type: 'row',
       fields: [
         { name: 'creator', type: 'text', admin: bidi },
-        { name: 'year', type: 'number' },
+        { name: 'language', type: 'select', options: languages },
       ],
     },
     { name: 'url', type: 'text' },
@@ -73,6 +73,12 @@ export const Sources = {
           admin: { allowCreate: false, defaultColumns: ['title', 'kind', 'occurredAt'] },
         },
       ],
+    },
+    {
+      name: 'status',
+      type: 'select',
+      options: ['want', 'in-progress', 'finished', 'abandoned'],
+      admin: { position: 'sidebar' },
     },
     {
       name: 'needsReview',

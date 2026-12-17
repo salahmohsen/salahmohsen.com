@@ -365,7 +365,7 @@ describe('archive', () => {
     })
 
     it('flags every agent source for review and leaves user sources as written', async () => {
-      const data = { title: `source ${tag}`, kind: 'book', needsReview: false }
+      const data = { title: `source ${tag}`, type: 'book', needsReview: false }
 
       const byAgent = await create('sources', data, asAgent)
       const byUser = await create('sources', data, asUser)
@@ -479,7 +479,7 @@ describe('archive', () => {
     const ids: Record<string, number> = {}
 
     beforeAll(async () => {
-      const source = await make('sources', { title: `source ${tag}`, kind: 'book' })
+      const source = await make('sources', { title: `source ${tag}`, type: 'book' })
       const person = await make('people', { name: `person ${tag}` })
       const entry = await make('entries', {
         title: `entry ${tag}`,
@@ -665,6 +665,8 @@ describe('archive', () => {
 
     it.each([
       ['whitespace-only', lexical(block('paragraph', [text('   ')]), block('paragraph', []))],
+      ['empty heading', lexical(block('heading', [], { tag: 'h2' }))],
+      ['empty quote', lexical(block('quote', []))],
       ['not Lexical', 'plain string'],
     ])('rejects a %s body', async (_label, body) => {
       const error = await payload

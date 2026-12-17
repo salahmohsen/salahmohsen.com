@@ -2,8 +2,17 @@ import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-postgres'
 
 export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
   await db.execute(sql`
-   DO $$ BEGIN IF EXISTS (SELECT 1 FROM "entries") OR EXISTS (SELECT 1 FROM "_entries_v") THEN RAISE EXCEPTION 'entries must be empty before body becomes jsonb'; END IF; END $$;
-  CREATE TYPE "public"."enum_sources_kind" AS ENUM('book', 'film', 'series', 'poem', 'essay', 'podcast', 'other');
+   DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM "entries")
+      OR EXISTS (SELECT 1 FROM "_entries_v")
+      OR EXISTS (SELECT 1 FROM "works")
+      OR EXISTS (SELECT 1 FROM "claims_aliases")
+    THEN RAISE EXCEPTION 'archive tables must be empty before applying archive_lexical_and_schema_polish';
+    END IF;
+  END $$;
+  CREATE TYPE "public"."enum_sources_type" AS ENUM('book', 'film', 'series', 'poem', 'essay', 'podcast', 'other');
+  CREATE TYPE "public"."enum_sources_language" AS ENUM('ar-eg', 'ar-msa', 'en', 'mixed');
+  CREATE TYPE "public"."enum_sources_status" AS ENUM('want', 'in-progress', 'finished', 'abandoned');
   ALTER TYPE "public"."enum_entries_kind" ADD VALUE 'note';
   ALTER TYPE "public"."enum__entries_v_version_kind" ADD VALUE 'note';
   CREATE TABLE "sources_aliases" (
@@ -17,10 +26,11 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
   CREATE TABLE "sources" (
   	"id" serial PRIMARY KEY NOT NULL,
   	"title" varchar NOT NULL,
-  	"kind" "enum_sources_kind" NOT NULL,
+  	"type" "enum_sources_type" NOT NULL,
   	"creator" varchar,
-  	"year" numeric,
+  	"language" "enum_sources_language",
   	"url" varchar,
+  	"status" "enum_sources_status",
   	"needs_review" boolean DEFAULT false,
   	"updated_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
   	"created_at" timestamp(3) with time zone DEFAULT now() NOT NULL
@@ -222,8 +232,8 @@ export async function down({ db, payload, req }: MigrateDownArgs): Promise<void>
   DROP INDEX "creative_seeds_rels_sources_id_idx";
   DROP INDEX "_creative_seeds_v_rels_sources_id_idx";
   DROP INDEX "payload_locked_documents_rels_sources_id_idx";
-  ALTER TABLE "entries" ALTER COLUMN "body" SET DATA TYPE varchar;
-  ALTER TABLE "_entries_v" ALTER COLUMN "version_body" SET DATA TYPE varchar;
+  ALTER TABLE "entries" ALTER COLUMN "body" SET DATA TYPE varchar USING "body_text";
+  ALTER TABLE "_entries_v" ALTER COLUMN "version_body" SET DATA TYPE varchar USING "version_body_text";
   ALTER TABLE "entries" ADD COLUMN "observed_at" timestamp(3) with time zone;
   ALTER TABLE "entries_rels" ADD COLUMN "works_id" integer;
   ALTER TABLE "_entries_v" ADD COLUMN "version_observed_at" timestamp(3) with time zone;
@@ -281,5 +291,7 @@ export async function down({ db, payload, req }: MigrateDownArgs): Promise<void>
   ALTER TABLE "creative_seeds_rels" DROP COLUMN "sources_id";
   ALTER TABLE "_creative_seeds_v_rels" DROP COLUMN "sources_id";
   ALTER TABLE "payload_locked_documents_rels" DROP COLUMN "sources_id";
-  DROP TYPE "public"."enum_sources_kind";`)
+  DROP TYPE "public"."enum_sources_type";
+  DROP TYPE "public"."enum_sources_language";
+  DROP TYPE "public"."enum_sources_status";`)
 }
