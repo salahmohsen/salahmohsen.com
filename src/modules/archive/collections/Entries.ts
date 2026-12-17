@@ -12,12 +12,16 @@ import {
 } from '@payloadcms/richtext-lexical'
 import { validations, type CollectionConfig, type RichTextField } from 'payload'
 
-import { archiveTrashHiddenFromAgents, isAdminUserField } from '@/core/server/access'
+import {
+  adminOnlyField,
+  archiveTrashHiddenFromAgents,
+  isAdminUserField,
+} from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
 import { contentFingerprint } from '../model/content-fingerprint'
 import { extractEntryText, hasEntryTextContent } from '../model/entry-text'
-import { languages } from '../model/archive-options'
+import { correspondenceDirections, entryKinds, languages } from '../model/archive-options'
 import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
@@ -86,7 +90,7 @@ export const Entries = {
                   name: 'kind',
                   type: 'select',
                   required: true,
-                  options: ['diary', 'reflection', 'dream', 'poem', 'correspondence', 'note'],
+                  options: [...entryKinds],
                   admin: { width: '30%' },
                 },
               ],
@@ -159,6 +163,7 @@ export const Entries = {
                 { name: 'sender', type: 'text', admin: bidi },
                 { name: 'recipient', type: 'text', admin: bidi },
                 { name: 'threadRef', type: 'text' },
+                { name: 'direction', type: 'select', options: [...correspondenceDirections] },
               ],
             },
           ],
@@ -209,7 +214,12 @@ export const Entries = {
           fields: [
             { name: 'contentFingerprint', type: 'text', admin: { readOnly: true } },
             { name: 'lastExtractedFingerprint', type: 'text', admin: { readOnly: true } },
-            { name: 'importRef', type: 'text', admin: { readOnly: true } },
+            {
+              name: 'importRef',
+              type: 'text',
+              access: { ...adminOnlyField, read: isAdminUserField },
+              admin: { readOnly: true },
+            },
           ],
         },
       ],

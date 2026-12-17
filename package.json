@@ -36,6 +36,8 @@
     "new:module": "plop --plopfile plopfile.mjs module",
     "db:migrate": "cross-env NODE_OPTIONS=--no-deprecation payload migrate",
     "db:migrate:create": "cross-env NODE_OPTIONS=--no-deprecation payload migrate:create",
+    "archive:import:obsidian": "cross-env NODE_OPTIONS=--no-deprecation payload run src/modules/archive/server/archive-import.cli.ts obsidian",
+    "archive:import:timeline": "cross-env NODE_OPTIONS=--no-deprecation payload run src/modules/archive/server/archive-import.cli.ts timeline",
     "check:react": "react-doctor --no-telemetry --no-supply-chain --yes --blocking warning"
   },
   "dependencies": {
@@ -87,6 +89,7 @@
     "use-intl": "4.16.2",
     "varlock": "^1.26.0",
     "vite": "8.3.8",
+    "yaml": "2.9.1",
     "zod": "^4.6.0"
   },
   "devDependencies": {

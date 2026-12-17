@@ -5,6 +5,7 @@ import * as migration_20261216_222621_pg18_pgvector_agents from './20261216_2226
 import * as migration_20261216_230610_archive_collections from './20261216_230610_archive_collections'
 import * as migration_20261217_020744_archive_lexical_and_schema_polish from './20261217_020744_archive_lexical_and_schema_polish'
 import * as migration_20261217_042647_archive_mcp_tools from './20261217_042647_archive_mcp_tools'
+import * as migration_20261217_064723_archive_import_refs from './20261217_064723_archive_import_refs'
 
 export const migrations = [
   {
@@ -41,5 +42,10 @@ export const migrations = [
     up: migration_20261217_042647_archive_mcp_tools.up,
     down: migration_20261217_042647_archive_mcp_tools.down,
     name: '20261217_042647_archive_mcp_tools',
+  },
+  {
+    up: migration_20261217_064723_archive_import_refs.up,
+    down: migration_20261217_064723_archive_import_refs.down,
+    name: '20261217_064723_archive_import_refs',
   },
 ]

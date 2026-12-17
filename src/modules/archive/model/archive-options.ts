@@ -6,3 +6,13 @@ export const connectionTypes = ['supports', 'tension', 'evolves-from', 'recurs',
 export const datePrecisions = ['exact', 'month', 'year', 'circa', 'undated'] as const
 export const seedTypes = ['convergence', 'tension', 'arc', 'recurrence'] as const
 export const seedStatuses = ['incubating', 'ready', 'in-progress', 'published', 'compost'] as const
+export const entryKinds = [
+  'diary',
+  'reflection',
+  'dream',
+  'poem',
+  'correspondence',
+  'note',
+] as const
+export const correspondenceDirections = ['outbound', 'inbound', 'dialogue'] as const
+export const sourceTypes = ['book', 'film', 'series', 'poem', 'essay', 'podcast', 'other'] as const

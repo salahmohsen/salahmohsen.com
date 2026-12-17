@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
+import { adminOnlyField, archiveCreateForAgents, isAdminUserField } from '@/core/server/access'
 
 import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
@@ -54,6 +54,14 @@ export const LifeEvents = {
       defaultValue: 'proposed',
       access: adminOnlyField,
       admin: { position: 'sidebar' },
+    },
+    {
+      name: 'importRef',
+      type: 'text',
+      unique: true,
+      index: true,
+      access: { ...adminOnlyField, read: isAdminUserField },
+      admin: { position: 'sidebar', readOnly: true },
     },
     {
       name: 'people',
