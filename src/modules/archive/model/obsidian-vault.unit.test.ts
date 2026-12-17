@@ -2,15 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ImportInputError } from './import-plan'
 import { nameKey } from './obsidian-links'
-import { parseObsidianVault } from './obsidian-vault'
-
-const note = (path: string, text = '') => ({ path, text })
-const diary = (name: string, text: string) => note(`6- Diary/1901/${name}`, text)
-const parse = (
-  files: ReturnType<typeof note>[],
-  extra: Parameters<typeof parseObsidianVault>[1] = [],
-  timeZone = 'UTC',
-) => parseObsidianVault(files, extra, timeZone)
+import { diary, note, parse } from '../../../../test/obsidian-vault.test-utils'
 
 const contacts = [
   note(

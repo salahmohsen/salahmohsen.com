@@ -6,6 +6,8 @@ export type VaultFile = { path: string; text: string }
 
 const block = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/
 
+const opening = /^\uFEFF?---[ \t]*(?:\r?\n|$)/
+
 const readMapping = (yaml: string) => {
   let data: unknown
   try {
@@ -22,10 +24,11 @@ const readMapping = (yaml: string) => {
 
 /**
  * Splits a note into its YAML frontmatter mapping (`undefined` when the note has no frontmatter fence) and its body.
- * A fenced block that is not valid YAML or not a mapping throws, so a broken block can never slip past an exclusion tag.
+ * A fenced block that is not closed, not valid YAML or not a mapping throws, so a broken block can never slip past an exclusion tag.
  */
 export const splitFrontmatter = (text: string) => {
   const match = block.exec(text)
+  if (!match && opening.test(text)) throw new ImportInputError('unclosed YAML frontmatter')
   if (!match) return { data: undefined, body: text.replace(/^\uFEFF/, '') }
   return { data: readMapping(match[1] ?? ''), body: text.slice(match[0].length) }
 }

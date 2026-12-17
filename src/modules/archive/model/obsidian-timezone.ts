@@ -20,7 +20,7 @@ export const isTimeZone = (timeZone: string) => {
   }
 }
 
-/** Converts a wall-clock time given as UTC milliseconds to the instant it names in `timeZone`; a time a clock change skips or repeats resolves to one of its two candidates. */
+/** Converts a wall-clock time given as UTC milliseconds to the instant it names in `timeZone`; a time a clock change skips or repeats resolves to one of its two candidates, and milliseconds pass through unchanged. */
 export const wallClockToUtc = (wallClock: number, timeZone: string) => {
   const format = zoneFormat(timeZone)
   const offsetAt = (instant: number) => {
@@ -35,7 +35,7 @@ export const wallClockToUtc = (wallClock: number, timeZone: string) => {
       parts.minute,
       parts.second,
     )
-    return shown - instant
+    return shown - Math.floor(instant / 1000) * 1000
   }
   const first = wallClock - offsetAt(wallClock)
   return wallClock - offsetAt(first)

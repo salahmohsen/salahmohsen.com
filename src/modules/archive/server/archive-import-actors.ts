@@ -11,10 +11,18 @@ import {
   type SyncCounts,
 } from './archive-import-context'
 
-/** Ids of people and sources by `<relationTo>:<match key>`; a row a dry run would create gets a `new:` placeholder. */
-export type SubjectIds = Map<string, number | string>
+/** Ids of people and sources by `<relationTo>:<match key>`; a row a dry run would create gets a `new:` placeholder, and `null` marks a key that names several rows. */
+export type SubjectIds = Map<string, number | string | null>
 
 type Aliased = { name?: string; title?: string; aliases?: Array<{ value: string }> | null }
+
+type PersonState = Pick<Person, 'name' | 'aliases' | 'notes' | 'reviewStatus'> & {
+  id: number | string
+}
+
+type SourceState = Pick<Source, 'title' | 'type' | 'creator' | 'language' | 'aliases'> & {
+  id: number | string
+}
 
 const keysOf = (doc: Aliased) =>
   [doc.name ?? doc.title ?? '', ...(doc.aliases ?? []).map((alias) => alias.value)].map(nameKey)
@@ -31,7 +39,7 @@ const aliasRows = (doc: Aliased, added: string[]) => [
 
 const isBlank = (value: string | null | undefined) => (value ?? '').trim() === ''
 
-const personUpdate = (person: Person, draft: PersonDraft) => {
+const personUpdate = (person: PersonState, draft: PersonDraft) => {
   const added = newAliases(person, draft.aliases)
   const fillsNotes = !isBlank(draft.notes) && isBlank(person.notes)
   if (person.reviewStatus === 'merged' || (added.length === 0 && !fillsNotes)) return undefined
@@ -41,7 +49,7 @@ const personUpdate = (person: Person, draft: PersonDraft) => {
   }
 }
 
-const sourceUpdate = (source: Source, draft: SourceDraft) => {
+const sourceUpdate = (source: SourceState, draft: SourceDraft) => {
   const added = newAliases(source, draft.aliases)
   const creator = !isBlank(draft.creator) && isBlank(source.creator)
   const language = !source.language && draft.language !== null
@@ -53,34 +61,51 @@ const sourceUpdate = (source: Source, draft: SourceDraft) => {
   }
 }
 
-const idsByKey = (docs: Array<Aliased & { id: number }>, resolve: (id: number) => number) => {
-  const owners = new Map<string, Set<number>>()
-  for (const doc of docs) {
-    for (const key of keysOf(doc)) {
-      owners.set(key, (owners.get(key) ?? new Set<number>()).add(resolve(doc.id)))
-    }
+const mergedIntoId = (person: Person | undefined) => {
+  const target = person?.reviewStatus === 'merged' ? person.mergedInto : undefined
+  return typeof target === 'object' && target !== null ? target.id : (target ?? undefined)
+}
+
+const terminalId = (byId: Map<number, Person>, start: number) => {
+  const seen = new Set([start])
+  let current = start
+  let next = mergedIntoId(byId.get(current))
+  while (next !== undefined && byId.has(next) && !seen.has(next)) {
+    seen.add(next)
+    current = next
+    next = mergedIntoId(byId.get(current))
   }
-  return owners
+  return current
+}
+
+const matched = async <State extends { id: number | string }, Data extends object>(
+  match: State,
+  data: Data | undefined,
+  write: (data: Data) => Promise<unknown> | undefined,
+) => {
+  if (data) await write(data)
+  return {
+    action: data ? 'update' : 'unchanged',
+    state: data ? { ...match, ...data } : match,
+  } as const
 }
 
 const upsertPerson = async (
   context: ImportContext,
   draft: PersonDraft,
-  match: Person | undefined,
-  resolvedId: number | undefined,
+  match: PersonState | undefined,
 ) => {
-  const key = nameKey(draft.name)
   if (match) {
-    const data = personUpdate(match, draft)
-    if (data && context.apply) {
-      await context.payload.update({
-        collection: 'people',
-        id: match.id,
-        data,
-        ...callOptions(context),
-      })
-    }
-    return { action: data ? 'update' : 'unchanged', id: resolvedId ?? match.id } as const
+    return matched(match, personUpdate(match, draft), (data) =>
+      context.apply
+        ? context.payload.update({
+            collection: 'people',
+            id: match.id,
+            data,
+            ...callOptions(context),
+          })
+        : undefined,
+    )
   }
   const data = {
     name: draft.name,
@@ -92,25 +117,26 @@ const upsertPerson = async (
   const created = context.apply
     ? await context.payload.create({ collection: 'people', data, ...callOptions(context) })
     : undefined
-  return { action: 'create', id: created?.id ?? `new:${key}` } as const
+  const id = created?.id ?? `new:${nameKey(draft.name)}`
+  return { action: 'create', state: { ...data, id } } as const
 }
 
 const upsertSource = async (
   context: ImportContext,
   draft: SourceDraft,
-  match: Source | undefined,
+  match: SourceState | undefined,
 ) => {
   if (match) {
-    const data = sourceUpdate(match, draft)
-    if (data && context.apply) {
-      await context.payload.update({
-        collection: 'sources',
-        id: match.id,
-        data,
-        ...callOptions(context),
-      })
-    }
-    return { action: data ? 'update' : 'unchanged', id: match.id } as const
+    return matched(match, sourceUpdate(match, draft), (data) =>
+      context.apply
+        ? context.payload.update({
+            collection: 'sources',
+            id: match.id,
+            data,
+            ...callOptions(context),
+          })
+        : undefined,
+    )
   }
   const data = {
     title: draft.title,
@@ -123,11 +149,28 @@ const upsertSource = async (
   const created = context.apply
     ? await context.payload.create({ collection: 'sources', data, ...callOptions(context) })
     : undefined
-  return { action: 'create', id: created?.id ?? `new:${nameKey(draft.title)}` } as const
+  const id = created?.id ?? `new:${draft.type}:${nameKey(draft.title)}`
+  return { action: 'create', state: { ...data, id } } as const
+}
+
+const peopleRegistry = (existing: Person[], ids: SubjectIds) => {
+  const fetched = new Map(existing.map((person) => [person.id, person]))
+  const states = new Map<number | string, PersonState>(fetched)
+  const owners = new Map<string, Set<number | string>>()
+  const claim = (id: number | string, doc: PersonState) => {
+    for (const key of keysOf(doc)) {
+      const set = (owners.get(key) ?? new Set<number | string>()).add(id)
+      owners.set(key, set)
+      if (set.size === 1) ids.set(`people:${key}`, id)
+      else ids.delete(`people:${key}`)
+    }
+  }
+  for (const person of existing) claim(terminalId(fetched, person.id), person)
+  return { states, owners, claim }
 }
 
 /**
- * Creates the people the vault names and adds missing aliases, and notes only where the person has none, to the ones that exist (matched by name or alias key).
+ * Creates the people the vault names and adds missing aliases, and notes only where the person has none, to the ones that exist (matched by name or alias key; a merged person resolves to the one it was merged into).
  * A key that names several people is counted as `PERSON_AMBIGUOUS` and left alone.
  * Registers every unambiguous person key of the database in `ids`, so bundle names resolve even when no draft names them.
  */
@@ -137,21 +180,10 @@ export const syncPeople = async (
   ids: SubjectIds,
   warnings: Warnings,
 ) => {
-  const existing = await findAll(context, 'people')
-  const byId = new Map(existing.map((person) => [person.id, person]))
-  const target = (id: number) => {
-    const person = byId.get(id)
-    const mergedInto = person?.reviewStatus === 'merged' ? person.mergedInto : undefined
-    return typeof mergedInto === 'object' && mergedInto !== null
-      ? mergedInto.id
-      : (mergedInto ?? id)
-  }
-  const owners = idsByKey(existing, target)
-  for (const [key, set] of owners) if (set.size === 1) ids.set(`people:${key}`, [...set][0] ?? 0)
+  const { states, owners, claim } = peopleRegistry(await findAll(context, 'people'), ids)
   const counts = emptyCounts()
   await inSequence(drafts, async (draft) => {
-    const key = nameKey(draft.name)
-    const matchIds = [...(owners.get(key) ?? [])]
+    const matchIds = [...(owners.get(nameKey(draft.name)) ?? [])]
     if (matchIds.length > 1) {
       addWarning(warnings, 'PERSON_AMBIGUOUS')
       counts.unchanged++
@@ -161,11 +193,11 @@ export const syncPeople = async (
     const found = await upsertPerson(
       context,
       draft,
-      matchId === undefined ? undefined : byId.get(matchId),
-      matchId,
+      matchId === undefined ? undefined : states.get(matchId),
     )
     counts[found.action]++
-    ids.set(`people:${key}`, found.id)
+    states.set(found.state.id, found.state)
+    claim(found.state.id, found.state)
   })
   return counts satisfies SyncCounts
 }
@@ -176,19 +208,25 @@ export const syncSources = async (
   drafts: SourceDraft[],
   ids: SubjectIds,
 ) => {
-  const existing = await findAll(context, 'sources')
-  const matches = new Map<string, Source>()
-  for (const source of existing) {
+  const matches = new Map<string, SourceState>()
+  const remember = (source: SourceState) => {
     for (const key of keysOf(source)) {
-      if (!matches.has(`${source.type}:${key}`)) matches.set(`${source.type}:${key}`, source)
+      const known = matches.get(`${source.type}:${key}`)
+      if (!known || known.id === source.id) matches.set(`${source.type}:${key}`, source)
     }
   }
+  for (const source of await findAll(context, 'sources')) remember(source)
   const counts = emptyCounts()
   await inSequence(drafts, async (draft) => {
     const key = nameKey(draft.title)
     const found = await upsertSource(context, draft, matches.get(`${draft.type}:${key}`))
     counts[found.action]++
-    ids.set(`sources:${key}`, found.id)
+    remember(found.state)
+    const known = ids.get(`sources:${key}`)
+    ids.set(
+      `sources:${key}`,
+      known === undefined || known === found.state.id ? found.state.id : null,
+    )
   })
   return counts satisfies SyncCounts
 }

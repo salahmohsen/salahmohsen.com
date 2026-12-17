@@ -33,15 +33,31 @@ const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
   return { ...done, entries: { ...done.entries, skipped }, warnings: Object.fromEntries(rest) }
 }
 
+type TransactionalAdapter = Payload['db'] & {
+  execute: (args: { db: unknown; raw: string }) => Promise<unknown>
+  sessions: Record<string, { db: unknown } | undefined>
+}
+
+const lockImport = async (payload: Payload, transactionID: string | number) => {
+  const adapter = payload.db as TransactionalAdapter
+  const session = adapter.sessions[transactionID]
+  if (!session) throw new ImportStateError('the import transaction is not open')
+  await adapter.execute({
+    db: session.db,
+    raw: "SELECT pg_advisory_xact_lock(hashtext('archive-import'))",
+  })
+}
+
 /**
  * Reads the database, compares it with `plan` and returns what was created, updated or left alone, counts only.
- * With `apply`, writes the difference inside one transaction that rolls back on the first error; otherwise writes nothing.
+ * With `apply`, writes the difference inside one transaction that holds a transaction-scoped advisory lock, so concurrent applies run one after another, and rolls back on the first error; otherwise writes nothing.
  */
 export const runImport = async (payload: Payload, plan: ImportPlanInput, apply: boolean) => {
   if (!apply) return syncAll({ payload, apply, req: undefined }, plan)
   const transactionID = await payload.db.beginTransaction()
   if (transactionID === null) throw new ImportStateError('the database adapter has no transactions')
   try {
+    await lockImport(payload, transactionID)
     const summary = await syncAll({ payload, apply, req: { transactionID } }, plan)
     await payload.db.commitTransaction(transactionID)
     return summary

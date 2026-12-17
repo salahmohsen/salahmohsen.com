@@ -9,11 +9,20 @@ import { timelineBundleSchema, timelinePlan } from '../model/timeline-bundle'
 
 const posixPath = (path: string) => path.split(sep).join('/').normalize('NFC')
 
-const notesIn = async (vault: string, folder: string) => {
-  const entries = await readdir(join(vault, folder), {
-    recursive: true,
-    withFileTypes: true,
-  }).catch(() => [])
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
+
+const readText = (absolute: string, message: string) =>
+  readFile(absolute, 'utf8').catch(() => {
+    throw new ImportInputError(message)
+  })
+
+const notesIn = async (vault: string, folder: string, recursive = false) => {
+  const entries = await readdir(join(vault, folder), { recursive, withFileTypes: true }).catch(
+    (error: unknown) => {
+      if (isMissing(error)) return []
+      throw new ImportInputError('a vault folder cannot be read')
+    },
+  )
   return Promise.all(
     entries
       .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'))
@@ -21,18 +30,25 @@ const notesIn = async (vault: string, folder: string) => {
         const absolute = join(entry.parentPath, entry.name)
         return {
           path: posixPath(relative(vault, absolute)),
-          text: await readFile(absolute, 'utf8'),
+          text: await readText(absolute, 'a vault note cannot be read'),
         }
       }),
   )
 }
 
-const readNote = async (vault: string, path: string) => {
+const noteAt = async (vault: string, path: string, message: string) => {
   const absolute = isAbsolute(path) ? path : resolve(vault, path)
-  const text = await readFile(absolute, 'utf8').catch(() => {
-    throw new ImportInputError('an --extra-source-file cannot be read')
-  })
+  const text = await readText(absolute, message)
   return { path: posixPath(relative(vault, absolute)), text } satisfies VaultFile
+}
+
+const dreamIndexIn = async (vault: string) => {
+  const absolute = resolve(vault, vaultPaths.dreamIndex)
+  const text = await readFile(absolute, 'utf8').catch((error: unknown) => {
+    if (isMissing(error)) return undefined
+    throw new ImportInputError('the dream index cannot be read')
+  })
+  return text === undefined ? [] : [{ path: vaultPaths.dreamIndex, text } satisfies VaultFile]
 }
 
 /** Reads the vault named by `args` and parses it; throws an input error when the vault or an extra source file is unreadable. */
@@ -50,15 +66,12 @@ export const obsidianPlan = async (args: Extract<ImportArgs, { importer: 'obsidi
     notesIn(vault, vaultPaths.contacts),
     notesIn(vault, vaultPaths.contactStubs),
     notesIn(vault, vaultPaths.books),
-    notesIn(vault, vaultPaths.diary),
-    readNote(vault, vaultPaths.dreamIndex).then(
-      (file) => [file],
-      () => [],
-    ),
+    notesIn(vault, vaultPaths.diary, true),
+    dreamIndexIn(vault),
     Promise.all(
       args.extraSources.map(async ({ type, path }) => ({
         type,
-        file: await readNote(vault, path),
+        file: await noteAt(vault, path, 'an --extra-source-file cannot be read'),
       })),
     ),
   ])

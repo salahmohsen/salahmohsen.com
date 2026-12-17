@@ -1,6 +1,6 @@
 import type { LifeEvent } from '@/payload-types'
 
-import type { ChapterDraft, LifeEventDraft } from '../model/import-plan'
+import { ImportInputError, type ChapterDraft, type LifeEventDraft } from '../model/import-plan'
 import { mergeChapters } from '../model/timeline-bundle'
 import {
   callOptions,
@@ -37,8 +37,17 @@ export const syncChapters = async (context: ImportContext, drafts: ChapterDraft[
   return counts satisfies SyncCounts
 }
 
-const entryIdsOf = (draft: LifeEventDraft, entryIds: Map<string, number | string>) =>
-  draft.sourceEntryImportRefs.map((ref) => entryIds.get(ref) ?? `new:${ref}`)
+const entryIdsOf = (
+  context: ImportContext,
+  draft: LifeEventDraft,
+  entryIds: Map<string, number | string>,
+) =>
+  draft.sourceEntryImportRefs.map((ref) => {
+    const id = entryIds.get(ref) ?? (context.apply ? undefined : `new:${ref}`)
+    if (id === undefined)
+      throw new ImportInputError('a life event cites an entry that was not stored')
+    return id
+  })
 
 const differs = (stored: LifeEvent, draft: LifeEventDraft, sourceEntries: Array<number | string>) =>
   [
@@ -69,7 +78,7 @@ export const syncLifeEvents = async (
   )
   const counts = emptyCounts()
   await inSequence(drafts, async (draft) => {
-    const sourceEntries = entryIdsOf(draft, entryIds)
+    const sourceEntries = entryIdsOf(context, draft, entryIds)
     const data = {
       title: draft.title,
       occurredAt: draft.occurredAt,

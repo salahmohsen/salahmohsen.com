@@ -9,6 +9,7 @@ import config from '@/payload.config'
 import type { Agent, Entry } from '@/payload-types'
 import { extractEntryText } from '@/modules/archive/model/entry-text'
 import type { ImportPlanInput } from '@/modules/archive/model/import-plan'
+import { nameKey } from '@/modules/archive/model/obsidian-links'
 import { runImport } from '@/modules/archive/server/archive-import'
 import { obsidianPlan, timelineImportPlan } from '@/modules/archive/server/archive-import-input'
 
@@ -16,9 +17,16 @@ const tag = randomUUID().slice(0, 8)
 const kasraName = `ِسارة ${tag}`
 const linaName = `Lina ${tag}`
 const letterRef = `gmail:msg:${tag}a`
-const diaryRef = `gcal:diary:${tag}b`
+const gcalDiaryRef = `gcal:diary:${tag}b`
 const eventRef = `gcal:diary:${tag}c`
-const diaryPrefix = 'obsidian:6- Diary/190'
+const diaryDir = `6- Diary/${tag}`
+const diaryRef = (name: string) => `obsidian:${diaryDir}/${name}`
+const importedRefs = {
+  or: [
+    { 'processing.importRef': { like: `obsidian:${diaryDir}/` } },
+    { 'processing.importRef': { like: tag } },
+  ],
+}
 
 const vaultFiles: Record<string, string> = {
   [`Contacts/${kasraName}.md`]: `---\naliases:\n  - Sara ${tag}\n  - ${kasraName}\ntags:\n  - Contact\n---\nمحادثة تجريبية\n`,
@@ -28,15 +36,15 @@ const vaultFiles: Record<string, string> = {
   [`2- Tags/Contacts/${linaName}.md`]: '---\naliases:\n---\n',
   [`1- Source Material/Books/Sand Book ${tag}.md`]: '---\nauthor: "[[Ada Writer]]"\n---\n',
   [`- Inbox/Film ${tag} 1999 - Dir Tester.md`]: 'film body',
-  '3- indexes/Dreams.md': '- [dream](../6-%20Diary/1901/1901-02-04.md)\n',
-  '6- Diary/1901/1901-02-03.md': `---\nDate: "1901-02-03 - 21:30"\ntags:\n  - fiction\n---\n# عنوان ${tag}\n### فرع\nسطر أول\nسطر **ثان** ${'نص عربي طويل '.repeat(30)}[site](https://example.com/${tag})\n\nمقطع جديد مع [[${kasraName}]] و [x](../../../2-%20Tags/Contacts/${encodeURIComponent(linaName)}.md) و [[Sand Book ${tag}]]\n\n- بند\n  - فرع\n\n> اقتباس\n> ثان\n`,
-  '6- Diary/1901/1901-02-04.md': '---\ntags:\n  - handwritten-scan\n---\nحلم الليلة\nيتبع\n',
-  '6- Diary/1901/4-5-1901.md': 'Plain English day',
-  '6- Diary/1901/1901-02-03.en.md': 'The same day in English',
-  '6- Diary/1901/1901-02-06.md':
+  '3- indexes/Dreams.md': `- [dream](../6-%20Diary/${tag}/1901-02-04.md)\n`,
+  [`6- Diary/${tag}/1901-02-03.md`]: `---\nDate: "1901-02-03 - 21:30"\ntags:\n  - fiction\n---\n# عنوان ${tag}\n### فرع\nسطر أول\nسطر **ثان** ${'نص عربي طويل '.repeat(30)}[site](https://example.com/${tag})\n\nمقطع جديد مع [[${kasraName}]] و [x](../../../2-%20Tags/Contacts/${encodeURIComponent(linaName)}.md) و [[Sand Book ${tag}]]\n\n- بند\n  - فرع\n\n> اقتباس\n> ثان\n`,
+  [`6- Diary/${tag}/1901-02-04.md`]: '---\ntags:\n  - handwritten-scan\n---\nحلم الليلة\nيتبع\n',
+  [`6- Diary/${tag}/4-5-1901.md`]: 'Plain English day',
+  [`6- Diary/${tag}/1901-02-03.en.md`]: 'The same day in English',
+  [`6- Diary/${tag}/1901-02-06.md`]:
     '---\nReference:\n  - "[[2- Tags/Poems|Poems]]"\n---\nقصيدة\nبيت ثان\n\nمقطع ثان\n',
-  '6- Diary/1901/1901-02-07.md': '---\ntags:\n  - gmail-archive\n---\nexcluded mail',
-  '6- Diary/1901/1901-02-08.md': '',
+  [`6- Diary/${tag}/1901-02-07.md`]: '---\ntags:\n  - gmail-archive\n---\nexcluded mail',
+  [`6- Diary/${tag}/1901-02-08.md`]: '',
   '6- Diary/README.md': 'ignored',
 }
 
@@ -58,7 +66,7 @@ const bundle = {
       correspondence: { sender: 'a', recipient: 'b', threadRef: null, direction: 'inbound' },
     },
     {
-      importRef: diaryRef,
+      importRef: gcalDiaryRef,
       kind: 'diary',
       title: `يوم ${tag}`,
       bodyMarkdown: 'ملاحظة',
@@ -120,12 +128,7 @@ describe('archive importers', () => {
     (
       await payload.find({
         collection: 'entries',
-        where: {
-          or: [
-            { 'processing.importRef': { like: diaryPrefix } },
-            { 'processing.importRef': { like: tag } },
-          ],
-        },
+        where: importedRefs,
         pagination: false,
         trash,
         overrideAccess: true,
@@ -190,12 +193,6 @@ describe('archive importers', () => {
 
   const deleteImported = async () => {
     const trash = true
-    const refs = {
-      or: [
-        { 'processing.importRef': { like: diaryPrefix } },
-        { 'processing.importRef': { like: tag } },
-      ],
-    }
     await payload.delete({
       collection: 'life-events',
       where: { importRef: { like: tag } },
@@ -206,7 +203,12 @@ describe('archive importers', () => {
       where: { title: { contains: tag } },
       overrideAccess: true,
     })
-    await payload.delete({ collection: 'entries', where: refs, trash, overrideAccess: true })
+    await payload.delete({
+      collection: 'entries',
+      where: importedRefs,
+      trash,
+      overrideAccess: true,
+    })
     await payload.delete({
       collection: 'people',
       where: { name: { contains: tag } },
@@ -262,7 +264,7 @@ describe('archive importers', () => {
       ['film', false, 'Dir Tester'],
     ])
 
-    const reflection = await entryByRef('obsidian:6- Diary/1901/1901-02-03.md')
+    const reflection = await entryByRef(diaryRef('1901-02-03.md'))
     const children = reflection.body.root.children as Array<{
       type: string
       tag?: string
@@ -307,18 +309,18 @@ describe('archive importers', () => {
       ].sort(),
     )
 
-    expect(await entryByRef('obsidian:6- Diary/1901/1901-02-04.md')).toMatchObject({
+    expect(await entryByRef(diaryRef('1901-02-04.md'))).toMatchObject({
       kind: 'dream',
       needsReview: true,
     })
-    expect(await entryByRef('obsidian:6- Diary/1901/1901-02-03.en.md')).toMatchObject({
+    expect(await entryByRef(diaryRef('1901-02-03.en.md'))).toMatchObject({
       language: 'en',
       kind: 'diary',
     })
-    expect(await entryByRef('obsidian:6- Diary/1901/4-5-1901.md')).toMatchObject({
+    expect(await entryByRef(diaryRef('4-5-1901.md'))).toMatchObject({
       occurredAt: '1901-05-04T00:00:00.000Z',
     })
-    const poem = await entryByRef('obsidian:6- Diary/1901/1901-02-06.md')
+    const poem = await entryByRef(diaryRef('1901-02-06.md'))
     expect(poem.kind).toBe('poem')
     expect(poem.bodyText).toBe('قصيدة\nبيت ثان\nمقطع ثان')
     const stanzas = poem.body.root.children as Array<{ children: Array<{ type: string }> }>
@@ -327,7 +329,7 @@ describe('archive importers', () => {
       ['text'],
     ])
     expect((await importedEntries(true)).map((entry) => entry.processing?.importRef)).not.toContain(
-      'obsidian:6- Diary/1901/1901-02-07.md',
+      diaryRef('1901-02-07.md'),
     )
   })
 
@@ -406,7 +408,7 @@ describe('archive importers', () => {
   })
 
   it('updates only the edited entry and keeps review and processing state', async () => {
-    const dream = await entryByRef('obsidian:6- Diary/1901/1901-02-04.md')
+    const dream = await entryByRef(diaryRef('1901-02-04.md'))
     await payload.update({
       collection: 'entries',
       id: dream.id,
@@ -414,7 +416,7 @@ describe('archive importers', () => {
       overrideAccess: true,
       depth: 0,
     })
-    const edited = await entryByRef('obsidian:6- Diary/1901/4-5-1901.md')
+    const edited = await entryByRef(diaryRef('4-5-1901.md'))
     await payload.update({
       collection: 'entries',
       id: edited.id,
@@ -422,22 +424,22 @@ describe('archive importers', () => {
       overrideAccess: true,
       depth: 0,
     })
-    await write('6- Diary/1901/4-5-1901.md', 'Plain English day, edited')
+    await write(`${diaryDir}/4-5-1901.md`, 'Plain English day, edited')
 
     const summary = await obsidian(true)
 
     expect(summary.entries).toMatchObject({ create: 0, update: 1, unchanged: 4 })
-    const updated = await entryByRef('obsidian:6- Diary/1901/4-5-1901.md')
+    const updated = await entryByRef(diaryRef('4-5-1901.md'))
     expect(updated.bodyText).toBe('Plain English day, edited')
     expect(updated.processing?.contentFingerprint).not.toBe(edited.processing?.contentFingerprint)
-    expect(updated.processing?.importRef).toBe('obsidian:6- Diary/1901/4-5-1901.md')
+    expect(updated.processing?.importRef).toBe(diaryRef('4-5-1901.md'))
     expect(updated.needsReview).toBe(true)
     expect(updated.processing?.lastExtractedFingerprint).toBe('previous-edited')
-    const kept = await entryByRef('obsidian:6- Diary/1901/1901-02-04.md')
+    const kept = await entryByRef(diaryRef('1901-02-04.md'))
     expect(kept.needsReview).toBe(false)
     expect(kept.processing).toMatchObject({
       lastExtractedFingerprint: 'previous',
-      importRef: 'obsidian:6- Diary/1901/1901-02-04.md',
+      importRef: diaryRef('1901-02-04.md'),
     })
   })
 
@@ -548,7 +550,7 @@ describe('archive importers', () => {
   })
 
   it('never recreates a trashed entry or reopens a dismissed life event', async () => {
-    const trashed = await entryByRef('obsidian:6- Diary/1901/1901-02-03.en.md')
+    const trashed = await entryByRef(diaryRef('1901-02-03.en.md'))
     await payload.update({
       collection: 'entries',
       id: trashed.id,
@@ -653,5 +655,239 @@ describe('archive importers', () => {
       })
     ).docs
     expect(found).toEqual([])
+  })
+
+  describe('rerun and duplicate handling', () => {
+    const emptyPlan = {
+      people: [],
+      sources: [],
+      entries: [],
+      chapters: [],
+      lifeEvents: [],
+      warnings: {},
+    } satisfies ImportPlanInput
+    const person = (name: string, aliases: string[] = []) => ({ name, aliases, notes: null })
+    const source = (title: string, type: 'book' | 'film') => ({
+      title,
+      type,
+      creator: null,
+      aliases: [],
+      language: null,
+    })
+    const draft = async (importRef: string, overrides: Record<string, unknown> = {}) => {
+      const plan = await timelineImportPlan({
+        importer: 'timeline',
+        apply: true,
+        bundle: bundlePath,
+      })
+      return { ...plan.entries[0]!, importRef, subjects: [], ...overrides }
+    }
+    const people = async (name: string) =>
+      (
+        await payload.find({
+          collection: 'people',
+          where: { name: { equals: name } },
+          pagination: false,
+          overrideAccess: true,
+          depth: 0,
+        })
+      ).docs
+    const aliasesOf = (doc: { aliases?: Array<{ value: string }> | null }) =>
+      (doc.aliases ?? []).map((alias) => alias.value).sort()
+
+    it('follows a merge chain of several hops to the person it ends at', async () => {
+      const make = async (name: string, data: Record<string, unknown> = {}) =>
+        payload.create({
+          collection: 'people',
+          data: { name, reviewStatus: 'verified', isRolePlaceholder: false, ...data },
+          overrideAccess: true,
+          depth: 0,
+        })
+      const last = await make(`Chain end ${tag}`)
+      const middle = await make(`Chain middle ${tag}`, {
+        reviewStatus: 'merged',
+        mergedInto: last.id,
+      })
+      const first = await make(`Chain start ${tag}`, {
+        reviewStatus: 'merged',
+        mergedInto: middle.id,
+      })
+      const plan = {
+        ...emptyPlan,
+        people: [person(first.name, [`Chain alias ${tag}`])],
+        entries: [
+          await draft(`chain:${tag}`, {
+            subjects: [{ relationTo: 'people', key: nameKey(first.name) }],
+          }),
+        ],
+      } satisfies ImportPlanInput
+
+      const summary = await runImport(payload, plan, true)
+
+      expect(summary.people).toEqual({ ...zero, update: 1 })
+      const stored = await payload.findByID({
+        collection: 'people',
+        id: last.id,
+        overrideAccess: true,
+        depth: 0,
+      })
+      expect(aliasesOf(stored)).toEqual([`Chain alias ${tag}`])
+      const entry = await entryByRef(`chain:${tag}`)
+      expect(entry.subjects).toEqual([{ relationTo: 'people', value: last.id }])
+    })
+
+    it('keeps every alias when several drafts match one person and reuses a person a draft just created', async () => {
+      const existing = `Shared ${tag}`
+      await payload.create({
+        collection: 'people',
+        data: { name: existing, reviewStatus: 'verified', isRolePlaceholder: false },
+        overrideAccess: true,
+        depth: 0,
+      })
+      const fresh = `Fresh ${tag}`
+      const plan = {
+        ...emptyPlan,
+        people: [
+          person(existing, [`First ${tag}`]),
+          person(`First ${tag}`, [`Second ${tag}`]),
+          person(fresh),
+          person(fresh, [`Third ${tag}`]),
+        ],
+      } satisfies ImportPlanInput
+
+      const dry = await runImport(payload, plan, false)
+      const applied = await runImport(payload, plan, true)
+
+      expect(dry.people).toEqual({ ...zero, create: 1, update: 3 })
+      expect(applied.people).toEqual({ ...zero, create: 1, update: 3 })
+      const [shared] = await people(existing)
+      expect(aliasesOf(shared!)).toEqual([`First ${tag}`, `Second ${tag}`])
+      const created = await people(fresh)
+      expect(created.map(aliasesOf)).toEqual([[`Third ${tag}`]])
+      expect((await runImport(payload, plan, true)).people).toEqual({ ...zero, unchanged: 4 })
+    })
+
+    it('stores a repeated source once and keeps a book and a film of one title apart', async () => {
+      const title = `Twin title ${tag}`
+      const plan = {
+        ...emptyPlan,
+        sources: [source(title, 'film'), source(title, 'film'), source(title, 'book')],
+        entries: [
+          await draft(`twin:${tag}`, {
+            subjects: [{ relationTo: 'sources', key: nameKey(title) }],
+          }),
+        ],
+      } satisfies ImportPlanInput
+
+      const summary = await runImport(payload, plan, true)
+
+      expect(summary.sources).toEqual({ ...zero, create: 2, unchanged: 1 })
+      expect(summary.warnings).toMatchObject({ LINK_AMBIGUOUS: 1 })
+      const stored = (await taggedSources()).filter((doc) => doc.title === title)
+      expect(stored.map((doc) => doc.type).sort()).toEqual(['book', 'film'])
+      expect((await entryByRef(`twin:${tag}`)).subjects).toEqual([])
+      expect((await runImport(payload, plan, true)).sources).toEqual({ ...zero, unchanged: 3 })
+    })
+
+    it('clears writtenAt and correspondence that the source no longer carries', async () => {
+      const ref = `clear:${tag}`
+      const kept = await draft(ref)
+      expect(
+        (await runImport(payload, { ...emptyPlan, entries: [kept] }, true)).entries,
+      ).toMatchObject({ create: 1 })
+      expect(await entryByRef(ref)).toMatchObject({
+        writtenAt: '1902-03-04T08:30:00.000Z',
+        correspondence: { sender: 'a', direction: 'inbound' },
+      })
+
+      const cleared = { ...kept, writtenAt: null, correspondence: null }
+      const plan = { ...emptyPlan, entries: [cleared] } satisfies ImportPlanInput
+      const reviewed = await entryByRef(ref)
+      await payload.update({
+        collection: 'entries',
+        id: reviewed.id,
+        data: { needsReview: true, processing: { lastExtractedFingerprint: 'kept' } },
+        overrideAccess: true,
+        depth: 0,
+      })
+
+      expect((await runImport(payload, plan, true)).entries).toMatchObject({ update: 1 })
+      const stored = await entryByRef(ref)
+      expect(stored.writtenAt ?? null).toBeNull()
+      expect(stored.correspondence).toMatchObject({
+        sender: null,
+        recipient: null,
+        threadRef: null,
+        direction: null,
+      })
+      expect(stored.needsReview).toBe(true)
+      expect(stored.processing?.lastExtractedFingerprint).toBe('kept')
+      expect((await runImport(payload, plan, true)).entries).toMatchObject({
+        update: 0,
+        unchanged: 1,
+      })
+    })
+
+    it('rejects two drafts that share an importRef before writing anything', async () => {
+      const ref = `twice:${tag}`
+      const plan = {
+        ...emptyPlan,
+        entries: [await draft(ref), await draft(ref)],
+      } satisfies ImportPlanInput
+
+      await expect(runImport(payload, plan, true)).rejects.toThrow('duplicate draft importRef')
+      await expect(runImport(payload, plan, false)).rejects.toThrow('duplicate draft importRef')
+      const found = await payload.find({
+        collection: 'entries',
+        where: { 'processing.importRef': { equals: ref } },
+        trash: true,
+        overrideAccess: true,
+        depth: 0,
+      })
+      expect(found.totalDocs).toBe(0)
+    })
+
+    it('refuses a life event that cites an entry without text when applying, and rolls back', async () => {
+      const blankRef = `blank-cited:${tag}`
+      const lifeRef = `blank-cited-event:${tag}`
+      const plan = {
+        ...emptyPlan,
+        entries: [await draft(blankRef, { blocks: [] })],
+        lifeEvents: [
+          {
+            importRef: lifeRef,
+            title: `Cites nothing ${tag}`,
+            occurredAt: '1902-03-04T00:00:00.000Z',
+            datePrecision: 'exact',
+            sourceEntryImportRefs: [blankRef],
+          },
+        ],
+      } satisfies ImportPlanInput
+
+      expect((await runImport(payload, plan, false)).lifeEvents).toEqual({ ...zero, create: 1 })
+      await expect(runImport(payload, plan, true)).rejects.toThrow('cites an entry')
+      const events = await payload.find({
+        collection: 'life-events',
+        where: { importRef: { equals: lifeRef } },
+        overrideAccess: true,
+        depth: 0,
+      })
+      expect(events.totalDocs).toBe(0)
+    })
+
+    it('runs two concurrent applies one after another', async () => {
+      const plan = {
+        ...emptyPlan,
+        people: [person(`Parallel ${tag}`, [`Parallel alias ${tag}`])],
+      } satisfies ImportPlanInput
+
+      const [a, b] = await Promise.all([
+        runImport(payload, plan, true),
+        runImport(payload, plan, true),
+      ])
+
+      expect([a.people.create, b.people.create].sort()).toEqual([0, 1])
+      expect(await people(`Parallel ${tag}`)).toHaveLength(1)
+    })
   })
 })

@@ -16,9 +16,9 @@ const excludedTags = new Set(['gmail-archive', 'generated-with-ai'])
 const reviewTags = new Set(['handwritten-scan', 'transcribed-by-ai'])
 const knownKeys = new Set(['tags', 'date', 'reference', 'aliases', 'photos'])
 const timestamp =
-  /^(\d{4}-\d{2}-\d{2})(?:[T ]|\s+-\s+)(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ]|\s+-\s+)([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/
 
-const realDay = (year: number, month: number, day: number) => {
+const isRealCalendarDay = (year: number, month: number, day: number) => {
   const date = new Date(Date.UTC(year, month - 1, day))
   const real =
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
@@ -31,16 +31,19 @@ const realDay = (year: number, month: number, day: number) => {
 export const diaryDay = (path: string) => {
   const stem = fileStem(path).replace(/\.en$/i, '')
   const year = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(stem)
-  if (year) return realDay(Number(year[1]), Number(year[2]), Number(year[3]))
+  if (year) return isRealCalendarDay(Number(year[1]), Number(year[2]), Number(year[3]))
   const day = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(stem)
-  return day ? realDay(Number(day[3]), Number(day[2]), Number(day[1])) : undefined
+  return day ? isRealCalendarDay(Number(day[3]), Number(day[2]), Number(day[1])) : undefined
 }
 
 const writtenInstant = (value: unknown, timeZone: string) => {
   const match = typeof value === 'string' ? timestamp.exec(value.trim()) : null
   if (!match) return null
-  const [, day, hour, minute, second = '00', zone] = match
-  const local = `${day}T${hour}:${minute}:${second}`
+  const [, year = '', month = '', date = '', hour, minute, second = '00', fraction = '', zone] =
+    match
+  const day = isRealCalendarDay(Number(year), Number(month), Number(date))
+  if (day === undefined) return null
+  const local = `${day}T${hour}:${minute}:${second}${fraction}`
   const wallClock = Date.parse(`${local}Z`)
   if (Number.isNaN(wallClock)) return null
   const instant = zone
@@ -89,21 +92,32 @@ const firstHeading = (text: string) => {
   return heading === undefined ? undefined : plainHeading(heading) || undefined
 }
 
-/** Diary notes a `3- indexes/Dreams.md` index points at, as vault paths and as bare note names. */
+const decodeHref = (href: string) => {
+  try {
+    return decodeURIComponent(href)
+  } catch {
+    return href
+  }
+}
+
+/** Diary notes a `3- indexes/Dreams.md` index points at: links with a folder as normalized vault paths, links with a bare note name as names. */
 export const parseDreamIndex = (index: VaultFile | undefined) => {
   const paths = new Set<string>()
   const names = new Set<string>()
   if (!index) return { paths, names }
-  const rendered = renderObsidianLinks(index.text)
-  for (const key of rendered.targetKeys) names.add(key)
-  for (const [, href = ''] of index.text.matchAll(/\]\(([^()\s]+\.md)(?:#[^()\s]*)?\)/gi)) {
-    let decoded = href
-    try {
-      decoded = decodeURIComponent(href)
-    } catch {
-      decoded = href
+  const add = (target: string, folder: string) => {
+    const [file = ''] = decodeHref(target).replace(/\\/g, '/').split('#')
+    if (!file.includes('/')) {
+      const key = nameKey(linkBasename(file))
+      if (key !== '') names.add(key)
+      return
     }
-    paths.add(posix.normalize(posix.join(posix.dirname(index.path), decoded)).normalize('NFC'))
+    const note = /\.md$/i.test(file) ? file : `${file}.md`
+    paths.add(posix.normalize(posix.join(folder, note)).normalize('NFC'))
+  }
+  for (const [, target = ''] of index.text.matchAll(/(?<!!)\[\[([^\]\n|]*)/g)) add(target, '')
+  for (const [, href = ''] of index.text.matchAll(/\]\(([^()\s]+\.md(?:#[^()\s]*)?)\)/gi)) {
+    add(href, posix.dirname(index.path))
   }
   return { paths, names }
 }
