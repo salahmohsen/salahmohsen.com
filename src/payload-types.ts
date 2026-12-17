@@ -655,6 +655,7 @@ export interface Entry {
     sender?: string | null;
     recipient?: string | null;
     threadRef?: string | null;
+    direction?: ('outbound' | 'inbound' | 'dialogue') | null;
   };
   mentions?: {
     docs?: (number | Mention)[];
@@ -935,6 +936,7 @@ export interface LifeEvent {
   };
   possibleDuplicateOf?: (number | null) | LifeEvent;
   status?: ('proposed' | 'confirmed' | 'dismissed') | null;
+  importRef?: string | null;
   people?: (number | Person)[] | null;
   createdBy?:
     | ({
@@ -1429,6 +1431,7 @@ export interface EntriesSelect<T extends boolean = true> {
         sender?: T;
         recipient?: T;
         threadRef?: T;
+        direction?: T;
       };
   mentions?: T;
   lifeEvents?: T;
@@ -1514,6 +1517,7 @@ export interface LifeEventsSelect<T extends boolean = true> {
       };
   possibleDuplicateOf?: T;
   status?: T;
+  importRef?: T;
   people?: T;
   createdBy?: T;
   updatedBy?: T;

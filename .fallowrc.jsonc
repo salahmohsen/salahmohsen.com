@@ -5,6 +5,7 @@
     "src/app/**/*.{ts,tsx}",
     "src/components/arc/**",
     "src/lib/**",
+    "src/modules/archive/server/*.cli.ts",
   ],
   "supportEntry": [
     "scripts/**/*.mjs",
