@@ -4,7 +4,7 @@ import { createClientFeature, UploadNode } from '@payloadcms/richtext-lexical/cl
 import { useLexicalComposerContext } from '@payloadcms/richtext-lexical/lexical/react/LexicalComposerContext'
 import { useLayoutEffect } from 'react'
 
-import { positiveRelationId } from '../model/entry-links'
+import { privateUploadId } from '../model/entry-links'
 
 const isPending = (data: { relationTo?: string; pending?: unknown }) =>
   data.pending && !data.relationTo
@@ -16,8 +16,8 @@ const PrivateUploads = () => {
       editor.registerNodeTransform(UploadNode, (node) => {
         const data = node.getData()
         if (isPending(data)) return
-        const value = positiveRelationId(data.value)
-        if (data.relationTo !== 'private-media' || value === undefined) node.remove()
+        const value = privateUploadId(data)
+        if (value === undefined) node.remove()
         else if (data.value !== value) node.setData({ ...data, value })
       }),
     [editor],

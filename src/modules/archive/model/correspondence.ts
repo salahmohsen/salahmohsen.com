@@ -29,11 +29,14 @@ const calendarDay = (value: unknown) => asDate(value)?.toISOString().slice(0, 10
 /** How `bodyText` and the Admin row label name the archive owner, who sends every outbound message. */
 export const OWNER_LABEL = 'Owner'
 
+export const inboundSenderId = (row: Message) =>
+  row?.direction === 'inbound' ? positiveRelationId(row.from) : undefined
+
 /** Distinct valid sender IDs in message order. */
 export const inboundSenderIds = (rows: unknown[]) => {
   const ids = new Set<number>()
   for (const row of rows as Message[]) {
-    const id = row?.direction === 'inbound' ? positiveRelationId(row.from) : undefined
+    const id = inboundSenderId(row)
     if (id !== undefined) ids.add(id)
   }
   return [...ids]
@@ -41,7 +44,7 @@ export const inboundSenderIds = (rows: unknown[]) => {
 
 /** The scalar `from` id to store: the row's person when it is inbound and `personNames` has them, otherwise `null`. */
 export const storedSender = (row: Message, personNames: ReadonlyMap<string, string>) => {
-  const id = row?.direction === 'inbound' ? positiveRelationId(row.from) : undefined
+  const id = inboundSenderId(row)
   return id !== undefined && personNames.has(String(id)) ? id : null
 }
 
@@ -59,7 +62,7 @@ export const senderSubjects = (messages: Message[]) => {
 
 const senderLabel = (message: Message, personNames: ReadonlyMap<string, string>) => {
   if (message?.direction === 'outbound') return OWNER_LABEL
-  const id = message?.direction === 'inbound' ? positiveRelationId(message.from) : undefined
+  const id = inboundSenderId(message)
   const name = (id === undefined ? undefined : personNames.get(String(id)))?.trim() ?? ''
   return name === '' ? 'unknown' : name
 }

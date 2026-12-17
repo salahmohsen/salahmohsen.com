@@ -28,6 +28,10 @@ export const positiveRelationId = (value: unknown) => {
   return Number.isInteger(id) && id > 0 && id <= 2_147_483_647 ? id : undefined
 }
 
+/** Only a private-media relationship can identify an archive upload. */
+export const privateUploadId = (node: { relationTo?: string; value?: unknown }) =>
+  node.relationTo === 'private-media' ? positiveRelationId(node.value) : undefined
+
 const childrenOf = (node: Node) => (Array.isArray(node.children) ? node.children : [])
 
 const walk = (node: unknown, visit: (link: Node) => void) => {

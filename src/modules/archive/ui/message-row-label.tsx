@@ -3,10 +3,12 @@
 import { useConfig, usePayloadAPI, useRowLabel } from '@payloadcms/ui'
 import { formatAdminURL } from 'payload/shared'
 
-import { cairoDay, OWNER_LABEL } from '../model/correspondence'
-import { positiveRelationId } from '../model/entry-links'
+import { cairoDay, inboundSenderId, OWNER_LABEL } from '../model/correspondence'
 
 type MessageRow = { direction?: string | null; from?: unknown; sentAt?: string | null }
+
+const matchingName = (id: number, person: { id?: unknown; name?: unknown } | null) =>
+  person && String(person.id) === String(id) && typeof person.name === 'string' ? person.name : null
 
 const PersonName = ({ id }: { id: number }) => {
   const { config } = useConfig()
@@ -14,28 +16,25 @@ const PersonName = ({ id }: { id: number }) => {
     formatAdminURL({ apiRoute: config.routes.api, path: `/people/${id}` }),
     { initialParams: { depth: 0, select: { name: true } } },
   )
-  const resolved =
-    !isLoading && !isError && String(data.id) === String(id) && typeof data.name === 'string'
-  return <bdi>{resolved ? data.name : `#${id}`}</bdi>
+  const name = isLoading || isError ? null : matchingName(id, data)
+  return <bdi>{name ?? `#${id}`}</bdi>
 }
 
 /** Collapsed message row: `YYYY-MM-DD · outbound · Owner` or `YYYY-MM-DD · inbound · <person>`, skipping blank parts. */
 export const MessageRowLabel = () => {
   const { data } = useRowLabel<MessageRow>()
-  const lead = [cairoDay(data.sentAt), data.direction].filter(Boolean).join(' · ')
-  const fromId = data.direction === 'inbound' ? positiveRelationId(data.from) : undefined
-  const who =
-    data.direction === 'outbound' ? (
-      OWNER_LABEL
-    ) : fromId === undefined ? null : (
-      <PersonName key={String(fromId)} id={fromId} />
-    )
-  if (!lead && !who) return <span>New message</span>
+  const owner = data.direction === 'outbound' ? OWNER_LABEL : undefined
+  const lead = [cairoDay(data.sentAt), data.direction, owner].filter(Boolean).join(' · ')
+  const fromId = inboundSenderId(data)
   return (
     <span>
-      {lead}
-      {lead && who ? ' · ' : ''}
-      {who}
+      {lead || 'New message'}
+      {fromId !== undefined && (
+        <>
+          {' · '}
+          <PersonName key={fromId} id={fromId} />
+        </>
+      )}
     </span>
   )
 }

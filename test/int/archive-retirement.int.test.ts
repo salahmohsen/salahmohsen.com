@@ -125,6 +125,16 @@ describe('legacy correspondence retirement', () => {
     await refuses(reason)
   })
 
+  it('protects a different message in the same thread at a retired importRef', async () => {
+    await seed(letters[1]!, first.importRef)
+    await refuses('legacy correspondence')
+  })
+
+  it('protects a legacy message belonging to another thread', async () => {
+    await seed({ ...first, correspondence: letters[8]!.correspondence })
+    await refuses('legacy correspondence')
+  })
+
   it('refuses two predecessors with one message identity', async () => {
     await seed(first)
     await seed({ ...first, bodyMarkdown: 'Different text' })

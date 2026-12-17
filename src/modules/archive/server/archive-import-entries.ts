@@ -8,7 +8,6 @@ import { extractEntryText, hasEntryTextContent } from '../model/entry-text'
 import {
   addWarning,
   ImportInputError,
-  ImportStateError,
   type EntryDraft,
   type MarkdownBlock,
   type Warnings,
@@ -20,12 +19,12 @@ import { bodyKey, draftBody } from './archive-import-body'
 import {
   callOptions,
   emptyCounts,
-  findAll,
   instantOf,
   sameSet,
   type ImportContext,
   type SyncCounts,
 } from './archive-import-context'
+import { entriesForDrafts } from './archive-import-entry-identity'
 
 type Ref = number | string
 type Thread = Extract<EntryDraft, { kind: 'correspondence' }>['correspondence']
@@ -116,26 +115,6 @@ const resolveSubjects = (draft: EntryDraft, ids: SubjectIds, warnings: Warnings)
   const known = resolved.filter((subject) => subject.value !== null)
   addWarning(warnings, 'LINK_AMBIGUOUS', resolved.length - known.length)
   return known as SubjectValue[]
-}
-
-/** Index stored entries, refusing multiple rows for a single import identity, including trash. */
-export const entriesByRef = async (context: ImportContext, refs: string[]) => {
-  const byRef = new Map<string, Entry>()
-  if (!refs.length) return byRef
-  const docs = await findAll(context, 'entries', { 'processing.importRef': { in: refs } })
-  for (const doc of docs) {
-    const ref = doc.processing?.importRef
-    if (!ref) continue
-    if (byRef.has(ref)) throw new ImportStateError('two entries share one importRef')
-    byRef.set(ref, doc)
-  }
-  return byRef
-}
-
-const rejectDuplicateRefs = (drafts: EntryDraft[]) => {
-  if (new Set(drafts.map((draft) => draft.importRef)).size < drafts.length) {
-    throw new ImportInputError('duplicate draft importRef')
-  }
 }
 
 const plan = (draft: EntryDraft, state: EntrySyncState) => {
@@ -259,26 +238,9 @@ export const syncEntries = async (
   drafts: EntryDraft[],
   state: EntrySyncState,
 ) => {
-  rejectDuplicateRefs(drafts)
-  const stored = await entriesByRef(
-    context,
-    drafts.map((draft) => draft.importRef),
-  )
-  for (const draft of drafts) {
-    const doc = stored.get(draft.importRef)
-    if (!doc) continue
-    if (doc.kind !== draft.kind)
-      throw new ImportStateError('entry importRef belongs to a different kind')
-    if (draft.kind === 'correspondence') {
-      if (doc.deletedAt) throw new ImportStateError('replacement thread is trashed')
-      if (
-        doc.correspondence?.threadRef !== draft.importRef ||
-        doc.correspondence.channel !== draft.correspondence.channel
-      ) {
-        throw new ImportStateError('stored thread reference does not match its importRef')
-      }
-    }
-    if (!doc.deletedAt) state.entryIds.set(draft.importRef, doc.id)
+  const stored = await entriesForDrafts(context, drafts)
+  for (const [ref, doc] of stored) {
+    if (!doc.deletedAt) state.entryIds.set(ref, doc.id)
   }
   const items = drafts.map((draft) => plan(draft, state)).filter((item) => !item.empty)
   const result: EntrySyncResult = { ...emptyCounts(), relinked: 0, byKind: {}, needsReview: 0 }

@@ -27,6 +27,7 @@ import {
   linksTo,
   mergeEntrySubjects,
   positiveRelationId,
+  privateUploadId,
   rewriteLinks,
   type SubjectValue,
 } from '../model/entry-links'
@@ -77,10 +78,10 @@ export const omitDeletedUploads: CollectionAfterReadHook = async ({ doc, req }) 
   if (!root) return doc
   const nodes = uploads(root)
   if (!nodes.length) return doc
-  const ids = nodes.map((node) => positiveRelationId(node.value)).filter((id) => id !== undefined)
+  const ids = nodes.map(privateUploadId).filter((id) => id !== undefined)
   const existing = ids.length ? await findByIds(req, 'private-media', ids, {}) : []
   const found = new Set(existing.map(({ id }) => id))
-  const missing = new Set(nodes.filter((node) => !found.has(positiveRelationId(node.value) ?? 0)))
+  const missing = new Set(nodes.filter((node) => !found.has(privateUploadId(node) ?? 0)))
   if (missing.size) pruneUploads(root, missing)
   return doc
 }

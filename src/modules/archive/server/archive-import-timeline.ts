@@ -24,7 +24,7 @@ import {
   type ImportContext,
   type SyncCounts,
 } from './archive-import-context'
-import { entriesByRef } from './archive-import-entries'
+import { entriesByRef } from './archive-import-entry-identity'
 
 type Ref = number | string
 
@@ -111,15 +111,13 @@ const checkIncomingLinks = async (
   }
 }
 
-const replacementFor = (row: Entry, threads: Map<string, string>) => {
-  const ref = row.processing?.importRef
-  const thread = ref && threads.get(ref)
-  const messages = row.correspondence?.messages
+const replacementFor = (row: Entry, ref: string, thread: string | undefined) => {
+  const { channel, threadRef, messages } = row.correspondence ?? {}
   if (
     !thread ||
     row.kind !== 'correspondence' ||
-    row.correspondence?.channel !== 'email' ||
-    row.correspondence.threadRef !== thread ||
+    channel !== 'email' ||
+    threadRef !== thread ||
     messages?.length !== 1 ||
     messages[0]!.externalId !== ref
   ) {
@@ -137,10 +135,13 @@ export const planRetirement = async (context: ImportContext, plan: ImportPlanInp
       sql`SELECT id FROM entries WHERE processing_import_ref IN ${plan.retiredEntryRefs} ORDER BY id FOR UPDATE`,
     )
   }
-  const rows = [...(await entriesByRef(context, plan.retiredEntryRefs)).values()]
-  const targets = new Map(rows.map((row) => [row.id, replacementFor(row, threads)]))
+  const stored = await entriesByRef(context, plan.retiredEntryRefs)
+  const targets = new Map<number, string>()
+  for (const [ref, row] of stored) {
+    targets.set(row.id, replacementFor(row, ref, threads.get(ref)))
+  }
   if (targets.size) await checkIncomingLinks(context, targets, plan.lifeEvents)
-  return { rows, targets, destinations: new Set(threads.values()) }
+  return { rows: [...stored.values()], targets, destinations: new Set(threads.values()) }
 }
 
 /** Trash only single-message predecessors after all replacement threads and citations have synced. */
