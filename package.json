@@ -132,6 +132,9 @@
     "pnpm": "^10.34.10"
   },
   "pnpm": {
+    "patchedDependencies": {
+      "@payloadcms/ui@4.0.0-beta.15": "patches/payload-ui-array-collapse.patch"
+    },
     "onlyBuiltDependencies": [
       "esbuild",
       "unrs-resolver"

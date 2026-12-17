@@ -64,3 +64,49 @@ describe('dream index links', () => {
     ])
   })
 })
+
+describe('body links', () => {
+  const contact = note('Contacts/Mina Halim.md', '---\naliases:\n  - Mina H\n---\n')
+  const book = note('1- Source Material/Books/Sand Book.md', '---\n---\n')
+  const twin = note('Contacts/Nadia Karim.md', '---\naliases:\n  - Shared\n---\n')
+  const twin2 = note('Contacts/Tarek Hossam.md', '---\naliases:\n  - Shared\n---\n')
+
+  const linksOf = (files: ReturnType<typeof note>[]) =>
+    Object.fromEntries(
+      parse([contact, book, twin, twin2, ...files]).entries.map((entry) => [
+        entry.importRef.split('/').pop(),
+        entry.links,
+      ]),
+    )
+
+  it('points links at people, sources and diary notes by stem and by day, and drops the rest', () => {
+    const links = linksOf([
+      diary(
+        '1901-01-01.md',
+        '[[Mina H]] [[Sand Book]] [[1901-01-02]] [[6- Diary/1901-01-02]] [[Shared]] [[Nowhere]]',
+      ),
+      diary('1901-01-02.md', '[[1901-01-02]] [[02-01-1901]]'),
+    ])
+    expect(links['1901-01-01.md']).toEqual([
+      { relationTo: 'people', key: 'mina halim' },
+      { relationTo: 'sources', key: 'sand book' },
+      { relationTo: 'entries', importRef: 'obsidian:6- Diary/1901/1901-01-02.md' },
+      { relationTo: 'entries', importRef: 'obsidian:6- Diary/1901/1901-01-02.md' },
+      null,
+      null,
+    ])
+    expect(links['1901-01-02.md']).toEqual([
+      { relationTo: 'entries', importRef: 'obsidian:6- Diary/1901/1901-01-02.md' },
+      { relationTo: 'entries', importRef: 'obsidian:6- Diary/1901/1901-01-02.md' },
+    ])
+  })
+
+  it('gives null for a day shared by an Arabic note and its .en twin', () => {
+    const links = linksOf([
+      diary('1901-01-01.md', '[[01-02-1901]]'),
+      diary('1901-02-01.md', 'x'),
+      diary('1901-02-01.en.md', 'x'),
+    ])
+    expect(links['1901-01-01.md']).toEqual([null])
+  })
+})

@@ -11,6 +11,7 @@ import {
   voiceTypes,
 } from '../../model/archive-options'
 import { planExtraction, type ExtractionPlan } from '../../model/extraction-plan'
+import { shareSenderNames } from '../entry-links'
 import { inTransaction, isoUtc, readRows, txRows } from './db'
 import { writeExtraction, type EntryRow } from './extraction-writes'
 import { archiveTool, ArchiveToolError } from './tool-response'
@@ -151,6 +152,7 @@ export const commitEntryExtraction = (embed: Embedder) =>
         'document',
       )
       return inTransaction(req, async () => {
+        await shareSenderNames(req)
         const { rows } = await txRows<EntryRow>(
           req,
           sql`SELECT ${entryColumns} FROM entries WHERE id = ${args.entryId} FOR UPDATE`,

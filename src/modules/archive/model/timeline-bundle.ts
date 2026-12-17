@@ -1,12 +1,14 @@
 import { z } from 'zod'
 
-import { correspondenceDirections, datePrecisions, entryKinds, languages } from './archive-options'
+import { datePrecisions, entryKinds, languages, messageDirections } from './archive-options'
 import { nameKey } from './obsidian-links'
 import { prepareObsidianMarkdown } from './obsidian-markdown'
 import {
   mergeWarnings,
   type ChapterDraft,
+  type EntryDraft,
   type ImportPlanInput,
+  type MessageDraft,
   type Warnings,
 } from './import-plan'
 
@@ -21,7 +23,6 @@ const isoDay = z.string().regex(dayPattern).refine(isRealDay, 'not a real calend
 const instant = z.union([isoDay, z.iso.datetime({ offset: true })])
 const reference = z
   .string()
-  .trim()
   .min(1)
   .max(512)
   .refine((value) => !/\s/.test(value), 'must not contain whitespace')
@@ -43,8 +44,8 @@ const entrySchema = z.strictObject({
     .strictObject({
       sender: z.string(),
       recipient: z.string(),
-      threadRef: z.string().nullable(),
-      direction: z.enum(correspondenceDirections),
+      threadRef: reference.regex(/^gmail:thread:[a-f0-9]+$/i),
+      direction: z.enum(messageDirections),
     })
     .nullable(),
 })
@@ -64,9 +65,36 @@ const lifeEventSchema = z.strictObject({
   sourceEntryImportRefs: z.array(z.string()),
 })
 
+type BundleEntry = {
+  importRef: string
+  kind: string
+  correspondence: {
+    sender: string
+    recipient: string
+    threadRef: string
+    direction: string
+  } | null
+  writtenAt: string | null
+}
+
+const threadIssues = (entries: BundleEntry[], refs: Set<string>) =>
+  entries.flatMap(({ importRef, kind, correspondence, writtenAt }) => {
+    if (correspondence === null || kind !== 'correspondence') return []
+    return [
+      ...(!/^gmail:msg:[a-f0-9]+$/i.test(importRef) ? ['invalid Gmail message reference'] : []),
+      ...(writtenAt === null ? ['correspondence needs a threadRef and a writtenAt'] : []),
+      ...(correspondence.direction === 'inbound' && nameKey(correspondence.sender) === ''
+        ? ['an inbound message needs a sender']
+        : []),
+      ...(refs.has(correspondence.threadRef)
+        ? ['thread reference collides with an entry importRef']
+        : []),
+    ]
+  })
+
 const consistencyIssues = (bundle: {
   chapters: Array<{ label: string }>
-  entries: Array<{ importRef: string; kind: string; correspondence: unknown }>
+  entries: BundleEntry[]
   lifeEvents: Array<{ importRef: string; sourceEntryImportRefs: string[] }>
 }) => {
   const refs = new Set(bundle.entries.map((entry) => entry.importRef))
@@ -83,6 +111,7 @@ const consistencyIssues = (bundle: {
     ...bundle.entries
       .filter((entry) => (entry.correspondence !== null) !== (entry.kind === 'correspondence'))
       .map(() => 'correspondence must be present exactly when kind is correspondence'),
+    ...threadIssues(bundle.entries, refs),
     ...bundle.lifeEvents
       .flatMap((event) => event.sourceEntryImportRefs)
       .filter((ref) => !refs.has(ref))
@@ -107,33 +136,103 @@ export type TimelineBundle = z.infer<typeof timelineBundleSchema>
 
 const day = (value: string) => `${value}T00:00:00.000Z`
 
-/** The import plan of a validated bundle; people are named by key and resolved against the database. */
+type BundleEntryDraft = TimelineBundle['entries'][number]
+type Message = BundleEntryDraft & {
+  correspondence: NonNullable<BundleEntryDraft['correspondence']>
+}
+
+const instantMs = (value: string | null) => new Date(value ?? 0).getTime()
+
+const byWrittenAt = (a: Message, b: Message) =>
+  instantMs(a.writtenAt) - instantMs(b.writtenAt) || (a.importRef < b.importRef ? -1 : 1)
+
+const subjectKeysOf = (names: string[]) =>
+  [...new Set(names.map((name) => nameKey(name)).filter((key) => key !== ''))].map((key) => ({
+    relationTo: 'people' as const,
+    key,
+  }))
+
+const counterpartName = ({ correspondence }: Message) =>
+  correspondence.direction === 'inbound' ? correspondence.sender : correspondence.recipient
+
+const messageDraft = ({ correspondence, writtenAt, bodyMarkdown, importRef }: Message) => {
+  const base = {
+    sentAt: new Date(writtenAt ?? 0).toISOString(),
+    body: bodyMarkdown,
+    externalId: importRef,
+  }
+  return correspondence.direction === 'inbound'
+    ? ({
+        ...base,
+        direction: 'inbound',
+        fromKey: nameKey(correspondence.sender),
+      } satisfies MessageDraft)
+    : ({ ...base, direction: 'outbound', fromKey: null } satisfies MessageDraft)
+}
+
+const threadDraft = (threadRef: string, group: Message[]) => {
+  const [first, ...rest] = [...group].sort(byWrittenAt)
+  const sorted = [first!, ...rest]
+  const last = sorted.at(-1)!
+  return {
+    importRef: threadRef,
+    kind: 'correspondence',
+    title: first!.title,
+    language:
+      new Set(sorted.map((message) => message.language)).size === 1 ? first!.language : 'mixed',
+    occurredAt: day(first!.occurredAt),
+    datePrecision: first!.datePrecision,
+    writtenAt: new Date(last.writtenAt ?? 0).toISOString(),
+    needsReview: false,
+    subjects: subjectKeysOf(
+      sorted.flatMap((message) => [...message.subjectPeopleNames, counterpartName(message)]),
+    ),
+    correspondence: {
+      channel: 'email',
+      threadRef,
+      messages: sorted.map(messageDraft),
+    },
+  } satisfies EntryDraft
+}
+
+const isMessage = (entry: BundleEntryDraft): entry is Message =>
+  entry.kind === 'correspondence' && entry.correspondence !== null
+
+/** The import plan of a validated bundle; people are named by key and resolved against the database, and the messages of a thread become one entry. */
 export const timelinePlan = (bundle: TimelineBundle) => {
   const warnings: Warnings = {}
-  const entries = bundle.entries.map((entry) => {
-    const prepared = prepareObsidianMarkdown(entry.bodyMarkdown)
-    mergeWarnings(warnings, prepared.warnings)
-    return {
-      importRef: entry.importRef,
-      title: entry.title,
-      kind: entry.kind,
-      language: entry.language,
-      occurredAt: day(entry.occurredAt),
-      datePrecision: entry.datePrecision,
-      writtenAt: entry.writtenAt === null ? null : new Date(entry.writtenAt).toISOString(),
-      needsReview: false,
-      blocks: prepared.blocks,
-      subjects: [...new Set(entry.subjectPeopleNames.map((name) => nameKey(name)))].map((key) => ({
-        relationTo: 'people' as const,
-        key,
-      })),
-      correspondence: entry.correspondence,
-    }
-  })
+  const messages = bundle.entries.filter(isMessage)
+  const threads = new Map<string, Message[]>()
+  for (const message of messages) {
+    const ref = message.correspondence.threadRef
+    threads.set(ref, [...(threads.get(ref) ?? []), message])
+  }
+  const threadOf = new Map(
+    messages.map((message) => [message.importRef, message.correspondence.threadRef] as const),
+  )
+  const diary = bundle.entries
+    .filter((entry) => !isMessage(entry))
+    .map((entry) => {
+      const prepared = prepareObsidianMarkdown(entry.bodyMarkdown)
+      mergeWarnings(warnings, prepared.warnings)
+      return {
+        importRef: entry.importRef,
+        title: entry.title,
+        kind: entry.kind as Exclude<EntryDraft['kind'], 'correspondence'>,
+        language: entry.language,
+        occurredAt: day(entry.occurredAt),
+        datePrecision: entry.datePrecision,
+        writtenAt: entry.writtenAt === null ? null : new Date(entry.writtenAt).toISOString(),
+        needsReview: false,
+        blocks: prepared.blocks,
+        subjects: subjectKeysOf(entry.subjectPeopleNames),
+        links: prepared.targetKeys.map(() => null),
+      } satisfies EntryDraft
+    })
   return {
     people: [],
     sources: [],
-    entries,
+    entries: [...diary, ...[...threads].map(([threadRef, group]) => threadDraft(threadRef, group))],
     chapters: bundle.chapters.map((chapter) => ({
       label: chapter.label,
       startDate: day(chapter.startDate),
@@ -144,8 +243,11 @@ export const timelinePlan = (bundle: TimelineBundle) => {
       title: event.title,
       occurredAt: day(event.occurredAt),
       datePrecision: event.datePrecision,
-      sourceEntryImportRefs: event.sourceEntryImportRefs,
+      sourceEntryImportRefs: [
+        ...new Set(event.sourceEntryImportRefs.map((ref) => threadOf.get(ref) ?? ref)),
+      ],
     })),
+    retiredEntryRefs: [...threadOf.keys()],
     warnings,
   } satisfies ImportPlanInput
 }

@@ -139,19 +139,20 @@ export type SupportedTimezones =
   | 'Pacific/Fiji';
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "LexicalNodes_3201F576".
+ * via the `definition` "LexicalNodes_2DCD1B39".
  */
-export type LexicalNodes_3201F576 =
+export type LexicalNodes_2DCD1B39 =
   | SerializedTextNode
   | SerializedTabNode
   | SerializedLineBreakNode
-  | SerializedParagraphNode<LexicalNodes_3201F576>
-  | SerializedAutoLinkNode<LexicalNodes_3201F576, LexicalLinkFields>
-  | SerializedLinkNode<LexicalNodes_3201F576, LexicalLinkFields>
-  | SerializedListNode<LexicalNodes_3201F576>
-  | SerializedListItemNode<LexicalNodes_3201F576>
-  | SerializedQuoteNode<LexicalNodes_3201F576>
-  | SerializedHeadingNode<LexicalNodes_3201F576, 'h2' | 'h3'>;
+  | SerializedParagraphNode<LexicalNodes_2DCD1B39>
+  | SerializedUploadNode<'private-media'>
+  | SerializedAutoLinkNode<LexicalNodes_2DCD1B39, LexicalLinkFields>
+  | SerializedLinkNode<LexicalNodes_2DCD1B39, LexicalLinkFields>
+  | SerializedListNode<LexicalNodes_2DCD1B39>
+  | SerializedListItemNode<LexicalNodes_2DCD1B39>
+  | SerializedQuoteNode<LexicalNodes_2DCD1B39>
+  | SerializedHeadingNode<LexicalNodes_2DCD1B39, 'h2' | 'h3'>;
 /**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "LexicalNodes_3DE324E4".
@@ -632,10 +633,20 @@ export interface Entry {
   id: number;
   title: string;
   kind: 'diary' | 'reflection' | 'dream' | 'poem' | 'correspondence' | 'note';
-  body: LexicalRichText<LexicalNodes_3201F576>;
+  body?: LexicalRichText<LexicalNodes_2DCD1B39>;
+  correspondence?: {
+    channel?: ('email' | 'whatsapp' | 'telegram' | 'messenger' | 'other') | null;
+    threadRef?: string | null;
+    messages: {
+      direction: 'outbound' | 'inbound';
+      sentAt?: string | null;
+      from?: (number | null) | Person;
+      body: string;
+      externalId?: string | null;
+      id?: string | null;
+    }[];
+  };
   bodyText?: string | null;
-  occurredAt?: string | null;
-  datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
   writtenAt?: string | null;
   subjects?:
     | (
@@ -649,14 +660,7 @@ export interface Entry {
           }
       )[]
     | null;
-  attachments?: (number | PrivateMedia)[] | null;
   sourceUrl?: string | null;
-  correspondence?: {
-    sender?: string | null;
-    recipient?: string | null;
-    threadRef?: string | null;
-    direction?: ('outbound' | 'inbound' | 'dialogue') | null;
-  };
   mentions?: {
     docs?: (number | Mention)[];
     hasNextPage?: boolean;
@@ -667,8 +671,10 @@ export interface Entry {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
-  needsReview?: boolean | null;
+  occurredAt?: string | null;
+  datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
   language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
+  needsReview?: boolean | null;
   processing?: {
     contentFingerprint?: string | null;
     lastExtractedFingerprint?: string | null;
@@ -698,21 +704,25 @@ export interface Entry {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "sources".
+ * via the `definition` "people".
  */
-export interface Source {
+export interface Person {
   id: number;
-  title: string;
-  type: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
-  creator?: string | null;
-  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
-  url?: string | null;
+  name: string;
+  roleLabel?: string | null;
   aliases?:
     | {
         value: string;
         id?: string | null;
       }[]
     | null;
+  mergedInto?: (number | null) | Person;
+  notes?: string | null;
+  lifeEvents?: {
+    docs?: (number | LifeEvent)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   mentions?: {
     docs?: (number | Mention)[];
     hasNextPage?: boolean;
@@ -723,8 +733,47 @@ export interface Source {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
-  status?: ('want' | 'in-progress' | 'finished' | 'abandoned') | null;
-  needsReview?: boolean | null;
+  reviewStatus?: ('proposed' | 'verified' | 'merged') | null;
+  isRolePlaceholder?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "life-events".
+ */
+export interface LifeEvent {
+  id: number;
+  title: string;
+  occurredAt?: string | null;
+  datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
+  sourceEntries?: (number | Entry)[] | null;
+  dateProvenance?: {
+    anchorPhrase?: string | null;
+    computedFrom?: string | null;
+  };
+  possibleDuplicateOf?: (number | null) | LifeEvent;
+  status?: ('proposed' | 'confirmed' | 'dismissed') | null;
+  importRef?: string | null;
+  people?: (number | Person)[] | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -868,25 +917,21 @@ export interface Connection {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "people".
+ * via the `definition` "sources".
  */
-export interface Person {
+export interface Source {
   id: number;
-  name: string;
-  roleLabel?: string | null;
+  title: string;
+  type: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
+  creator?: string | null;
+  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
+  url?: string | null;
   aliases?:
     | {
         value: string;
         id?: string | null;
       }[]
     | null;
-  mergedInto?: (number | null) | Person;
-  notes?: string | null;
-  lifeEvents?: {
-    docs?: (number | LifeEvent)[];
-    hasNextPage?: boolean;
-    totalDocs?: number;
-  };
   mentions?: {
     docs?: (number | Mention)[];
     hasNextPage?: boolean;
@@ -897,47 +942,8 @@ export interface Person {
     hasNextPage?: boolean;
     totalDocs?: number;
   };
-  reviewStatus?: ('proposed' | 'verified' | 'merged') | null;
-  isRolePlaceholder?: boolean | null;
-  createdBy?:
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null)
-    | ({
-        relationTo: 'agents';
-        value: number | Agent;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null)
-    | ({
-        relationTo: 'agents';
-        value: number | Agent;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "life-events".
- */
-export interface LifeEvent {
-  id: number;
-  title: string;
-  occurredAt?: string | null;
-  datePrecision?: ('exact' | 'month' | 'year' | 'circa' | 'undated') | null;
-  sourceEntries?: (number | Entry)[] | null;
-  dateProvenance?: {
-    anchorPhrase?: string | null;
-    computedFrom?: string | null;
-  };
-  possibleDuplicateOf?: (number | null) | LifeEvent;
-  status?: ('proposed' | 'confirmed' | 'dismissed') | null;
-  importRef?: string | null;
-  people?: (number | Person)[] | null;
+  status?: ('want' | 'in-progress' | 'finished' | 'abandoned') | null;
+  needsReview?: boolean | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -1418,25 +1424,32 @@ export interface EntriesSelect<T extends boolean = true> {
   title?: T;
   kind?: T;
   body?: T;
-  bodyText?: T;
-  occurredAt?: T;
-  datePrecision?: T;
-  writtenAt?: T;
-  subjects?: T;
-  attachments?: T;
-  sourceUrl?: T;
   correspondence?:
     | T
     | {
-        sender?: T;
-        recipient?: T;
+        channel?: T;
         threadRef?: T;
-        direction?: T;
+        messages?:
+          | T
+          | {
+              direction?: T;
+              sentAt?: T;
+              from?: T;
+              body?: T;
+              externalId?: T;
+              id?: T;
+            };
       };
+  bodyText?: T;
+  writtenAt?: T;
+  subjects?: T;
+  sourceUrl?: T;
   mentions?: T;
   lifeEvents?: T;
-  needsReview?: T;
+  occurredAt?: T;
+  datePrecision?: T;
   language?: T;
+  needsReview?: T;
   processing?:
     | T
     | {
@@ -1911,6 +1924,20 @@ export interface SerializedParagraphNode<TChildren> extends SerializedLexicalEle
   textFormat: number;
   textStyle: string;
 }
+
+export type SerializedUploadNode<TSlugs extends keyof Config['collections'], TFields = { [k: string]: unknown }> = {
+  type: 'upload';
+  format: LexicalElementFormat;
+  id: string;
+  /** @deprecated Ignored when loading. Typed as required only to match Lexical's types: rich text sent through the API, CLI or MCP may not contain it. */
+  version: number;
+  fields: TFields;
+} & {
+  [TSlug in TSlugs]: {
+    relationTo: TSlug;
+    value: Config['collections'][TSlug]['id'] | Config['collections'][TSlug];
+  };
+}[TSlugs];
 
 export interface LexicalLinkFields {
   [k: string]: unknown;

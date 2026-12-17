@@ -1,4 +1,10 @@
-import { validations, type ArrayField, type DateFieldValidation, type SelectField } from 'payload'
+import {
+  validations,
+  type ArrayField,
+  type DateFieldValidation,
+  type SelectField,
+  type TextareaFieldValidation,
+} from 'payload'
 
 import { BIDI_AUTO_CLASS } from '@/shared/config/adminClasses'
 
@@ -54,4 +60,12 @@ export const validateChapterEnd: DateFieldValidation = (value, options) => {
   const start = calendarDay((options.siblingData as { startDate?: unknown } | undefined)?.startDate)
   if (end === undefined || start === undefined) return true
   return end >= start || 'A chapter cannot end before it starts.'
+}
+
+/** `textarea` required check that also rejects text that is only whitespace. */
+export const requiredTrimmed: TextareaFieldValidation = (value, options) => {
+  const standard = validations.textarea(value, options)
+  return standard === true && typeof value === 'string' && value.trim() === ''
+    ? options.req.t('validation:required')
+    : standard
 }

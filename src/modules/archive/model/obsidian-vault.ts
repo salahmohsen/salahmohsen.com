@@ -58,6 +58,7 @@ export const parseObsidianVault = (
     entries,
     chapters: [],
     lifeEvents: [],
+    retiredEntryRefs: [],
     warnings,
   } satisfies ImportPlanInput
 }

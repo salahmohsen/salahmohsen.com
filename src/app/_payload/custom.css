@@ -1,11 +1,23 @@
-.bidi-auto .form-input {
+.bidi-auto .form-input,
+.bidi-auto textarea {
   unicode-bidi: plaintext;
+}
+
+.entry-body.rich-text-lexical {
+  --content-editable-padding-block-start: 20px;
+  --content-editable-padding-inline-start: 28px;
 }
 
 .entry-body .ContentEditable__root {
   min-height: 55vh;
+  padding: var(--content-editable-padding-block-start) var(--content-editable-padding-inline-start);
+  line-height: 1.75;
 }
 
-.bidi-auto .ContentEditable__root li {
+.entry-body .LexicalEditorTheme__placeholder {
+  line-height: 1.75;
+}
+
+.bidi-auto .ContentEditable__root :is(p, h2, h3, blockquote, li) {
   unicode-bidi: plaintext;
 }

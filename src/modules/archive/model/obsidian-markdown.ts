@@ -29,29 +29,31 @@ export const linkBasename = (target: string) =>
     .replace(/\.md$/i, '')
     .trim()
 
-/**
- * Replaces Obsidian wikilinks and relative Markdown links by their visible text and lists the match key of every vault target.
- * `http(s)` and `mailto` links stay Markdown links, autolinks become links, embeds and relative images disappear.
- */
-export const renderObsidianLinks = (markdown: string) => {
+const placeholderHref = /^obsidian-link:\d+$/
+const noteName = (href: string) => (/\.md(?:#.*)?$/i.test(decode(href)) ? linkBasename(href) : '')
+
+const replaceObsidianLinks = (
+  markdown: string,
+  renderVaultLink?: (display: string, index: number) => string,
+) => {
   const targetKeys: string[] = []
   const warnings: Warnings = {}
-  const target = (name: string) => {
+  const target = (name: string, display: string) => {
     const key = normalizeArabicSearch(name)
-    if (key !== '') targetKeys.push(key)
+    if (key === '') return display
+    targetKeys.push(key)
+    return renderVaultLink?.(display, targetKeys.length - 1) ?? display
   }
   const render = (match: string, ...groups: Array<string | undefined>) => {
-    const [wiki, alias, label, href] = groups
+    const [wiki, alias, label = '', href = ''] = groups
     if (wiki !== undefined) {
       const name = linkBasename(wiki)
-      target(name)
-      return alias?.trim() ? alias.trim() : name
+      return target(name, alias?.trim() ? alias.trim() : name)
     }
-    if (externalHref.test(href ?? '')) return match
-    const name = /\.md(?:#.*)?$/i.test(decode(href ?? '')) ? linkBasename(href ?? '') : ''
+    if (externalHref.test(href) || (renderVaultLink && placeholderHref.test(href))) return match
+    const name = noteName(href)
     if (name === '') addWarning(warnings, 'LINK_MALFORMED')
-    else target(name)
-    return label ?? ''
+    return name === '' ? label : target(name, label)
   }
   let text = markdown.replace(embed, '').replace(relativeImage, '').replace(autolink, '[$1]($1)')
   for (let pass = 0; pass < 4; pass++) {
@@ -61,6 +63,21 @@ export const renderObsidianLinks = (markdown: string) => {
   }
   return { text, targetKeys, warnings }
 }
+
+/**
+ * Replaces Obsidian wikilinks and relative Markdown links by their visible text and lists the match key of every vault target.
+ * `http(s)` and `mailto` links stay Markdown links, autolinks become links, embeds and relative images disappear.
+ */
+export const renderObsidianLinks = (markdown: string) => replaceObsidianLinks(markdown)
+
+/**
+ * Like `renderObsidianLinks`, but each vault link keeps its text as a Markdown link to `obsidian-link:<n>`, `n` being its place in `targetKeys`.
+ * Display text that holds brackets stays plain, because the Markdown converter would leave them literal.
+ */
+export const linkObsidianMarkdown = (markdown: string) =>
+  replaceObsidianLinks(markdown, (display, index) =>
+    /[[\]]/.test(display) ? display : `[${display}](obsidian-link:${index})`,
+  )
 
 export type PreparedMarkdown = { blocks: MarkdownBlock[]; targetKeys: string[]; warnings: Warnings }
 
@@ -99,8 +116,8 @@ const boundaryBlocks = (shape: 'blank' | 'break' | 'heading', line: string, warn
  * blank lines separate blocks, adjacent prose lines stay one `prose` block, lists and quotes are runs,
  * `#` becomes `##`, `####` and deeper become `###`, thematic breaks are dropped and trailing hard-break marks are stripped.
  */
-export const prepareObsidianMarkdown = (markdown: string) => {
-  const rendered = renderObsidianLinks(markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'))
+export const prepareObsidianMarkdown = (markdown: string, renderLinks = linkObsidianMarkdown) => {
+  const rendered = renderLinks(markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'))
   const warnings = rendered.warnings
   addWarning(warnings, 'MD_FOOTNOTE_LITERAL', rendered.text.match(footnote)?.length ?? 0)
   const blocks: MarkdownBlock[] = []

@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { payloadApiHandlers } from '@payloadcms/tanstack-start/routes'
-import { getPayload, handleEndpoints, type Payload, type SanitizedConfig } from 'payload'
+import {
+  getPayload,
+  handleEndpoints,
+  type Payload,
+  type SanitizedConfig,
+  type Where,
+} from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
@@ -517,6 +523,155 @@ describe('agents and MCP', () => {
         expect(sortBody.status).toBe(400)
         expect(byText.status).toBe(200)
         expect((await byText.json()).docs.map((doc: { id: number }) => doc.id)).toEqual([entryId])
+      })
+    })
+
+    describe('correspondence threads', () => {
+      const phrase = `رسالة سرية ${randomUUID()}`
+      const outbound = `question ${randomUUID()}`
+      const inbound = `reply ${randomUUID()}`
+      let personId: number
+      let threadId: number
+
+      beforeAll(async () => {
+        const person = await payload.create({
+          collection: 'people',
+          data: { name: `sender ${phrase}` },
+          overrideAccess: true,
+        })
+        const thread = await payload.create({
+          collection: 'entries',
+          data: {
+            title: `thread ${phrase}`,
+            kind: 'correspondence',
+            correspondence: {
+              channel: 'email',
+              threadRef: `gmail:thread:${phrase}`,
+              messages: [
+                { direction: 'outbound', sentAt: '2026-01-01T10:00:00.000Z', body: outbound },
+                {
+                  direction: 'inbound',
+                  sentAt: '2026-01-02T10:00:00.000Z',
+                  from: person.id,
+                  body: inbound,
+                },
+              ],
+            },
+          },
+          overrideAccess: true,
+        })
+        personId = person.id
+        threadId = thread.id
+      })
+
+      afterAll(async () => {
+        await payload.delete({
+          collection: 'entries',
+          id: threadId,
+          trash: true,
+          overrideAccess: true,
+        })
+        await payload.delete({ collection: 'people', id: personId, overrideAccess: true })
+      })
+
+      const queryEntries = async (where: object, name: 'findDocuments' | 'countDocuments') => {
+        const response = await mcp('tools/call', asAgent(), {
+          name,
+          arguments: { slug: 'entries', where },
+        })
+        return (await response.json()).result as {
+          content: Array<{ text: string }>
+        }
+      }
+
+      it('gives agents the compiled text, channel, thread reference and senders but no messages', async () => {
+        const result = await queryEntries({ id: { equals: threadId } }, 'findDocuments')
+        const doc = JSON.parse(
+          /```json\n([\s\S]*?)\n```/.exec(result.content[0]?.text ?? '')?.[1] ?? 'null',
+        )
+        const rest = (
+          await (await json('GET', `/api/entries?where[id][equals]=${threadId}`, asAgent())).json()
+        ).docs[0]
+
+        for (const seen of [doc, rest]) {
+          expect(seen.bodyText).toContain(phrase)
+          expect(seen.bodyText.split('\n')).toEqual([
+            '[2026-01-01 | outbound | Owner]',
+            outbound,
+            '',
+            `[2026-01-02 | inbound | sender ${phrase}]`,
+            inbound,
+          ])
+          expect(seen).not.toHaveProperty('body')
+          expect(seen.correspondence).toMatchObject({
+            channel: 'email',
+            threadRef: `gmail:thread:${phrase}`,
+          })
+          expect(seen.correspondence).not.toHaveProperty('messages')
+          expect(
+            seen.subjects.map((subject: { value: number | { id: number } }) =>
+              typeof subject.value === 'object' ? subject.value.id : subject.value,
+            ),
+          ).toEqual([personId])
+        }
+      })
+
+      it('refuses agent filters on the message text and the message sender', async () => {
+        const byBody = await json(
+          'GET',
+          '/api/entries?where[correspondence.messages.body][like]=x',
+          asAgent(),
+        )
+        const bySender = await json(
+          'GET',
+          `/api/entries?where[correspondence.messages.from][equals]=${personId}`,
+          asAgent(),
+        )
+
+        expect(byBody.status).toBe(400)
+        expect(bySender.status).toBe(400)
+        const byChannel = await json(
+          'GET',
+          `/api/entries?where[correspondence.channel][equals]=email&where[id][equals]=${threadId}`,
+          asAgent(),
+        )
+        expect(byChannel.status).toBe(200)
+        expect((await byChannel.json()).docs).toMatchObject([{ id: threadId }])
+        const { user } = await payload.auth({ headers: new Headers({ Authorization: asAgent() }) })
+        const selected = await payload.findByID({
+          collection: 'entries',
+          id: threadId,
+          user,
+          overrideAccess: false,
+          select: { correspondence: { channel: true, messages: { from: true, body: true } } },
+        })
+        expect(selected.correspondence).toEqual({ channel: 'email' })
+        const filters: Where[] = [
+          { 'correspondence.messages.body': { like: 'x' } },
+          { 'correspondence.messages.from': { equals: personId } },
+          { 'correspondence.messages.externalId': { equals: 'test' } },
+        ]
+        for (const where of filters) {
+          for (const name of ['findDocuments', 'countDocuments'] as const) {
+            expect((await queryEntries(where, name)).content[0]?.text).toContain(
+              'cannot be queried',
+            )
+          }
+          await expect(
+            payload.count({ collection: 'entries', user, overrideAccess: false, where }),
+          ).rejects.toMatchObject({ status: 400 })
+        }
+      })
+
+      it('lets users read the messages', async () => {
+        const doc = await (
+          await json('GET', `/api/entries/${threadId}?depth=0`, `JWT ${userToken}`)
+        ).json()
+
+        expect(doc.correspondence.messages).toMatchObject([
+          { direction: 'outbound', body: outbound },
+          { direction: 'inbound', body: inbound, from: personId },
+        ])
       })
     })
 

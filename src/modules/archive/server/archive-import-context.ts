@@ -1,10 +1,12 @@
-import type { Payload, Where } from 'payload'
+import type { Payload, PayloadRequest, Where } from 'payload'
+
+import { inSequence } from '@/shared/lib/in-sequence'
 
 /** Everything a sync step needs: `apply` writes through `req` (one transaction), otherwise steps only read and count. */
 export type ImportContext = {
   payload: Payload
   apply: boolean
-  req: { transactionID: string | number } | undefined
+  req: PayloadRequest | undefined
 }
 
 export type SyncCounts = { create: number; update: number; unchanged: number }
@@ -38,16 +40,6 @@ export const findAll = async <Slug extends 'people' | 'sources' | 'entries' | 'l
     ...callOptions(context),
   })
   return docs
-}
-
-/** Runs `step` on each item one after another, because every step shares one transaction connection and steps must not overlap. */
-export const inSequence = async <Item, Out>(items: Item[], step: (item: Item) => Promise<Out>) => {
-  const results: Out[] = []
-  await items.reduce(
-    (previous, item) => previous.then(() => step(item)).then((result) => void results.push(result)),
-    Promise.resolve(),
-  )
-  return results
 }
 
 /** Runs the named steps in order and returns their results under the same names. */

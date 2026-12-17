@@ -3,13 +3,14 @@ import type { CollectionConfig } from 'payload'
 import { archiveTrashHiddenFromAgents } from '@/core/server/access'
 
 import { seedStatuses, seedTypes } from '../model/archive-options'
+import { requireLiveEntries } from './entry-links'
 import { bidi } from './fields'
 
 export const CreativeSeeds = {
   slug: 'creative-seeds',
   access: archiveTrashHiddenFromAgents,
   admin: {
-    group: 'Archive',
+    group: 'Brain',
     useAsTitle: 'workingQuestion',
     defaultColumns: ['workingQuestion', 'seedType', 'status', 'medium', 'score'],
   },
@@ -30,7 +31,13 @@ export const CreativeSeeds = {
               maxRows: 3,
               fields: [{ name: 'question', type: 'text', required: true, admin: bidi }],
             },
-            { name: 'riffs', type: 'relationship', relationTo: 'entries', hasMany: true },
+            {
+              name: 'riffs',
+              type: 'relationship',
+              relationTo: 'entries',
+              hasMany: true,
+              hooks: { beforeChange: [requireLiveEntries] },
+            },
           ],
         },
         {

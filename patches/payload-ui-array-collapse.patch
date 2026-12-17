@@ -1,0 +1,12 @@
+diff --git a/dist/forms/fieldSchemasToFormState/addFieldStatePromise.js b/dist/forms/fieldSchemasToFormState/addFieldStatePromise.js
+--- a/dist/forms/fieldSchemasToFormState/addFieldStatePromise.js
++++ b/dist/forms/fieldSchemasToFormState/addFieldStatePromise.js
+@@ -244,7 +244,7 @@
+               previousRow,
+               row
+             });
+-            if (isCollapsed) {
++            if (isCollapsed && (renderAllFields || previousRow?.collapsed === undefined)) {
+               newRow.collapsed = true;
+             }
+             acc.rows.push(newRow);

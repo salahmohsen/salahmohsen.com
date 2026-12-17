@@ -7,6 +7,7 @@ RUN npm install -g "$(node -p "require('./package.json').packageManager")"
 FROM base AS deps
 RUN apk add --no-cache libc6-compat
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches ./patches
 # `prepare` runs the hook installer, which returns early without .git.
 COPY scripts/install-commit-hooks.mjs ./scripts/install-commit-hooks.mjs
 RUN --mount=type=cache,id=salahmohsen-pnpm,target=/pnpm/store,sharing=locked \

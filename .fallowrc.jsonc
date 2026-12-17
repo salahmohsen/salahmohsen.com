@@ -14,14 +14,7 @@
     ".opencode/plugins/*.js",
     "plopfile.mjs",
   ],
-  "ignorePatterns": [
-    "**/*.gen.*",
-    "src/payload-types.ts",
-    "src/app/_payload/importMap.js",
-    "prototypes/**",
-    "docs/**",
-    "env.d.ts",
-  ],
+  "ignorePatterns": ["**/*.gen.*", "src/payload-types.ts", "prototypes/**", "docs/**", "env.d.ts"],
   "ignoreDependencies": [
     "@interfere/landmines",
     "eslint-import-resolver-typescript",

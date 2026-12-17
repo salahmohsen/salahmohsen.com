@@ -8,7 +8,7 @@ export const ArchiveProfile = {
   slug: 'archive-profile',
   label: 'Life Profile',
   access: { read: isAdminUser, update: isAdminUser },
-  admin: { group: 'Archive' },
+  admin: { group: 'Brain' },
   versions: false,
   fields: [
     { name: 'birthDate', type: 'date', validate: validateCalendarDate },

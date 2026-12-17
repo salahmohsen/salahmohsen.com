@@ -3,19 +3,22 @@ import type { CollectionConfig } from 'payload'
 import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
 import { languages, sourceTypes } from '../model/archive-options'
+import { lockEntryLinks, unlinkFromEntries } from './entry-links'
 import { aliasesField, bidi } from './fields'
 
 export const Sources = {
   slug: 'sources',
   access: archiveCreateForAgents,
   admin: {
-    group: 'Archive',
+    group: 'Brain',
     useAsTitle: 'title',
     defaultColumns: ['title', 'type', 'creator', 'status', 'needsReview'],
   },
   llmInstructions:
     'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Agents can find, count and create sources; check for an existing title or alias before creating one.',
   hooks: {
+    afterDelete: [unlinkFromEntries('sources')],
+    beforeOperation: [lockEntryLinks],
     beforeChange: [
       ({ data, operation, req }) =>
         operation === 'create' && req.user?.collection === 'agents'
@@ -58,6 +61,7 @@ export const Sources = {
       fields: [
         {
           name: 'mentions',
+          label: 'Evidence',
           type: 'join',
           collection: 'mentions',
           on: 'source',
