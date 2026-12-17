@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { asc, cosineDistance, inArray } from '@payloadcms/db-postgres/drizzle'
+import { fieldReducer } from '@payloadcms/ui'
+import { fieldSchemasToFormState } from '@payloadcms/ui/forms/fieldSchemasToFormState'
 import {
   createPayloadRequest,
   getPayload,
@@ -14,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
 import type { Agent, User } from '@/payload-types'
+import { correspondenceField } from '@/modules/archive/collections/entry-correspondence'
 import { inTransaction, txRows } from '@/modules/archive/collections/mcp/db'
 import { normalizeArabicSearch } from '@/modules/archive/model/arabic-search'
 import { contentFingerprint } from '@/modules/archive/model/content-fingerprint'
@@ -800,6 +803,34 @@ describe('archive', () => {
         data: { name: `${name} ${tag}` },
         overrideAccess: true,
       })
+
+    it('keeps a message open when a refresh started before it was reopened', async () => {
+      const path = 'correspondence.messages'
+      const id = randomUUID()
+      const form = {
+        data: thread([outbound('hello', { id })]),
+        fields: [correspondenceField],
+        fieldSchemaMap: undefined,
+        permissions: {},
+        preferences: { fields: {} },
+        req: await createPayloadRequest({ payload, user: asUser }),
+        schemaPath: 'entries',
+      }
+      const initial = await fieldSchemasToFormState({ ...form, renderAllFields: true })
+      expect(initial[path]?.rows).toMatchObject([{ id, collapsed: true }])
+      const refresh = await fieldSchemasToFormState({
+        ...form,
+        previousFormState: initial,
+        renderAllFields: false,
+      })
+      const reopened = fieldReducer(initial, {
+        type: 'SET_ROW_COLLAPSED',
+        path,
+        updatedRows: [{ id, collapsed: false }],
+      })
+      const merged = fieldReducer(reopened, { type: 'MERGE_SERVER_STATE', serverState: refresh })
+      expect(merged[path]?.rows).toMatchObject([{ id, collapsed: false }])
+    })
 
     it('rejects a diary entry without text, an empty thread and a blank message', async () => {
       const diary = await fail(
