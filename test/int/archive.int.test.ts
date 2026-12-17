@@ -1,17 +1,22 @@
 import { randomUUID } from 'node:crypto'
+import { sql } from '@payloadcms/db-postgres'
 import { asc, cosineDistance, inArray } from '@payloadcms/db-postgres/drizzle'
 import {
+  createPayloadRequest,
   getPayload,
   handleEndpoints,
   ValidationError,
   type Payload,
+  type PayloadRequest,
   type SanitizedConfig,
 } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import config from '@/payload.config'
 import type { Agent, User } from '@/payload-types'
+import { inTransaction, txRows } from '@/modules/archive/collections/mcp/db'
 import { normalizeArabicSearch } from '@/modules/archive/model/arabic-search'
+import { contentFingerprint } from '@/modules/archive/model/content-fingerprint'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 const missingId = 2_147_483_647
@@ -71,33 +76,29 @@ describe('archive', () => {
   }
 
   const duringWrite = async (
-    write: string,
-    params: unknown[],
+    write: (req: PayloadRequest) => Promise<unknown>,
     operation: () => Promise<unknown>,
   ) => {
-    const writer = await payload.db.pool.connect()
+    const req = await createPayloadRequest({ payload })
     let pending: Promise<PromiseSettledResult<unknown>[]> | undefined
     try {
-      await writer.query('BEGIN')
-      await writer.query(write, params)
-      pending = Promise.allSettled([operation()])
-      await expect
-        .poll(async () => {
-          const { rowCount } = await writer.query(
-            'SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))',
-          )
-          return rowCount
-        })
-        .toBeGreaterThan(0)
-      await writer.query('COMMIT')
-    } catch (error) {
-      await writer.query('ROLLBACK')
-      throw error
+      await inTransaction(req, async () => {
+        await write(req)
+        pending = Promise.allSettled([operation()])
+        await expect
+          .poll(async () => {
+            const { rows } = await txRows(
+              req,
+              sql`SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+            )
+            return rows.length
+          })
+          .toBeGreaterThan(0)
+      })
     } finally {
-      writer.release()
       await pending
     }
-    return (await pending)[0]
+    return (await pending)?.[0]
   }
 
   const joinIds = (join: { docs?: Array<number | { id: number }> } | null | undefined) =>
@@ -908,9 +909,12 @@ describe('archive', () => {
       const person = await make('people', { name: `Concurrent ${tag}` })
       const entry = await make('entries', thread([outbound('first')]))
       const deletion = await duringWrite(
-        `INSERT INTO entries_correspondence_messages (_order, _parent_id, _uuid, direction, from_id, body)
-         VALUES (2, $1, 'concurrent', 'inbound', $2, 'second')`,
-        [entry.id, person.id],
+        (req) =>
+          txRows(
+            req,
+            sql`INSERT INTO entries_correspondence_messages (_order, _parent_id, _uuid, direction, from_id, body)
+                VALUES (2, ${entry.id}, 'concurrent', 'inbound', ${person.id}, 'second')`,
+          ),
         () => payload.delete({ collection: 'people', id: person.id, overrideAccess: true }),
       )
       expect(deletion).toMatchObject({ status: 'rejected', reason: { status: 409 } })
@@ -970,9 +974,12 @@ describe('archive', () => {
       const person = await make('people', { name: `Initial ${tag}` })
       const entry = await make('entries', thread([inbound(person.id, 'old')]))
       const rename = await duringWrite(
-        `WITH edited AS (UPDATE entries SET needs_review = true WHERE id = $1 RETURNING id)
-         UPDATE entries_correspondence_messages SET body = 'revised' FROM edited WHERE _parent_id = edited.id`,
-        [entry.id],
+        (req) =>
+          txRows(
+            req,
+            sql`WITH edited AS (UPDATE entries SET needs_review = true WHERE id = ${entry.id} RETURNING id)
+                UPDATE entries_correspondence_messages SET body = 'revised' FROM edited WHERE _parent_id = edited.id`,
+          ),
         () =>
           payload.update({
             collection: 'people',
@@ -986,6 +993,66 @@ describe('archive', () => {
       expect(saved.correspondence?.messages[0]?.body).toBe('revised')
       expect(saved.bodyText).toContain(`inbound | Renamed ${tag}]\nrevised`)
       expect(saved.needsReview).toBe(true)
+      expect(saved.processing?.contentFingerprint).toBe(contentFingerprint(saved))
+    })
+
+    const renamePerson = (id: number, name: string, req?: PayloadRequest) =>
+      payload.update({ collection: 'people', id, data: { name }, req, overrideAccess: true })
+
+    it.each(['edit', 'partial update', 'new sender'])(
+      'compiles the committed sender name when a thread save waits for a rename (%s)',
+      async (change) => {
+        const person = await make('people', { name: `Initial ${tag}` })
+        const first = change === 'new sender' ? outbound('old') : inbound(person.id, 'old')
+        const entry = await make('entries', thread([first]))
+        const name = `Renamed ${tag}`
+        const body = change === 'partial update' ? 'old' : 'revised'
+        const save = await duringWrite(
+          (req) => renamePerson(person.id, name, req),
+          () =>
+            payload.update({
+              collection: 'entries',
+              id: entry.id,
+              overrideAccess: true,
+              data: {
+                needsReview: true,
+                ...(change === 'partial update'
+                  ? {}
+                  : { correspondence: { messages: [inbound(person.id, body)] } as never }),
+              },
+            }),
+        )
+        expect(save?.status).toBe('fulfilled')
+        const saved = await read(entry.id)
+        expect(saved.needsReview).toBe(true)
+        expect(saved.correspondence?.messages).toMatchObject([{ from: person.id, body }])
+        const bodyText = `[2026-01-02 | inbound | ${name}]\n${body}`
+        expect(saved).toMatchObject({
+          bodyText,
+          processing: { contentFingerprint: contentFingerprint({ ...saved, bodyText }) },
+        })
+      },
+    )
+
+    it('refreshes a new inbound sender when the thread saves before the rename', async () => {
+      const person = await make('people', { name: `Initial ${tag}` })
+      const entry = await make('entries', thread([outbound('old')]))
+      const name = `New sender ${tag}`
+      const rename = await duringWrite(
+        (req) =>
+          payload.update({
+            collection: 'entries',
+            id: entry.id,
+            data: { correspondence: { messages: [inbound(person.id, 'first')] } as never },
+            req,
+            overrideAccess: true,
+          }),
+        () => renamePerson(person.id, name),
+      )
+      expect(rename?.status).toBe('fulfilled')
+      const saved = await read(entry.id)
+      expect(saved.bodyText).toBe(`[2026-01-02 | inbound | ${name}]\nfirst`)
+      expect(saved.processing?.contentFingerprint).toBe(contentFingerprint(saved))
     })
 
     it('recompiles live threads after a rename, leaves trashed ones until they are restored', async () => {
@@ -1171,8 +1238,11 @@ describe('archive', () => {
         body: bodyWith(citation),
       })
       const deletion = await duringWrite(
-        'UPDATE entries SET body = $1::jsonb WHERE id = $2',
-        [JSON.stringify(bodyWith(citation, textNode(' and new text'))), entry.id],
+        (req) =>
+          txRows(
+            req,
+            sql`UPDATE entries SET body = ${JSON.stringify(bodyWith(citation, textNode(' and new text')))}::jsonb WHERE id = ${entry.id}`,
+          ),
         () => payload.delete({ collection: 'life-events', id: target.id, overrideAccess: true }),
       )
       expect(deletion?.status).toBe('fulfilled')
