@@ -33,10 +33,18 @@ const entrySeeds = [
   [refs.diary, 'diary', null, null],
 ] as const
 
+function createMigrationDb(payload: Payload, database: string) {
+  const { pg } = payload.db
+  if (!pg) throw new Error('The migration test requires the PostgreSQL adapter')
+  const url = new URL(process.env.DATABASE_URL ?? '')
+  url.pathname = `/${database}`
+  return drizzle(new pg.Client(url.toString()))
+}
+
 describe('archive correspondence threads migration', () => {
   let payload: Payload
   let database: string | undefined
-  let db: ReturnType<typeof drizzle>
+  let db: ReturnType<typeof createMigrationDb>
   let people: Record<string, number>
   let versionOfExact = 0
 
@@ -129,9 +137,8 @@ describe('archive correspondence threads migration', () => {
     const name = `salahmohsen_mig_${process.pid}_${Date.now()}`
     await payload.db.pool.query(`CREATE DATABASE "${name}"`)
     database = name
-    const url = new URL(process.env.DATABASE_URL ?? '')
-    url.pathname = `/${database}`
-    db = drizzle({ connection: url.toString() })
+    db = createMigrationDb(payload, database)
+    await db.$client.connect()
     for (const migration of earlier) await run('up', migration)
 
     const person = async (name: string, aliases: string[] = []) => {
@@ -189,11 +196,18 @@ describe('archive correspondence threads migration', () => {
 
   afterAll(async () => {
     if (!database) return
+    const drop = `DROP DATABASE IF EXISTS "${database}"`
     try {
       await db?.$client.end()
-    } finally {
-      await payload.db.pool.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`)
+    } catch (error) {
+      try {
+        await payload.db.pool.query(`${drop} WITH (FORCE)`)
+      } catch (dropError) {
+        throw new AggregateError([error, dropError], 'Migration database cleanup failed')
+      }
+      throw error
     }
+    await payload.db.pool.query(drop)
   })
 
   it.each([
