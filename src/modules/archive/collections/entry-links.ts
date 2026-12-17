@@ -6,6 +6,7 @@ import {
   type CollectionAfterReadHook,
   type CollectionBeforeChangeHook,
   type CollectionBeforeDeleteHook,
+  type FieldHook,
   type PayloadRequest,
 } from 'payload'
 
@@ -32,6 +33,28 @@ import { extractEntryText } from '../model/entry-text'
 import { txRows } from './mcp/db'
 
 type Ref = number | string
+
+const entryIds = (value: unknown) =>
+  new Set(
+    (Array.isArray(value) ? value : [value])
+      .map(positiveRelationId)
+      .filter((id) => id !== undefined),
+  )
+
+/** Share the entry lock with retirement while adding evidence, leaving existing citations intact. */
+export const requireLiveEntries: FieldHook = async ({ value, previousValue, req }) => {
+  const previous = entryIds(previousValue)
+  const ids = [...entryIds(value)].filter((id) => !previous.has(id))
+  if (ids.length) {
+    const { rows } = await txRows(
+      req,
+      sql`SELECT id FROM entries WHERE id IN ${ids} AND deleted_at IS NULL ORDER BY id FOR SHARE`,
+    )
+    if (rows.length !== ids.length)
+      throw new APIError('Choose a live entry for each citation.', 409)
+  }
+  return value
+}
 
 type BodyNode = { children?: BodyNode[]; type: string; value?: unknown; relationTo?: string }
 
@@ -165,9 +188,17 @@ export const refreshSenderText: CollectionAfterChangeHook = async ({
   req,
 }) => {
   if (operation !== 'update' || previousDoc?.name === doc.name) return doc
+  const { rows } = await txRows<{ id: number }>(
+    req,
+    sql`SELECT id FROM entries WHERE deleted_at IS NULL AND id IN (
+      SELECT _parent_id FROM entries_correspondence_messages WHERE from_id = ${doc.id}
+    ) ORDER BY id FOR UPDATE`,
+  )
+  if (!rows.length) return doc
   const { docs } = await req.payload.find({
     collection: 'entries',
-    where: sentBy(doc.id),
+    where: { and: [{ id: { in: rows.map(({ id }) => id) } }, sentBy(doc.id)] },
+    sort: 'id',
     select: {},
     pagination: false,
     depth: 0,

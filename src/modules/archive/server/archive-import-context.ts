@@ -1,4 +1,4 @@
-import type { Payload, Where } from 'payload'
+import type { Payload, PayloadRequest, Where } from 'payload'
 
 import { inSequence } from '@/shared/lib/in-sequence'
 
@@ -6,7 +6,7 @@ import { inSequence } from '@/shared/lib/in-sequence'
 export type ImportContext = {
   payload: Payload
   apply: boolean
-  req: { transactionID: string | number } | undefined
+  req: PayloadRequest | undefined
 }
 
 export type SyncCounts = { create: number; update: number; unchanged: number }

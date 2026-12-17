@@ -116,8 +116,11 @@ const resolveSubjects = (draft: EntryDraft, ids: SubjectIds, warnings: Warnings)
   return known as SubjectValue[]
 }
 
-const groupByRef = (docs: Entry[]) => {
+/** Index stored entries, refusing multiple rows for a single import identity, including trash. */
+export const entriesByRef = async (context: ImportContext, refs: string[]) => {
   const byRef = new Map<string, Entry>()
+  if (!refs.length) return byRef
+  const docs = await findAll(context, 'entries', { 'processing.importRef': { in: refs } })
   for (const doc of docs) {
     const ref = doc.processing?.importRef
     if (!ref) continue
@@ -255,10 +258,9 @@ export const syncEntries = async (
   state: EntrySyncState,
 ) => {
   rejectDuplicateRefs(drafts)
-  const stored = groupByRef(
-    await findAll(context, 'entries', {
-      'processing.importRef': { in: drafts.map((draft) => draft.importRef) },
-    }),
+  const stored = await entriesByRef(
+    context,
+    drafts.map((draft) => draft.importRef),
   )
   for (const draft of drafts) {
     const doc = stored.get(draft.importRef)

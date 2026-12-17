@@ -112,9 +112,9 @@ const startsWithKeys = (tokens: Token[], at: number, form: Form, first: string) 
  */
 export const buildPeopleMatcher = (people: MatcherPerson[]) => {
   const all = buildForms(people)
-  const eligible = all.filter(({ excluded }) => excluded === undefined)
   const byFirst = new Map<string, Form[]>()
-  for (const form of eligible) {
+  for (const form of all) {
+    if (form.excluded && form.excluded !== 'ambiguous') continue
     const first = form.tokenList[0]?.key ?? ''
     byFirst.set(first, [...(byFirst.get(first) ?? []), form])
   }
@@ -146,7 +146,12 @@ export const buildPeopleMatcher = (people: MatcherPerson[]) => {
       const [found, ...others] = candidates(tokens, at)
       if (
         found &&
-        !others.some((other) => other.tokens === found.tokens && other.personId !== found.personId)
+        !found.excluded &&
+        !others.some(
+          (other) =>
+            other.tokens === found.tokens &&
+            (other.excluded !== undefined || other.personId !== found.personId),
+        )
       ) {
         hits.push({ personId: found.personId, ownerId: found.ownerId, form: found.form })
       }

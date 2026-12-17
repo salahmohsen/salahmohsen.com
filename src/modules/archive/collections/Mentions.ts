@@ -3,6 +3,7 @@ import type { CollectionConfig } from 'payload'
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { languages, stances, voiceTypes } from '../model/archive-options'
+import { requireLiveEntries } from './entry-links'
 import { bidi, validateCalendarDate } from './fields'
 
 export const Mentions = {
@@ -20,7 +21,13 @@ export const Mentions = {
     {
       type: 'row',
       fields: [
-        { name: 'entry', type: 'relationship', relationTo: 'entries', required: true },
+        {
+          name: 'entry',
+          type: 'relationship',
+          relationTo: 'entries',
+          required: true,
+          hooks: { beforeChange: [requireLiveEntries] },
+        },
         { name: 'claim', type: 'relationship', relationTo: 'claims', required: true },
       ],
     },

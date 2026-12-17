@@ -70,17 +70,17 @@ describe('archive', () => {
     return doc
   }
 
-  const deleteDuringWrite = async (
+  const duringWrite = async (
     write: string,
     params: unknown[],
-    remove: () => Promise<unknown>,
+    operation: () => Promise<unknown>,
   ) => {
     const writer = await payload.db.pool.connect()
-    let deletion: Promise<PromiseSettledResult<unknown>[]> | undefined
+    let pending: Promise<PromiseSettledResult<unknown>[]> | undefined
     try {
       await writer.query('BEGIN')
       await writer.query(write, params)
-      deletion = Promise.allSettled([remove()])
+      pending = Promise.allSettled([operation()])
       await expect
         .poll(async () => {
           const { rowCount } = await writer.query(
@@ -95,9 +95,9 @@ describe('archive', () => {
       throw error
     } finally {
       writer.release()
-      await deletion
+      await pending
     }
-    return (await deletion)[0]
+    return (await pending)[0]
   }
 
   const joinIds = (join: { docs?: Array<number | { id: number }> } | null | undefined) =>
@@ -907,7 +907,7 @@ describe('archive', () => {
     it('checks senders after a concurrent message insertion commits', async () => {
       const person = await make('people', { name: `Concurrent ${tag}` })
       const entry = await make('entries', thread([outbound('first')]))
-      const deletion = await deleteDuringWrite(
+      const deletion = await duringWrite(
         `INSERT INTO entries_correspondence_messages (_order, _parent_id, _uuid, direction, from_id, body)
          VALUES (2, $1, 'concurrent', 'inbound', $2, 'second')`,
         [entry.id, person.id],
@@ -964,6 +964,28 @@ describe('archive', () => {
         overrideAccess: true,
       })
       await payload.delete({ collection: 'people', id: other.id, overrideAccess: true })
+    })
+
+    it('recompiles the latest messages when a rename waits for an edit', async () => {
+      const person = await make('people', { name: `Initial ${tag}` })
+      const entry = await make('entries', thread([inbound(person.id, 'old')]))
+      const rename = await duringWrite(
+        `WITH edited AS (UPDATE entries SET needs_review = true WHERE id = $1 RETURNING id)
+         UPDATE entries_correspondence_messages SET body = 'revised' FROM edited WHERE _parent_id = edited.id`,
+        [entry.id],
+        () =>
+          payload.update({
+            collection: 'people',
+            id: person.id,
+            data: { name: `Renamed ${tag}` },
+            overrideAccess: true,
+          }),
+      )
+      expect(rename?.status).toBe('fulfilled')
+      const saved = await read(entry.id)
+      expect(saved.correspondence?.messages[0]?.body).toBe('revised')
+      expect(saved.bodyText).toContain(`inbound | Renamed ${tag}]\nrevised`)
+      expect(saved.needsReview).toBe(true)
     })
 
     it('recompiles live threads after a rename, leaves trashed ones until they are restored', async () => {
@@ -1148,7 +1170,7 @@ describe('archive', () => {
         title: `Holder ${tag}`,
         body: bodyWith(citation),
       })
-      const deletion = await deleteDuringWrite(
+      const deletion = await duringWrite(
         'UPDATE entries SET body = $1::jsonb WHERE id = $2',
         [JSON.stringify(bodyWith(citation, textNode(' and new text'))), entry.id],
         () => payload.delete({ collection: 'life-events', id: target.id, overrideAccess: true }),

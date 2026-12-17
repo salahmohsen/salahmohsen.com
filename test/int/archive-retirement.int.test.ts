@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { getPayload, type Payload } from 'payload'
+import type { Payload } from 'payload'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import config from '@/payload.config'
+import { archiveMcp } from '../archive-mcp.test-utils'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 import { timelineBundleSchema, timelinePlan } from '@/modules/archive/model/timeline-bundle'
 import { runImport } from '@/modules/archive/server/archive-import'
@@ -51,9 +51,10 @@ const refs = [...plan.retiredEntryRefs, ...plan.entries.map(({ importRef }) => i
 const where = { 'processing.importRef': { in: refs } }
 
 describe('legacy correspondence retirement', () => {
+  const archive = archiveMcp()
   let payload: Payload
   beforeAll(async () => {
-    payload = await getPayload({ config })
+    payload = archive.payload
   })
 
   afterEach(async () => {
@@ -122,6 +123,26 @@ describe('legacy correspondence retirement', () => {
       ...options,
     })
     await refuses(reason)
+  })
+
+  it('refuses two predecessors with one message identity', async () => {
+    await seed(first)
+    await seed({ ...first, bodyMarkdown: 'Different text' })
+    await refuses('two entries share one importRef')
+  })
+
+  it('refuses to drop an extra manual citation when remapping an event', async () => {
+    const predecessor = await seed(first)
+    const manual = await archive.entry('An independent citation')
+    const sourceEntries = [predecessor.id, manual.id]
+    const event = await payload.create({
+      collection: 'life-events',
+      data: { title: 'Manual citation', importRef: events[0]!.importRef, sourceEntries },
+      ...options,
+    })
+    await refuses('citation would be lost')
+    const saved = await payload.findByID({ collection: 'life-events', id: event.id, ...options })
+    expect(saved.sourceEntries).toEqual(sourceEntries)
   })
 
   it('does not retire into trash', async () => {
@@ -235,6 +256,120 @@ describe('legacy correspondence retirement', () => {
       await payload.delete({ collection: 'claims', id: claim.id, ...options })
     }
   })
+
+  it('refuses new evidence and citations to a retired entry through the Local API', async () => {
+    const entry = await seed(first)
+    await runImport(payload, plan, true)
+    const claim = await archive.make('claims', {
+      statement: `Claim ${archive.tag}`,
+      kind: 'claim',
+      language: 'en',
+    })
+    await expect(
+      payload.create({
+        collection: 'mentions',
+        data: {
+          claim: claim.id,
+          entry: entry.id,
+          voiceType: 'self',
+          verbatimExcerpt: first.bodyMarkdown,
+        },
+        ...options,
+      }),
+    ).rejects.toThrow('live entry')
+    await expect(
+      payload.create({
+        collection: 'life-events',
+        data: { title: `Late event ${archive.tag}`, sourceEntries: [entry.id] },
+        ...options,
+      }),
+    ).rejects.toThrow('live entry')
+    await expect(
+      payload.create({
+        collection: 'creative-seeds',
+        data: { workingQuestion: `Late riff ${archive.tag}`, seedType: 'arc', riffs: [entry.id] },
+        ...options,
+      }),
+    ).rejects.toThrow('live entry')
+  })
+
+  it.each(['extraction', 'retirement'])(
+    'serializes evidence with retirement when %s goes first',
+    async (leader) => {
+      const entry = await seed(first)
+      const claim = await archive.make('claims', {
+        statement: `Evidence ${archive.tag}`,
+        kind: 'claim',
+        language: 'en',
+      })
+      const event = await payload.create({
+        collection: 'life-events',
+        data: { title: 'To remap', importRef: events[0]!.importRef, sourceEntries: [entry.id] },
+        ...options,
+      })
+      const extract = () =>
+        archive.callTool('commit_entry_extraction', {
+          entryId: entry.id,
+          expectedContentFingerprint: entry.processing?.contentFingerprint,
+          mentionsToCreate: [
+            {
+              claim: { claimId: claim.id },
+              voiceType: 'self',
+              verbatimExcerpt: first.bodyMarkdown,
+            },
+          ],
+        })
+      const retire = () => runImport(payload, plan, true)
+      const extractionFirst = leader === 'extraction'
+      const gate = await payload.db.pool.connect()
+      const waitingFor = async (pid?: number) => {
+        const { rows } = await gate.query<{ pid: number }>(
+          'SELECT pid FROM pg_locks WHERE NOT granted AND coalesce($1::int, pg_backend_pid()) = ANY(pg_blocking_pids(pid))',
+          [pid],
+        )
+        return rows[0]?.pid
+      }
+      const operations: Promise<PromiseSettledResult<unknown>>[] = []
+      const start = (work: Promise<unknown>) => {
+        operations.push(Promise.allSettled([work]).then(([result]) => result))
+      }
+      try {
+        await gate.query('BEGIN')
+        if (extractionFirst)
+          await gate.query('SELECT id FROM claims WHERE id = $1 FOR UPDATE', [claim.id])
+        else await gate.query('SELECT id FROM life_events WHERE id = $1 FOR UPDATE', [event.id])
+        start(extractionFirst ? extract() : retire())
+        await expect.poll(() => waitingFor()).toBeDefined()
+        const blocked = await waitingFor()
+        start(extractionFirst ? retire() : extract())
+        await expect.poll(() => waitingFor(blocked)).toBeDefined()
+      } finally {
+        await gate.query('ROLLBACK')
+        gate.release()
+        await Promise.all(operations)
+      }
+      const [leading, following] = await Promise.all(operations)
+      expect(leading?.status).toBe('fulfilled')
+      if (extractionFirst) {
+        expect(leading).toMatchObject({ value: { data: { status: 'committed' } } })
+        expect(following).toMatchObject({
+          status: 'rejected',
+          reason: { message: expect.stringContaining('have mentions') },
+        })
+      } else {
+        expect(following).toMatchObject({
+          status: 'fulfilled',
+          value: { isError: true, data: { error: 'entry-not-found' } },
+        })
+      }
+      expect(await archive.count('mentions', { entry: { equals: entry.id } })).toBe(
+        extractionFirst ? 1 : 0,
+      )
+      expect(Boolean((await entries()).find((row) => row.id === entry.id)?.deletedAt)).toBe(
+        !extractionFirst,
+      )
+    },
+  )
 
   it('remaps four existing citations from thirteen messages to live threads exactly once', async () => {
     const predecessors = new Map<string, number>()

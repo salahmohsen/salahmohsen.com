@@ -1,6 +1,9 @@
+import { sql } from '@payloadcms/db-postgres'
+
 import type { Entry, LifeEvent } from '@/payload-types'
 import { inSequence } from '@/shared/lib/in-sequence'
 
+import { txRows } from '../collections/mcp/db'
 import { linksTo, relationId } from '../model/entry-links'
 import {
   ImportInputError,
@@ -21,6 +24,7 @@ import {
   type ImportContext,
   type SyncCounts,
 } from './archive-import-context'
+import { entriesByRef } from './archive-import-entries'
 
 type Ref = number | string
 
@@ -61,7 +65,10 @@ const replacements = (plan: ImportPlanInput) => {
       threads.set(externalId, threadRef)
     }
   }
-  if (!sameSet([...threads.keys()], plan.retiredEntryRefs)) {
+  if (
+    threads.size !== plan.retiredEntryRefs.length ||
+    !sameSet([...threads.keys()], plan.retiredEntryRefs)
+  ) {
     throw new ImportInputError('each retired entry needs a replacement message')
   }
   return threads
@@ -87,17 +94,9 @@ const checkIncomingLinks = async (
   if (await count('creative-seeds', 'riffs'))
     throw new ImportStateError('a creative seed cites superseded correspondence')
   const events = await findAll(context, 'life-events', { sourceEntries: { in: ids } })
-  const citations = new Map(
-    drafts.map((draft) => [draft.importRef, new Set(draft.sourceEntryImportRefs)]),
-  )
-  for (const event of events) {
-    const planned = event.importRef && citations.get(event.importRef)
-    for (const source of event.sourceEntries ?? []) {
-      const target = targets.get(typeof source === 'number' ? source : source.id)
-      if (target && (!planned || !planned.has(target))) {
-        throw new ImportStateError('a life event citation would be lost')
-      }
-    }
+  const planned = new Set(drafts.map((draft) => draft.importRef))
+  if (events.some((event) => !event.importRef || !planned.has(event.importRef))) {
+    throw new ImportStateError('a life event citation would be lost')
   }
   const { docs } = await context.payload.find({
     collection: 'entries',
@@ -132,14 +131,16 @@ const replacementFor = (row: Entry, threads: Map<string, string>) => {
 /** Check incoming references before any entry can be rewritten by the import. */
 export const planRetirement = async (context: ImportContext, plan: ImportPlanInput) => {
   const threads = replacements(plan)
-  const rows = threads.size
-    ? await findAll(context, 'entries', {
-        'processing.importRef': { in: plan.retiredEntryRefs },
-      })
-    : []
+  if (threads.size && context.req) {
+    await txRows(
+      context.req,
+      sql`SELECT id FROM entries WHERE processing_import_ref IN ${plan.retiredEntryRefs} ORDER BY id FOR UPDATE`,
+    )
+  }
+  const rows = [...(await entriesByRef(context, plan.retiredEntryRefs)).values()]
   const targets = new Map(rows.map((row) => [row.id, replacementFor(row, threads)]))
   if (targets.size) await checkIncomingLinks(context, targets, plan.lifeEvents)
-  return { rows, destinations: new Set(threads.values()) }
+  return { rows, targets, destinations: new Set(threads.values()) }
 }
 
 /** Trash only single-message predecessors after all replacement threads and citations have synced. */
@@ -191,11 +192,28 @@ const differs = (
 
 const union = (first: Ref[], second: Ref[]) => [...new Set([...first, ...second])]
 
-/** What life-event sync reads from the entries step: the people matcher, the people of each thread, and the audit it reports to. */
-export type LifeEventPeople = {
+type LifeEventState = {
+  entryIds: Map<string, Ref>
+  targets: Map<number, string>
   matcher: PeopleMatcher
   peopleByRef: Map<string, Ref[]>
   audit: AliasAudit
+}
+
+const checkCitations = (
+  existing: LifeEvent | undefined,
+  sources: Ref[],
+  { targets, entryIds }: LifeEventState,
+) => {
+  const preserved = new Set(sources)
+  for (const source of existing?.sourceEntries ?? []) {
+    const id = typeof source === 'number' ? source : source.id
+    const ref = targets.get(id)
+    const replacement = ref === undefined ? id : entryIds.get(ref)
+    if (replacement === undefined || !preserved.has(replacement)) {
+      throw new ImportStateError('a life event citation would be lost')
+    }
+  }
 }
 
 /**
@@ -206,13 +224,20 @@ export type LifeEventPeople = {
 export const syncLifeEvents = async (
   context: ImportContext,
   drafts: LifeEventDraft[],
-  entryIds: Map<string, number | string>,
-  { matcher, peopleByRef, audit }: LifeEventPeople,
+  state: LifeEventState,
 ) => {
+  const { entryIds, matcher, peopleByRef, audit } = state
+  const refs = drafts.map((draft) => draft.importRef)
+  if (refs.length && context.req) {
+    await txRows(
+      context.req,
+      sql`SELECT id FROM life_events WHERE import_ref IN ${refs} ORDER BY id FOR UPDATE`,
+    )
+  }
   const stored = new Map(
     (
       await findAll(context, 'life-events', {
-        importRef: { in: drafts.map((draft) => draft.importRef) },
+        importRef: { in: refs },
       })
     ).map((event) => [event.importRef, event]),
   )
@@ -225,6 +250,7 @@ export const syncLifeEvents = async (
       draft.sourceEntryImportRefs.flatMap((ref) => peopleByRef.get(ref) ?? []),
     )
     const existing = stored.get(draft.importRef)
+    checkCitations(existing, sourceEntries, state)
     const people = union(idsOf(existing?.people), wantedPeople)
     audit.lifeEvent(hits, people.length - (existing?.people ?? []).length)
     const data = {

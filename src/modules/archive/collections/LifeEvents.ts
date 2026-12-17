@@ -2,7 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents, isAdminUserField } from '@/core/server/access'
 
-import { unlinkFromEntries } from './entry-links'
+import { requireLiveEntries, unlinkFromEntries } from './entry-links'
 import { bidi, datePrecisionField, validateCalendarDate } from './fields'
 
 export const LifeEvents = {
@@ -27,7 +27,13 @@ export const LifeEvents = {
         datePrecisionField(),
       ],
     },
-    { name: 'sourceEntries', type: 'relationship', relationTo: 'entries', hasMany: true },
+    {
+      name: 'sourceEntries',
+      type: 'relationship',
+      relationTo: 'entries',
+      hasMany: true,
+      hooks: { beforeChange: [requireLiveEntries] },
+    },
     {
       type: 'collapsible',
       label: 'Date Provenance & Dedup',

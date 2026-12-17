@@ -1,6 +1,8 @@
-import type { Payload } from 'payload'
+import { sql } from '@payloadcms/db-postgres'
+import { createPayloadRequest, type Payload } from 'payload'
 
-import { ImportStateError, type ImportPlanInput, type Warnings } from '../model/import-plan'
+import { inTransaction, txRows } from '../collections/mcp/db'
+import type { ImportPlanInput, Warnings } from '../model/import-plan'
 import { buildPeopleMatcher, type MatcherPerson } from '../model/people-matcher'
 import { syncPeople, syncSources, type SubjectIds } from './archive-import-actors'
 import { createAliasAudit } from './archive-import-audit'
@@ -42,7 +44,13 @@ const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
       }),
     chapters: () => syncChapters(context, plan.chapters),
     lifeEvents: () =>
-      syncLifeEvents(context, plan.lifeEvents, entryIds, { matcher, peopleByRef, audit }),
+      syncLifeEvents(context, plan.lifeEvents, {
+        entryIds,
+        targets: retirement.targets,
+        matcher,
+        peopleByRef,
+        audit,
+      }),
     retiredEntries: () => retireEntries(context, retirement, entryIds),
   })
   const skipped = Object.fromEntries(skippedCodes.map((code) => [code, warnings[code] ?? 0]))
@@ -58,36 +66,15 @@ const syncAll = async (context: ImportContext, plan: ImportPlanInput) => {
   }
 }
 
-type TransactionalAdapter = Payload['db'] & {
-  execute: (args: { db: unknown; raw: string }) => Promise<unknown>
-  sessions: Record<string, { db: unknown } | undefined>
-}
-
-const lockImport = async (payload: Payload, transactionID: string | number) => {
-  const adapter = payload.db as TransactionalAdapter
-  const session = adapter.sessions[transactionID]
-  if (!session) throw new ImportStateError('the import transaction is not open')
-  await adapter.execute({
-    db: session.db,
-    raw: "SELECT pg_advisory_xact_lock(hashtext('archive-import'))",
-  })
-}
-
 /**
  * Reads the database, compares it with `plan` and returns what was created, updated or left alone, counts only.
  * With `apply`, writes the difference inside one transaction that holds a transaction-scoped advisory lock, so concurrent applies run one after another, and rolls back on the first error; otherwise writes nothing.
  */
 export const runImport = async (payload: Payload, plan: ImportPlanInput, apply: boolean) => {
   if (!apply) return syncAll({ payload, apply, req: undefined }, plan)
-  const transactionID = await payload.db.beginTransaction()
-  if (transactionID === null) throw new ImportStateError('the database adapter has no transactions')
-  try {
-    await lockImport(payload, transactionID)
-    const summary = await syncAll({ payload, apply, req: { transactionID } }, plan)
-    await payload.db.commitTransaction(transactionID)
-    return summary
-  } catch (error) {
-    await payload.db.rollbackTransaction(transactionID)
-    throw error
-  }
+  const req = await createPayloadRequest({ payload })
+  return inTransaction(req, async () => {
+    await txRows(req, sql`SELECT pg_advisory_xact_lock(hashtext('archive-import'))`)
+    return syncAll({ payload, apply, req }, plan)
+  })
 }

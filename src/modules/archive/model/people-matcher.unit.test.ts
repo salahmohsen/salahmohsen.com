@@ -61,6 +61,18 @@ describe('buildPeopleMatcher', () => {
     expect(ids('وبسليم', [solo, person(2, 'بسليم', [], 1)])).toEqual([1])
   })
 
+  it.each([
+    ['وسليم النجار', 'وسليم النجار'],
+    ['وبسليم النجار', 'بسليم النجار'],
+    ['وبسليم', 'بسليم'],
+  ])('keeps ambiguous interpretations of %s through prefix selection', (text, ambiguous) => {
+    const unique = person(1, text.includes(' ') ? 'سليم النجار' : 'سليم')
+    const people = [unique, person(2, ambiguous), person(3, ambiguous)]
+    expect(ids(text, people)).toEqual([])
+    expect(ids(text, people.reverse())).toEqual([])
+    expect(ids(text, [unique])).toEqual([1])
+  })
+
   it('refuses a proclitic on a first token under 4 letters', () => {
     expect(ids('زغم النجار')).toEqual([7])
     expect(ids('وزغم النجار')).toEqual([])

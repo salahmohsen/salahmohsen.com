@@ -1,6 +1,7 @@
 import {
   BlockquoteFeature,
   BoldFeature,
+  createServerFeature,
   HeadingFeature,
   InlineToolbarFeature,
   ItalicFeature,
@@ -25,6 +26,12 @@ import { hasEntryTextContent } from '../model/entry-text'
 import { correspondenceField, isCorrespondence } from './entry-correspondence'
 import { entryBeforeChange, omitDeletedUploads, unlinkFromEntries } from './entry-links'
 import { bidi, datePrecisionField, validateCalendarDate } from './fields'
+
+const PrivateUploadsFeature = createServerFeature({
+  key: 'privateUploads',
+  dependencies: ['upload'],
+  feature: { ClientFeature: '/modules/archive/ui/private-uploads#PrivateUploadsFeatureClient' },
+})
 
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
   const standard = await validations.richText(value, options)
@@ -114,6 +121,7 @@ export const Entries = {
                     enabledCollections: ['people', 'sources', 'entries', 'life-events'],
                   }),
                   UploadFeature({ enabledCollections: ['private-media'] }),
+                  PrivateUploadsFeature(),
                   InlineToolbarFeature(),
                 ],
                 admin: {

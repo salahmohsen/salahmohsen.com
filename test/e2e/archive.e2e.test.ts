@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { getPayload } from 'payload'
 
 import config from '../../src/payload.config.js'
+import { plainTextToLexical } from '../../src/modules/archive/model/entry-text.js'
 import { login } from './login.test-utils'
 import { cleanupTestUser, seedTestUser } from './seed-user.test-utils'
 
@@ -25,7 +26,14 @@ const expectedBodyText = [
 const threadTitle = 'عنوان e2e Thread'
 const linkedTitle = 'عنوان e2e Linked'
 const uploadTitle = 'e2e Private uploads'
-const uploadNames = { paste: `paste-${randomUUID()}.txt`, drop: `drop-${randomUUID()}.txt` }
+const uploadNames = {
+  paste: `paste-${randomUUID()}.txt`,
+  drop: `drop-${randomUUID()}.txt`,
+}
+const clipboardNames = {
+  html: `html-${randomUUID()}.txt`,
+  lexical: `lexical-${randomUUID()}.txt`,
+}
 const labelTitle = 'عنوان e2e Label'
 const personName = 'e2e Sender'
 const outboundBody = 'outbound body e2e'
@@ -81,7 +89,9 @@ test.describe('Archive admin', () => {
     })
     await payload.delete({
       collection: 'private-media',
-      where: { filename: { in: Object.values(uploadNames) } },
+      where: {
+        filename: { in: [...Object.values(uploadNames), ...Object.values(clipboardNames)] },
+      },
       overrideAccess: true,
     })
     await cleanupTestUser(archiveUser)
@@ -349,6 +359,77 @@ test.describe('Archive admin', () => {
     expect(peopleFailures).toEqual([])
     expect(problems).toEqual([])
   })
+
+  for (const format of ['html', 'lexical'] as const) {
+    test(`pastes ${format} with private uploads and surrounding text without loading public media`, async () => {
+      const payload = await getPayload({ config })
+      const data = Buffer.from('Synthetic attachment')
+      const file = await payload.create({
+        collection: 'private-media',
+        data: {},
+        file: { data, name: clipboardNames[format], mimetype: 'text/plain', size: data.length },
+        overrideAccess: true,
+      })
+      await page.goto(`${origin}/admin/collections/entries/create`)
+      await page.locator('#field-title').fill(uploadTitle)
+      await page.locator('#field-kind').click()
+      await page.getByRole('option', { name: 'diary' }).click()
+      const editor = page.locator('.entry-body .ContentEditable__root')
+      await editor.click()
+      const requests: string[] = []
+      const record = (request: { url: () => string }) =>
+        requests.push(new URL(request.url()).pathname)
+      page.on('request', record)
+      try {
+        const [before, between, after] = plainTextToLexical('Before\nBetween\nAfter').root.children
+        const upload = (relationTo: string) => ({
+          type: 'upload',
+          version: 1,
+          fields: {},
+          format: '',
+          value: file.id,
+          relationTo,
+        })
+        const nodes = [before, upload('media'), between, upload('private-media'), after]
+        await editor.evaluate(
+          (element, { id, format, nodes }) => {
+            const clipboardData = new DataTransfer()
+            const image = (slug: string) =>
+              `<img data-lexical-upload-relation-to="${slug}" data-lexical-upload-id="${id}">`
+            if (format === 'lexical')
+              clipboardData.setData(
+                'application/x-lexical-editor',
+                JSON.stringify({ namespace: 'lexical', nodes }),
+              )
+            else
+              clipboardData.setData(
+                'text/html',
+                `<p>Before</p>${image('media')}<p>Between</p>${image('private-media')}<p>After</p>`,
+              )
+            element.dispatchEvent(
+              new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }),
+            )
+          },
+          { id: file.id, format, nodes },
+        )
+        await expect(editor).toContainText(file.filename!)
+        expect(requests).not.toContain(`/api/media/${file.id}`)
+        await expect(editor.locator('[data-lexical-decorator]')).toHaveCount(1)
+        await page.locator('#action-save').click()
+        await expect(page).toHaveURL(/\/admin\/collections\/entries\/\d+/)
+        await page.reload()
+        await expect(editor).toContainText(file.filename!)
+        await expect(editor.locator('p').filter({ hasText: /Before|Between|After/ })).toHaveText([
+          'Before',
+          'Between',
+          'After',
+        ])
+        expect(problems).toEqual([])
+      } finally {
+        page.off('request', record)
+      }
+    })
+  }
 
   test('pastes and drops files privately and edits the entry after deletion', async () => {
     await page.goto(`${origin}/admin/collections/entries/create`)
