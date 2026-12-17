@@ -2,7 +2,12 @@ import type { CollectionConfig } from 'payload'
 
 import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
 
-import { keepMessageSenders, refreshSenderText, unlinkFromEntries } from './entry-links'
+import {
+  keepMessageSenders,
+  lockSenderRename,
+  refreshSenderText,
+  unlinkFromEntries,
+} from './entry-links'
 import { aliasesField, bidi } from './fields'
 
 export const People = {
@@ -18,6 +23,7 @@ export const People = {
   hooks: {
     afterChange: [refreshSenderText],
     afterDelete: [unlinkFromEntries('people')],
+    beforeChange: [lockSenderRename],
     beforeDelete: [keepMessageSenders],
   },
   versions: false,

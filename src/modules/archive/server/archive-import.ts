@@ -1,6 +1,7 @@
 import { sql } from '@payloadcms/db-postgres'
 import { createPayloadRequest, type Payload } from 'payload'
 
+import { shareSenderNames } from '../collections/entry-links'
 import { inTransaction, txRows } from '../collections/mcp/db'
 import type { ImportPlanInput, Warnings } from '../model/import-plan'
 import { buildPeopleMatcher, type MatcherPerson } from '../model/people-matcher'
@@ -75,6 +76,7 @@ export const runImport = async (payload: Payload, plan: ImportPlanInput, apply: 
   const req = await createPayloadRequest({ payload })
   return inTransaction(req, async () => {
     await txRows(req, sql`SELECT pg_advisory_xact_lock(hashtext('archive-import'))`)
+    await shareSenderNames(req)
     return syncAll({ payload, apply, req }, plan)
   })
 }

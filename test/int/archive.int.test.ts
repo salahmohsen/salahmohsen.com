@@ -970,6 +970,9 @@ describe('archive', () => {
       await payload.delete({ collection: 'people', id: other.id, overrideAccess: true })
     })
 
+    const renamePerson = (id: number, name: string, req?: PayloadRequest) =>
+      payload.update({ collection: 'people', id, data: { name }, req, overrideAccess: true })
+
     it('recompiles the latest messages when a rename waits for an edit', async () => {
       const person = await make('people', { name: `Initial ${tag}` })
       const entry = await make('entries', thread([inbound(person.id, 'old')]))
@@ -980,13 +983,7 @@ describe('archive', () => {
             sql`WITH edited AS (UPDATE entries SET needs_review = true WHERE id = ${entry.id} RETURNING id)
                 UPDATE entries_correspondence_messages SET body = 'revised' FROM edited WHERE _parent_id = edited.id`,
           ),
-        () =>
-          payload.update({
-            collection: 'people',
-            id: person.id,
-            data: { name: `Renamed ${tag}` },
-            overrideAccess: true,
-          }),
+        () => renamePerson(person.id, `Renamed ${tag}`),
       )
       expect(rename?.status).toBe('fulfilled')
       const saved = await read(entry.id)
@@ -996,8 +993,21 @@ describe('archive', () => {
       expect(saved.processing?.contentFingerprint).toBe(contentFingerprint(saved))
     })
 
-    const renamePerson = (id: number, name: string, req?: PayloadRequest) =>
-      payload.update({ collection: 'people', id, data: { name }, req, overrideAccess: true })
+    it('keeps both names when two senders in the same thread are renamed concurrently', async () => {
+      const one = await make('people', { name: `One ${tag}` })
+      const two = await make('people', { name: `Two ${tag}` })
+      const entry = await make('entries', thread([inbound(two.id, 'a'), inbound(one.id, 'b')]))
+      const rename = await duringWrite(
+        (req) => renamePerson(one.id, `First ${tag}`, req),
+        () => renamePerson(two.id, `Second ${tag}`),
+      )
+      expect(rename?.status).toBe('fulfilled')
+      const saved = await read(entry.id)
+      expect(saved.bodyText).toBe(
+        `[2026-01-02 | inbound | Second ${tag}]\na\n\n[2026-01-02 | inbound | First ${tag}]\nb`,
+      )
+      expect(saved.processing?.contentFingerprint).toBe(contentFingerprint(saved))
+    })
 
     it.each(['edit', 'partial update', 'new sender'])(
       'compiles the committed sender name when a thread save waits for a rename (%s)',
