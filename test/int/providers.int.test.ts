@@ -1,0 +1,228 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import {
+  createPayloadRequest,
+  handleEndpoints,
+  initTransaction,
+  killTransaction,
+  type PayloadRequest,
+} from 'payload'
+import { expect, it } from 'vitest'
+
+import type { RecordInput } from '@/modules/archive/collections/providers/catalog'
+import { bookWork } from '@/modules/archive/collections/providers/lookup'
+import { reconcile } from '@/modules/archive/collections/providers/reconcile'
+import { parsePage } from '@/modules/archive/collections/providers/trakt'
+import { credentialStore } from '@/modules/archive/collections/providers/trakt-auth'
+import { goodreadsPlan } from '@/modules/archive/server/goodreads'
+import { plainTextToLexical } from '@/modules/archive/model/entry-text'
+
+import { archiveMcp } from '../archive-mcp.test-utils'
+
+const archive = archiveMcp()
+
+const isolated = async (run: (req: PayloadRequest) => Promise<void>) => {
+  const req = await createPayloadRequest({ payload: archive.payload })
+  await initTransaction(req)
+  try {
+    await run(req)
+  } finally {
+    await killTransaction(req)
+  }
+}
+
+const origin = process.env.SERVER_URL ?? 'http://localhost'
+const post = (action: object, authorization = '', path = '', site = origin) =>
+  handleEndpoints({
+    config: archive.sanitized,
+    request: new Request(origin + '/api/archive/providers' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', origin: site, authorization },
+      body: JSON.stringify(action),
+    }),
+  })
+
+it('allows only same-origin owners to query catalog and denies unsigned scheduling', async () => {
+  const query = { action: 'local', query: archive.tag, type: 'book' }
+  expect((await post(query)).status).toBe(403)
+  expect((await post(query, 'agents API-Key ' + archive.agentKey)).status).toBe(403)
+  expect((await post({}, '', '/run')).status).toBe(403)
+  const data = { email: archive.tag + '@example.org', password: randomUUID() }
+  const { payload } = archive
+  const user = await payload.create({ collection: 'users', overrideAccess: true, data })
+  try {
+    const jwt = 'JWT ' + (await payload.login({ collection: 'users', data })).token
+    await archive.make('sources', { type: 'book', title: archive.tag })
+    expect((await post(query, jwt, '', 'https://other.invalid')).status).toBe(403)
+    const response = await post(query, jwt)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    expect(await response.json()).toMatchObject({ results: [{ title: archive.tag }] })
+    expect((await post({ action: 'sync', token: 'unexpected' }, jwt)).status).toBe(400)
+    expect((await post({ action: 'status' }, jwt)).status).toBe(200)
+  } finally {
+    await payload.delete({ collection: 'users', id: user.id, overrideAccess: true })
+  }
+})
+
+it('protects synthetic token pairs at rest and binds them to the registered application', async () => {
+  const { payload } = archive
+  const slot = 'archive:trakt:session'
+  expect(await payload.kv.has(slot)).toBe(false)
+  const key = randomBytes(32).toString('hex')
+  const store = credentialStore(payload, key, 'synthetic')
+  try {
+    const pair = {
+      state: 'authorized',
+      access_token: randomUUID(),
+      refresh_token: randomUUID(),
+      expires_in: 100,
+      created_at: 1,
+    } as const
+    await store.save(pair)
+    const stored = await payload.kv.get<string>(slot)
+    expect(stored).not.toContain(pair.refresh_token)
+    expect((await store.load()).state).toBe('authorized')
+    await expect(credentialStore(payload, key, 'other').load()).rejects.toThrow()
+  } finally {
+    await payload.kv.delete(slot)
+  }
+})
+
+const snapshot = (rating: number) => {
+  const ids = { trakt: 532141, tmdb: 989443 }
+  const show = { title: 'Synthetic series ' + archive.tag, ids }
+  const movie = { title: 'Synthetic film ' + archive.tag, ids }
+  const episode = { title: 'Pilot', season: 0, number: 2, ids }
+  const season = { number: 0, ids }
+  const rated_at = '2023-10-01T12:00:00Z'
+  const plays = [1, 2].map((id) => ({ id, type: 'episode', show, episode, watched_at: rated_at }))
+  const targets = {
+    show: { show },
+    movie: { movie },
+    episode: { show, episode },
+    season: { show, season },
+  }
+  const ratings = Object.entries(targets).flatMap(([type, media]) =>
+    parsePage(
+      JSON.stringify([{ type, ...media, rated_at, rating }]),
+      ('ratings/' + type + 's') as Parameters<typeof parsePage>[1],
+    ),
+  )
+  return [...parsePage(JSON.stringify(plays), 'history'), ...ratings]
+}
+
+it('keeps rewatches and scoped ratings, updates in place and preserves owner edits and Entry links', () =>
+  isolated(async (req) => {
+    const options = { req, depth: 0, overrideAccess: true }
+    const sync = (records: RecordInput[], apply = true) =>
+      reconcile(req, { records, apply, origin: 'trakt', full: true })
+    const preview = await sync(snapshot(6), false)
+    expect(preview.encounters.created).toBe(6)
+    expect(preview.sourceIds).toEqual([])
+    const movie = snapshot(6).find((row) => row.work.type === 'film')!.work
+    const { id } = await req.payload.create({
+      collection: 'sources',
+      data: { type: 'film', title: 'Renamed', identifiers: movie.identifiers },
+      ...options,
+    })
+    const manual = await req.payload.create({
+      collection: 'encounters',
+      data: {
+        source: id,
+        activity: 'watched',
+        origin: 'manual',
+        datePrecision: 'exact',
+        occurredAt: '2023-10-01T00:00:00Z',
+      },
+      ...options,
+    })
+    const possible = await sync([
+      {
+        work: movie,
+        events: [
+          {
+            activity: 'watched',
+            occurredAt: '2023-10-01T12:00:00Z',
+            externalEventKey: 'history:99',
+          },
+        ],
+      },
+    ])
+    expect(possible.review).toMatchObject([
+      { reason: 'possible-duplicate', candidates: [manual.id] },
+    ])
+    const first = await sync(snapshot(6))
+    expect(first.sources.created).toBe(1)
+    expect(first.encounters.created).toBe(6)
+    expect((await sync(snapshot(6))).encounters.unchanged).toBe(6)
+    const where = { source: { in: first.sourceIds } }
+    const { docs } = await req.payload.find({ collection: 'encounters', where, ...options })
+    const special = docs.find((item) => item.ratingScope === 'episode')!
+    expect(special).toMatchObject({ seasonNumber: 0, episodeNumber: 2, episodeTitle: 'Pilot' })
+    expect(docs.filter((item) => item.ratingScope === 'work')).toHaveLength(2)
+    expect(docs.filter((item) => item.ratingScope === 'season')).toHaveLength(1)
+    const entry = await req.payload.create({
+      collection: 'entries',
+      data: {
+        title: archive.tag,
+        kind: 'note',
+        body: plainTextToLexical('Synthetic') as never,
+        encounters: [special.id],
+      },
+      ...options,
+    })
+    await req.payload.update({
+      collection: 'encounters',
+      id: special.id,
+      data: { rating: 9 },
+      ...options,
+    })
+    const changed = await sync(snapshot(7))
+    expect(changed.encounters.updated).toBe(3)
+    expect(changed.review).toMatchObject([{ reason: 'local-change', candidates: [special.id] }])
+    expect((await sync([])).missing).toContain(special.id)
+    expect((await req.payload.findByID({ collection: 'sources', id, ...options })).title).toBe(
+      'Renamed',
+    )
+    expect(
+      await req.payload.findByID({ collection: 'encounters', id: special.id, ...options }),
+    ).toMatchObject({ rating: 9 })
+    expect(
+      (await req.payload.findByID({ collection: 'entries', id: entry.id, ...options })).encounters,
+    ).toEqual([special.id])
+  }))
+
+it('holds uncertain editions, attaches only after selection and preserves existing metadata', () =>
+  isolated(async (req) => {
+    const title = 'Synthetic ' + archive.tag
+    const options = { req, depth: 0, overrideAccess: true }
+    const source = await req.payload.create({
+      collection: 'sources',
+      data: { title, type: 'book', creator: 'Owner edit' },
+      ...options,
+    })
+    const work = bookWork({
+      id: 'new_edition',
+      volumeInfo: {
+        title,
+        authors: ['Other'],
+        industryIdentifiers: [{ type: 'ISBN_10', identifier: '080442957X' }],
+      },
+    })
+    const records = [{ work, events: [] }]
+    expect((await reconcile(req, { records, apply: true })).review[0]?.reason).toBe('title-only')
+    await reconcile(req, { records, selection: source.id, apply: true })
+    const plan = goodreadsPlan(
+      'Book Id,Title,ISBN13,My Rating,Read Count\n217,Alternate,9780804429573,4.5,2',
+    )
+    const batch = { records: plan.records, apply: true, origin: 'goodreads' } as const
+    expect((await reconcile(req, batch)).encounters.created).toBe(3)
+    expect((await reconcile(req, batch)).encounters.unchanged).toBe(3)
+    const saved = await req.payload.findByID({ collection: 'sources', id: source.id, ...options })
+    expect(saved).toMatchObject({
+      title,
+      creator: 'Owner edit',
+      identifiers: { googleBooksId: 'new_edition', goodreadsBookId: '217' },
+      provenance: [{ provider: 'google-books' }, { provider: 'goodreads' }],
+    })
+  }))

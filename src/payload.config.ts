@@ -27,6 +27,7 @@ import {
   archiveSynthesisTools,
   collections as archiveCollections,
   globals as archiveGlobals,
+  providerEndpoints,
 } from './modules/archive/collections'
 import { migrations } from './migrations'
 
@@ -120,6 +121,7 @@ export default buildConfig({
   serverURL: ENV.SERVER_URL ?? '',
   collections,
   globals: archiveGlobals,
+  endpoints: providerEndpoints,
   queryPresets: { access: privateAccess, constraints: {} },
   editor: lexicalEditor(),
   secret: ENV.PAYLOAD_SECRET,
