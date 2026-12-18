@@ -181,6 +181,9 @@ export interface Config {
     tags: Tag;
     entries: Entry;
     sources: Source;
+    encounters: Encounter;
+    inquiries: Inquiry;
+    projects: Project;
     people: Person;
     'life-events': LifeEvent;
     claims: Claim;
@@ -202,12 +205,24 @@ export interface Config {
       _h_contents: 'tags' | 'media' | 'private-media';
     };
     entries: {
+      inquiries: 'inquiries';
+      projects: 'projects';
       mentions: 'mentions';
       lifeEvents: 'life-events';
     };
     sources: {
+      encounters: 'encounters';
+      inquiries: 'inquiries';
+      projects: 'projects';
       mentions: 'mentions';
       entries: 'entries';
+    };
+    encounters: {
+      entries: 'entries';
+      inquiries: 'inquiries';
+    };
+    inquiries: {
+      projects: 'projects';
     };
     people: {
       lifeEvents: 'life-events';
@@ -215,9 +230,20 @@ export interface Config {
       entries: 'entries';
     };
     claims: {
+      inquiries: 'inquiries';
       mentions: 'mentions';
       outgoingConnections: 'connections';
       incomingConnections: 'connections';
+    };
+    mentions: {
+      inquiries: 'inquiries';
+    };
+    connections: {
+      inquiries: 'inquiries';
+    };
+    'creative-seeds': {
+      projects: 'projects';
+      inquiries: 'inquiries';
     };
   };
   collectionsSelect: {
@@ -229,6 +255,9 @@ export interface Config {
     tags: TagsSelect<false> | TagsSelect<true>;
     entries: EntriesSelect<false> | EntriesSelect<true>;
     sources: SourcesSelect<false> | SourcesSelect<true>;
+    encounters: EncountersSelect<false> | EncountersSelect<true>;
+    inquiries: InquiriesSelect<false> | InquiriesSelect<true>;
+    projects: ProjectsSelect<false> | ProjectsSelect<true>;
     people: PeopleSelect<false> | PeopleSelect<true>;
     'life-events': LifeEventsSelect<false> | LifeEventsSelect<true>;
     claims: ClaimsSelect<false> | ClaimsSelect<true>;
@@ -660,7 +689,18 @@ export interface Entry {
           }
       )[]
     | null;
+  encounters?: (number | Encounter)[] | null;
   sourceUrl?: string | null;
+  inquiries?: {
+    docs?: (number | Inquiry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  projects?: {
+    docs?: (number | Project)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   mentions?: {
     docs?: (number | Mention)[];
     hasNextPage?: boolean;
@@ -678,6 +718,8 @@ export interface Entry {
   processing?: {
     contentFingerprint?: string | null;
     lastExtractedFingerprint?: string | null;
+    extractionVersion?: string | null;
+    lastExtractedAt?: string | null;
     importRef?: string | null;
   };
   createdBy?:
@@ -802,6 +844,18 @@ export interface LifeEvent {
 export interface Mention {
   id: number;
   verbatimExcerpt: string;
+  engine?: {
+    version?: string | null;
+    model?: string | null;
+    inputFingerprint?: string | null;
+    generatedAt?: string | null;
+    idempotencyKey?: string | null;
+  };
+  inquiries?: {
+    docs?: (number | Inquiry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   entry: number | Entry;
   claim: number | Claim;
   voiceType: 'self' | 'source' | 'external-person';
@@ -834,6 +888,297 @@ export interface Mention {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "inquiries".
+ */
+export interface Inquiry {
+  id: number;
+  question: string;
+  context?: string | null;
+  status: 'open' | 'paused' | 'closed';
+  entries?: (number | Entry)[] | null;
+  sources?: (number | Source)[] | null;
+  encounters?: (number | Encounter)[] | null;
+  claims?: (number | Claim)[] | null;
+  connections?: (number | Connection)[] | null;
+  mentions?: (number | Mention)[] | null;
+  seeds?: (number | CreativeSeed)[] | null;
+  projects?: {
+    docs?: (number | Project)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sources".
+ */
+export interface Source {
+  id: number;
+  title: string;
+  type: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
+  creator?: string | null;
+  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
+  url?: string | null;
+  identifiers?: {
+    traktMovieId?: string | null;
+    traktShowId?: string | null;
+    tmdbMovieId?: string | null;
+    tmdbShowId?: string | null;
+    googleBooksId?: string | null;
+    isbn10?: string | null;
+    isbn13?: string | null;
+    goodreadsBookId?: string | null;
+    goodreadsWorkId?: string | null;
+  };
+  provenance?:
+    | {
+        provider: 'manual' | 'trakt' | 'tmdb' | 'google-books' | 'goodreads' | 'isbn';
+        url?: string | null;
+        retrievedAt?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  originalTitle?: string | null;
+  originalLanguage?: string | null;
+  translations?:
+    | {
+        language: string;
+        title: string;
+        id?: string | null;
+      }[]
+    | null;
+  edition?: {
+    label?: string | null;
+    publisher?: string | null;
+    year?: number | null;
+    language?: string | null;
+    translator?: string | null;
+  };
+  aliases?:
+    | {
+        value: string;
+        id?: string | null;
+      }[]
+    | null;
+  encounters?: {
+    docs?: (number | Encounter)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  inquiries?: {
+    docs?: (number | Inquiry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  projects?: {
+    docs?: (number | Project)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  mentions?: {
+    docs?: (number | Mention)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  entries?: {
+    docs?: (number | Entry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  status?: ('want' | 'in-progress' | 'finished' | 'abandoned') | null;
+  needsReview?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "encounters".
+ */
+export interface Encounter {
+  id: number;
+  source: number | Source;
+  activity: 'watched' | 'read' | 'listened' | 'rated' | 'other';
+  occurredAt?: string | null;
+  datePrecision: 'exact' | 'month' | 'year' | 'circa' | 'unknown';
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  episodeTitle?: string | null;
+  rating?: number | null;
+  ratingScope?: ('work' | 'season' | 'episode') | null;
+  origin: 'manual' | 'trakt' | 'goodreads' | 'google-books' | 'other';
+  externalEventKey?: string | null;
+  entries?: {
+    docs?: (number | Entry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  inquiries?: {
+    docs?: (number | Inquiry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "projects".
+ */
+export interface Project {
+  id: number;
+  title: string;
+  form?: string | null;
+  intent?: string | null;
+  status: 'planned' | 'active' | 'paused' | 'completed' | 'archived';
+  inquiries?: (number | Inquiry)[] | null;
+  entries?: (number | Entry)[] | null;
+  sources?: (number | Source)[] | null;
+  seeds?: (number | CreativeSeed)[] | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "creative-seeds".
+ */
+export interface CreativeSeed {
+  id: number;
+  workingQuestion: string;
+  premise?: string | null;
+  structuralQuestions?:
+    | {
+        question: string;
+        id?: string | null;
+      }[]
+    | null;
+  riffs?: (number | Entry)[] | null;
+  sources?: (number | Source)[] | null;
+  claims?: (number | Claim)[] | null;
+  connections?: (number | Connection)[] | null;
+  supportingMentions?: (number | Mention)[] | null;
+  counterevidenceMentions?: (number | Mention)[] | null;
+  engine?: {
+    version?: string | null;
+    model?: string | null;
+    inputFingerprint?: string | null;
+    generatedAt?: string | null;
+    idempotencyKey?: string | null;
+  };
+  projects?: {
+    docs?: (number | Project)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  inquiries?: {
+    docs?: (number | Inquiry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  status?: ('incubating' | 'ready' | 'in-progress' | 'published' | 'compost' | 'dismissed') | null;
+  seedType: 'convergence' | 'tension' | 'arc' | 'recurrence';
+  medium?: ('undecided' | 'essay' | 'photography' | 'film' | 'project') | null;
+  score?: number | null;
+  lastActivityAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "claims".
  */
 export interface Claim {
@@ -841,10 +1186,22 @@ export interface Claim {
   kind: 'claim' | 'observation' | 'question';
   language: 'ar-eg' | 'ar-msa' | 'en' | 'mixed';
   statement: string;
+  engine?: {
+    version?: string | null;
+    model?: string | null;
+    inputFingerprint?: string | null;
+    generatedAt?: string | null;
+    idempotencyKey?: string | null;
+  };
   searchIndex?: {
     englishPivot?: string | null;
     normalizedArabic?: string | null;
     embeddingModel?: string | null;
+  };
+  inquiries?: {
+    docs?: (number | Inquiry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
   };
   mentions?: {
     docs?: (number | Mention)[];
@@ -892,6 +1249,19 @@ export interface Connection {
   type: 'supports' | 'tension' | 'evolves-from' | 'recurs' | 'answers';
   targetClaim: number | Claim;
   rationale?: string | null;
+  qualification?: string | null;
+  engine?: {
+    version?: string | null;
+    model?: string | null;
+    inputFingerprint?: string | null;
+    generatedAt?: string | null;
+    idempotencyKey?: string | null;
+  };
+  inquiries?: {
+    docs?: (number | Inquiry)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   origin?: ('intra-entry' | 'cross-entry' | 'manual') | null;
   status?: ('proposed' | 'confirmed' | 'dismissed') | null;
   createdBy?:
@@ -914,100 +1284,6 @@ export interface Connection {
       } | null);
   updatedAt: string;
   createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "sources".
- */
-export interface Source {
-  id: number;
-  title: string;
-  type: 'book' | 'film' | 'series' | 'poem' | 'essay' | 'podcast' | 'other';
-  creator?: string | null;
-  language?: ('ar-eg' | 'ar-msa' | 'en' | 'mixed') | null;
-  url?: string | null;
-  aliases?:
-    | {
-        value: string;
-        id?: string | null;
-      }[]
-    | null;
-  mentions?: {
-    docs?: (number | Mention)[];
-    hasNextPage?: boolean;
-    totalDocs?: number;
-  };
-  entries?: {
-    docs?: (number | Entry)[];
-    hasNextPage?: boolean;
-    totalDocs?: number;
-  };
-  status?: ('want' | 'in-progress' | 'finished' | 'abandoned') | null;
-  needsReview?: boolean | null;
-  createdBy?:
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null)
-    | ({
-        relationTo: 'agents';
-        value: number | Agent;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null)
-    | ({
-        relationTo: 'agents';
-        value: number | Agent;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "creative-seeds".
- */
-export interface CreativeSeed {
-  id: number;
-  workingQuestion: string;
-  structuralQuestions?:
-    | {
-        question: string;
-        id?: string | null;
-      }[]
-    | null;
-  riffs?: (number | Entry)[] | null;
-  sources?: (number | Source)[] | null;
-  claims?: (number | Claim)[] | null;
-  connections?: (number | Connection)[] | null;
-  status?: ('incubating' | 'ready' | 'in-progress' | 'published' | 'compost') | null;
-  seedType: 'convergence' | 'tension' | 'arc' | 'recurrence';
-  medium?: ('undecided' | 'essay' | 'photography' | 'film' | 'project') | null;
-  score?: number | null;
-  lastActivityAt?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null)
-    | ({
-        relationTo: 'agents';
-        value: number | Agent;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null)
-    | ({
-        relationTo: 'agents';
-        value: number | Agent;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-  deletedAt?: string | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -1064,6 +1340,18 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'sources';
         value: number | Source;
+      } | null)
+    | ({
+        relationTo: 'encounters';
+        value: number | Encounter;
+      } | null)
+    | ({
+        relationTo: 'inquiries';
+        value: number | Inquiry;
+      } | null)
+    | ({
+        relationTo: 'projects';
+        value: number | Project;
       } | null)
     | ({
         relationTo: 'people';
@@ -1443,7 +1731,10 @@ export interface EntriesSelect<T extends boolean = true> {
   bodyText?: T;
   writtenAt?: T;
   subjects?: T;
+  encounters?: T;
   sourceUrl?: T;
+  inquiries?: T;
+  projects?: T;
   mentions?: T;
   lifeEvents?: T;
   occurredAt?: T;
@@ -1455,6 +1746,8 @@ export interface EntriesSelect<T extends boolean = true> {
     | {
         contentFingerprint?: T;
         lastExtractedFingerprint?: T;
+        extractionVersion?: T;
+        lastExtractedAt?: T;
         importRef?: T;
       };
   createdBy?: T;
@@ -1473,12 +1766,54 @@ export interface SourcesSelect<T extends boolean = true> {
   creator?: T;
   language?: T;
   url?: T;
+  identifiers?:
+    | T
+    | {
+        traktMovieId?: T;
+        traktShowId?: T;
+        tmdbMovieId?: T;
+        tmdbShowId?: T;
+        googleBooksId?: T;
+        isbn10?: T;
+        isbn13?: T;
+        goodreadsBookId?: T;
+        goodreadsWorkId?: T;
+      };
+  provenance?:
+    | T
+    | {
+        provider?: T;
+        url?: T;
+        retrievedAt?: T;
+        id?: T;
+      };
+  originalTitle?: T;
+  originalLanguage?: T;
+  translations?:
+    | T
+    | {
+        language?: T;
+        title?: T;
+        id?: T;
+      };
+  edition?:
+    | T
+    | {
+        label?: T;
+        publisher?: T;
+        year?: T;
+        language?: T;
+        translator?: T;
+      };
   aliases?:
     | T
     | {
         value?: T;
         id?: T;
       };
+  encounters?: T;
+  inquiries?: T;
+  projects?: T;
   mentions?: T;
   entries?: T;
   status?: T;
@@ -1487,6 +1822,70 @@ export interface SourcesSelect<T extends boolean = true> {
   updatedBy?: T;
   updatedAt?: T;
   createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "encounters_select".
+ */
+export interface EncountersSelect<T extends boolean = true> {
+  source?: T;
+  activity?: T;
+  occurredAt?: T;
+  datePrecision?: T;
+  seasonNumber?: T;
+  episodeNumber?: T;
+  episodeTitle?: T;
+  rating?: T;
+  ratingScope?: T;
+  origin?: T;
+  externalEventKey?: T;
+  entries?: T;
+  inquiries?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "inquiries_select".
+ */
+export interface InquiriesSelect<T extends boolean = true> {
+  question?: T;
+  context?: T;
+  status?: T;
+  entries?: T;
+  sources?: T;
+  encounters?: T;
+  claims?: T;
+  connections?: T;
+  mentions?: T;
+  seeds?: T;
+  projects?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  deletedAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "projects_select".
+ */
+export interface ProjectsSelect<T extends boolean = true> {
+  title?: T;
+  form?: T;
+  intent?: T;
+  status?: T;
+  inquiries?: T;
+  entries?: T;
+  sources?: T;
+  seeds?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  deletedAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -1545,6 +1944,15 @@ export interface ClaimsSelect<T extends boolean = true> {
   kind?: T;
   language?: T;
   statement?: T;
+  engine?:
+    | T
+    | {
+        version?: T;
+        model?: T;
+        inputFingerprint?: T;
+        generatedAt?: T;
+        idempotencyKey?: T;
+      };
   searchIndex?:
     | T
     | {
@@ -1552,6 +1960,7 @@ export interface ClaimsSelect<T extends boolean = true> {
         normalizedArabic?: T;
         embeddingModel?: T;
       };
+  inquiries?: T;
   mentions?: T;
   outgoingConnections?: T;
   incomingConnections?: T;
@@ -1566,6 +1975,16 @@ export interface ClaimsSelect<T extends boolean = true> {
  */
 export interface MentionsSelect<T extends boolean = true> {
   verbatimExcerpt?: T;
+  engine?:
+    | T
+    | {
+        version?: T;
+        model?: T;
+        inputFingerprint?: T;
+        generatedAt?: T;
+        idempotencyKey?: T;
+      };
+  inquiries?: T;
   entry?: T;
   claim?: T;
   voiceType?: T;
@@ -1589,6 +2008,17 @@ export interface ConnectionsSelect<T extends boolean = true> {
   type?: T;
   targetClaim?: T;
   rationale?: T;
+  qualification?: T;
+  engine?:
+    | T
+    | {
+        version?: T;
+        model?: T;
+        inputFingerprint?: T;
+        generatedAt?: T;
+        idempotencyKey?: T;
+      };
+  inquiries?: T;
   origin?: T;
   status?: T;
   createdBy?: T;
@@ -1602,6 +2032,7 @@ export interface ConnectionsSelect<T extends boolean = true> {
  */
 export interface CreativeSeedsSelect<T extends boolean = true> {
   workingQuestion?: T;
+  premise?: T;
   structuralQuestions?:
     | T
     | {
@@ -1612,6 +2043,19 @@ export interface CreativeSeedsSelect<T extends boolean = true> {
   sources?: T;
   claims?: T;
   connections?: T;
+  supportingMentions?: T;
+  counterevidenceMentions?: T;
+  engine?:
+    | T
+    | {
+        version?: T;
+        model?: T;
+        inputFingerprint?: T;
+        generatedAt?: T;
+        idempotencyKey?: T;
+      };
+  projects?: T;
+  inquiries?: T;
   status?: T;
   seedType?: T;
   medium?: T;
@@ -1808,6 +2252,9 @@ export interface CollectionQueryWidget {
       | 'tags'
       | 'entries'
       | 'sources'
+      | 'encounters'
+      | 'inquiries'
+      | 'projects'
       | 'people'
       | 'life-events'
       | 'claims'
@@ -1845,6 +2292,9 @@ export interface ActivityWidget {
           | 'tags'
           | 'entries'
           | 'sources'
+          | 'encounters'
+          | 'inquiries'
+          | 'projects'
           | 'people'
           | 'life-events'
           | 'claims'

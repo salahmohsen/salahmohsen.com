@@ -1,16 +1,62 @@
 import {
   validations,
   type ArrayField,
+  type CollectionSlug,
   type DateFieldValidation,
+  type FieldHook,
+  type GroupField,
+  type JoinField,
+  type RelationshipField,
   type SelectField,
   type TextareaFieldValidation,
 } from 'payload'
 
+import { adminOnlyField, isAdminUserField } from '@/core/server/access'
 import { BIDI_AUTO_CLASS } from '@/shared/config/adminClasses'
 
 import { datePrecisions } from '../model/archive-options'
+import { requireLiveEntries } from './entry-links'
 
 export const bidi = { className: BIDI_AUTO_CLASS } as const
+
+export const ownerField = { ...adminOnlyField, read: isAdminUserField }
+
+const trimKey: FieldHook = ({ value }) => (typeof value === 'string' ? value.trim() || null : value)
+
+export const keyHooks = () => ({ beforeValidate: [trimKey] })
+
+export const engineField = () =>
+  ({
+    name: 'engine',
+    type: 'group',
+    access: adminOnlyField,
+    fields: [
+      { name: 'version', type: 'text' },
+      { name: 'model', type: 'text' },
+      { name: 'inputFingerprint', type: 'text' },
+      { name: 'generatedAt', type: 'date' },
+      { name: 'idempotencyKey', type: 'text', unique: true, hooks: keyHooks() },
+    ],
+  }) satisfies GroupField
+
+export const selection = (relationTo: CollectionSlug, name: string = relationTo) =>
+  ({
+    name,
+    type: 'relationship',
+    relationTo,
+    hasMany: true,
+    ...(relationTo === 'entries' && { hooks: { beforeChange: [requireLiveEntries] } }),
+  }) satisfies RelationshipField
+
+export const ownerBacklink = (collection: CollectionSlug, on: string) =>
+  ({
+    name: collection,
+    type: 'join',
+    collection,
+    on,
+    access: { read: isAdminUserField },
+    admin: { allowCreate: false },
+  }) satisfies JoinField
 
 export const aliasesField = () =>
   ({

@@ -30,7 +30,14 @@ import {
   omitDeletedUploads,
   unlinkFromEntries,
 } from './entry-links'
-import { bidi, datePrecisionField, validateCalendarDate } from './fields'
+import {
+  bidi,
+  datePrecisionField,
+  ownerBacklink,
+  ownerField,
+  selection,
+  validateCalendarDate,
+} from './fields'
 
 const PrivateUploadsFeature = createServerFeature({
   key: 'privateUploads',
@@ -158,12 +165,15 @@ export const Entries = {
               relationTo: ['sources', 'people'],
               hasMany: true,
             },
+            { ...selection('encounters'), access: ownerField },
             { name: 'sourceUrl', type: 'text' },
           ],
         },
         {
           label: 'Backlinks',
           fields: [
+            ownerBacklink('inquiries', 'entries'),
+            ownerBacklink('projects', 'entries'),
             {
               name: 'mentions',
               label: 'Evidence',
@@ -215,10 +225,12 @@ export const Entries = {
           fields: [
             { name: 'contentFingerprint', type: 'text', admin: { readOnly: true } },
             { name: 'lastExtractedFingerprint', type: 'text', admin: { readOnly: true } },
+            { name: 'extractionVersion', type: 'text', access: adminOnlyField },
+            { name: 'lastExtractedAt', type: 'date', access: adminOnlyField },
             {
               name: 'importRef',
               type: 'text',
-              access: { ...adminOnlyField, read: isAdminUserField },
+              access: ownerField,
               admin: { readOnly: true },
             },
           ],

@@ -4,10 +4,13 @@ import { ArchiveProfile } from './ArchiveProfile'
 import { Claims } from './Claims'
 import { Connections } from './Connections'
 import { CreativeSeeds } from './CreativeSeeds'
+import { Encounters } from './Encounters'
 import { Entries } from './Entries'
+import { Inquiries } from './Inquiries'
 import { LifeEvents } from './LifeEvents'
 import { Mentions } from './Mentions'
 import { People } from './People'
+import { Projects } from './Projects'
 import { Sources } from './Sources'
 
 export { addClaimSearchIndexes } from './claims-search-indexes'
@@ -16,6 +19,9 @@ export { archiveSynthesisTools } from './mcp/tools'
 export const collections = [
   Entries,
   Sources,
+  Encounters,
+  Inquiries,
+  Projects,
   People,
   LifeEvents,
   Claims,

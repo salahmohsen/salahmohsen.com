@@ -8,7 +8,7 @@ import {
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { connectionTypes } from '../model/archive-options'
-import { bidi } from './fields'
+import { bidi, engineField, ownerBacklink } from './fields'
 
 type ClaimId = string | number
 
@@ -85,6 +85,9 @@ export const Connections = {
       ],
     },
     { name: 'rationale', type: 'textarea', admin: bidi },
+    { name: 'qualification', type: 'textarea', admin: bidi },
+    engineField(),
+    ownerBacklink('inquiries', 'connections'),
     {
       name: 'origin',
       type: 'select',

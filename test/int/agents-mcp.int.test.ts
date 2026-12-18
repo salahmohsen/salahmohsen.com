@@ -13,8 +13,16 @@ import config from '@/payload.config'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 const missingId = 2_147_483_647
-const readable = ['users', 'agents', 'private-media', 'payload-query-presets'] as const
+const ownerArchive = ['encounters', 'inquiries', 'projects'] as const
+const readable = [
+  'users',
+  'agents',
+  'private-media',
+  'payload-query-presets',
+  ...ownerArchive,
+] as const
 const writable = [
+  ...ownerArchive,
   'users',
   'agents',
   'private-media',
@@ -45,7 +53,15 @@ const synthesisTools = [
   'score_creative_seeds',
   'propose_seed_questions',
 ] as const
-const unexposed = ['users', 'agents', 'private-media', 'media', 'folders', 'tags'] as const
+const unexposed = [
+  'users',
+  'agents',
+  'private-media',
+  'media',
+  'folders',
+  'tags',
+  ...ownerArchive,
+] as const
 
 describe('agents and MCP', () => {
   let payload: Payload
