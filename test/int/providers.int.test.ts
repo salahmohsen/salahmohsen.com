@@ -185,6 +185,17 @@ it('keeps rewatches and scoped ratings, updates in place and preserves owner edi
     expect(changed.encounters.updated).toBe(3)
     expect(changed.review).toMatchObject([{ reason: 'local-change', candidates: [special.id] }])
     expect((await sync([])).missing).toContain(special.id)
+    await req.payload.update({
+      collection: 'sources',
+      id,
+      data: { identifiers: { tmdbMovieId: '997117' } },
+      ...options,
+    })
+    const held = await sync(snapshot(7), false)
+    expect(held.review.some((row) => row.candidates.includes(id) && !row.key)).toBe(true)
+    expect(held.missing).not.toContain(
+      docs.find((event) => event.source === id && event.origin === 'trakt')!.id,
+    )
     expect((await req.payload.findByID({ collection: 'sources', id, ...options })).title).toBe(
       'Renamed',
     )

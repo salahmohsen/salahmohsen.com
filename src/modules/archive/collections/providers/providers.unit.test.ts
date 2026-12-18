@@ -2,9 +2,15 @@ import { describe, it, expect } from 'vitest'
 
 import { editionKeys } from './catalog'
 import { bookWork, attribution, brandImage } from './lookup'
-import { historyStart, parsePage, traktPages } from './trakt'
+import { accountApproval, historyStart, parsePage, traktPages } from './trakt'
 
 describe('provider decoding', () => {
+  it('requires the previewed Trakt account even before the first checkpoint', () => {
+    const receipt = accountApproval('test', 'A', false)
+    expect(() => accountApproval('test', 'A', true)).toThrow()
+    expect(() => accountApproval('test', 'B', true, receipt)).toThrow()
+    expect(accountApproval('test', 'A', true, receipt)).toBe(receipt)
+  })
   it('reads beyond short pages and rejects missing, incomplete and repeated pages', async () => {
     const { append, records } = traktPages()
     const page = (index: number, id?: number) =>
@@ -27,6 +33,11 @@ describe('provider decoding', () => {
           },
         },
       )
+    const truncated = traktPages()
+    await truncated.append('history', 1, page(1, 1))
+    const end = page(2)
+    end.headers.set('x-pagination-page-count', '1')
+    await expect(truncated.append('history', 2, end)).rejects.toThrow()
     expect(await append('history', 1, page(1, 1))).toBe(true)
     await expect(append('history', 2, page(2))).rejects.toThrow()
     await expect(append('history', 2, page(1, 2))).rejects.toThrow()

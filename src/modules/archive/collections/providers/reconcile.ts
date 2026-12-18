@@ -64,6 +64,16 @@ export const writeState = async (req: PayloadRequest, key: string, value: object
   )
 }
 
+const updateConflict = (
+  prior: Ledger[string] | undefined,
+  previous: Encounter,
+  before: string,
+  event: Activity & { source: number },
+) => {
+  if (!unchanged(prior, previous, event.source, before)) return 'local-change'
+  if (previous.occurredAt && !event.occurredAt) return 'missing-date'
+}
+
 const encounterWriter = async (
   req: PayloadRequest,
   origin: Origin,
@@ -90,7 +100,6 @@ const encounterWriter = async (
   const unseen = new Set(saved.keys())
   const write = async (event: Activity, source: number, identifiers: Work['identifiers']) => {
     const key = event.externalEventKey
-    unseen.delete(key)
     const previous = saved.get(key)
     const data = {
       ...event,
@@ -109,8 +118,8 @@ const encounterWriter = async (
         report.encounters.unchanged++
         return
       }
-      if (!unchanged(prior, previous, source, before)) return hold('local-change', previous.id)
-      if (previous.occurredAt && !event.occurredAt) return hold('missing-date', previous.id)
+      const reason = updateConflict(prior, previous, before, data)
+      if (reason) return hold(reason, previous.id)
       report.encounters.updated++
       if (apply) {
         await req.payload.update({
@@ -137,7 +146,10 @@ const encounterWriter = async (
     if (apply && (report.encounters.created || report.encounters.updated))
       await writeState(req, slot, ledger)
   }
-  return { write, finish }
+  const seen = (events: Activity[]) => {
+    for (const event of events) unseen.delete(event.externalEventKey)
+  }
+  return { write, finish, seen }
 }
 
 type Batch = {
@@ -198,6 +210,7 @@ export const reconcile = async (
     })
   }
   await inSequence(records, async ({ work, events }) => {
+    writer?.seen(events)
     const result = index.match(work, selection)
     if (result.held) {
       report.review.push({

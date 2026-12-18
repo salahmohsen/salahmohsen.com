@@ -16,7 +16,7 @@ type Status = {
   missing?: number[]
 }
 
-function Verification({ device, time }: { device: Device; time: (value: number) => string }) {
+function Verification({ device, time }: { device: Device; time: FormatTime }) {
   const { t, n } = useCopy()
   return (
     <div>
@@ -32,8 +32,57 @@ function Verification({ device, time }: { device: Device; time: (value: number) 
   )
 }
 
+type FormatTime = (value: number) => string
+
+function ConnectionStatus({ status, time }: { status: Status; time: FormatTime }) {
+  const { t, term } = useCopy()
+  const timestamp = (label: string, value?: number) =>
+    value && (
+      <p>
+        {label} {time(value)}
+      </p>
+    )
+  return (
+    <div role="status">
+      <p>
+        Trakt · <bdi>{term(status.state)}</bdi>
+      </p>
+      {timestamp(t('Check after', 'تحقق بعد'), status.nextPoll)}
+      {timestamp(t('Last sync', 'آخر مزامنة'), status.last)}
+      {timestamp(t('Full sync', 'مزامنة كاملة'), status.full)}
+      <Holds review={status.review ?? []} missing={status.missing ?? []} />
+    </div>
+  )
+}
+
+function AuthorizationProgress({
+  device,
+  pending,
+  time,
+  poll,
+}: {
+  device?: Device
+  pending: boolean
+  time: FormatTime
+  poll: () => void
+}) {
+  const { t } = useCopy()
+  return (
+    <>
+      {device && <Verification device={device} time={time} />}
+      {(device ?? pending) && (
+        <div>
+          <Button type="button" onClick={poll}>
+            {t('Check authorization', 'تحقق من الربط')}
+          </Button>
+        </div>
+      )}
+    </>
+  )
+}
+
 function Authorization({ refresh }: { refresh: () => void }) {
-  const { t, ar, term } = useCopy()
+  const { t, ar } = useCopy()
   const [device, setDevice] = useState<Device>()
   const [status, setStatus] = useState<Status>()
   const operation = useOperation()
@@ -68,50 +117,33 @@ function Authorization({ refresh }: { refresh: () => void }) {
           'الربط يستبدل الجلسة الحالية. أدخل الرمز في Trakt فقط. التوقيت للقاهرة.',
         )}
       </small>
-      {device && <Verification device={device} time={time} />}
-      {(device ?? status?.state === 'pending') && (
-        <div>
-          <Button type="button" onClick={() => check('poll')}>
-            {t('Check authorization', 'تحقق من الربط')}
-          </Button>
-        </div>
-      )}
-      {status && (
-        <div role="status">
-          <p>
-            Trakt · <bdi>{term(status.state)}</bdi>
-          </p>
-          {status.nextPoll && (
-            <p>
-              {t('Check after', 'تحقق بعد')} {time(status.nextPoll)}
-            </p>
-          )}
-          {status.last && (
-            <p>
-              {t('Last sync', 'آخر مزامنة')} {time(status.last)}
-            </p>
-          )}
-          {status.full && (
-            <p>
-              {t('Full sync', 'مزامنة كاملة')} {time(status.full)}
-            </p>
-          )}
-          <Holds review={status.review ?? []} missing={status.missing ?? []} />
-        </div>
-      )}
+      <AuthorizationProgress
+        device={device}
+        pending={status?.state === 'pending'}
+        time={time}
+        poll={() => check('poll')}
+      />
+      {status && <ConnectionStatus status={status} time={time} />}
       <Feedback {...operation} />
     </fieldset>
   )
 }
 
+type Preview = ProviderReport & { approval: string }
+
 export function Trakt({ refresh }: { refresh: () => void }) {
   const { t } = useCopy()
   const operation = useOperation()
-  const [result, set] = useState<{ report: ProviderReport; applied: boolean }>()
+  const [result, set] = useState<{ report: Preview; applied: boolean }>()
   const sync = (apply: boolean) =>
     operation.run(async () => {
       set(undefined)
-      const report = await provider<ProviderReport>({ action: 'sync', full: true, apply })
+      const report = await provider<Preview>({
+        action: 'sync',
+        full: true,
+        apply,
+        approval: apply ? result?.report.approval : undefined,
+      })
       set({ report, applied: apply })
       if (apply) refresh()
     })

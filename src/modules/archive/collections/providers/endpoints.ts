@@ -12,7 +12,7 @@ import { inTransaction, txRows } from '../mcp/db'
 import { ownerRequest, reply, denied } from '../owner-request'
 import { attribution, branding, externalLookup, localSearch } from './lookup'
 import { reconcile, writeState } from './reconcile'
-import { historyStart, traktSnapshot } from './trakt'
+import { accountApproval, historyStart, traktSnapshot } from './trakt'
 import { authorization } from './trakt-auth'
 
 type Checkpoint = {
@@ -45,12 +45,18 @@ const persist = async (
 const sync = async (
   req: PayloadRequest,
   input: Extract<Action, { action: 'sync' }>,
-  { clientId, token }: { clientId: string; token: string },
+  {
+    clientId,
+    token,
+    storageKey,
+    scheduled,
+  }: { clientId: string; token: string; storageKey: string; scheduled: boolean },
   prior?: Checkpoint,
 ) => {
   const now = Date.now()
   const start = input.full ? undefined : historyStart(now, prior?.last, prior?.full)
   const { records, account } = await traktSnapshot(clientId, token, start, prior?.account)
+  const approval = accountApproval(storageKey, account, input.apply && !scheduled, input.approval)
   const report = await reconcile(req, {
     records,
     apply: input.apply,
@@ -58,7 +64,7 @@ const sync = async (
     full: !start,
   })
   if (input.apply) await persist(req, { account, now }, report, start ? prior : undefined)
-  return { full: !start, ...report }
+  return { full: !start, approval, ...report }
 }
 
 const configured = (req: PayloadRequest) => {
@@ -66,6 +72,7 @@ const configured = (req: PayloadRequest) => {
   if (!TRAKT_CLIENT_ID || !TRAKT_STORAGE_KEY || !TRAKT_REDIRECT_URI)
     throw new Error('Missing configuration')
   return {
+    storageKey: TRAKT_STORAGE_KEY,
     clientId: TRAKT_CLIENT_ID,
     auth: authorization(req.payload, TRAKT_CLIENT_ID, TRAKT_STORAGE_KEY, TRAKT_REDIRECT_URI),
   }
@@ -75,6 +82,12 @@ const sessionState = (req: PayloadRequest) =>
   ENV.TRAKT_CLIENT_ID && ENV.TRAKT_STORAGE_KEY && ENV.TRAKT_REDIRECT_URI
     ? configured(req).auth.status()
     : 'unconfigured'
+
+const syncStatus = async (req: PayloadRequest, prior?: Checkpoint) => {
+  const { last, full, review, missing } = prior ?? {}
+  const state = await sessionState(req)
+  return { last, full, review, missing, attribution, state }
+}
 
 const traktAction = async (
   req: PayloadRequest,
@@ -87,16 +100,12 @@ const traktAction = async (
   )
   if (!rows[0]?.acquired) throw new Error('Busy')
   const prior = (await req.payload.kv.get<Checkpoint>(checkpoint)) ?? undefined
-  if (input.action === 'status') {
-    const { last, full, review, missing } = prior ?? {}
-    const state = await sessionState(req)
-    return { last, full, review, missing, attribution, state }
-  }
-  const { auth, clientId } = configured(req)
+  if (input.action === 'status') return syncStatus(req, prior)
+  const { auth, clientId, storageKey } = configured(req)
   if (input.action === 'begin') return auth.begin()
   if (input.action === 'poll') return auth.poll()
   if (scheduled && !prior) throw new Error('Initial owner sync required')
-  return sync(req, input, { clientId, token: await auth.access() }, prior)
+  return sync(req, input, { clientId, storageKey, scheduled, token: await auth.access() }, prior)
 }
 
 const execute = async (req: PayloadRequest, input: Action, scheduled = false) => {

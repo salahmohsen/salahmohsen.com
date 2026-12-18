@@ -16,6 +16,9 @@ const conflict = (source: Source, work: Work) => {
   )
 }
 
+const compatible = (matches: Set<Source>, source: Source, work: Work) =>
+  matches.size === 1 && !conflict(source, work)
+
 /** A title collision is a review candidate. Only an exact edition ID or an owner selection can bind it. */
 export const sourceIndex = (sources: Source[]) => {
   const byKey = new Map<string, Source>()
@@ -39,12 +42,16 @@ export const sourceIndex = (sources: Source[]) => {
     if (previous && !candidates.includes(previous) && selection !== previous)
       return { held: 'changed-identifier', candidates: [previous, ...candidates] } as const
   }
-  const match = (work: Work, selection?: number | 'new') => {
+  const exactMatches = (work: Work) => {
     const exact = new Set<Source>()
     for (const [key, value] of keys(work)) {
       const source = byKey.get(identifier(key, value))
       if (source) exact.add(source)
     }
+    return exact
+  }
+  const match = (work: Work, selection?: number | 'new') => {
+    const exact = exactMatches(work)
     const candidates = [...exact].map((source) => source.id)
     const held = previousMatch(work, candidates, selection)
     if (held) return held
@@ -55,7 +62,7 @@ export const sourceIndex = (sources: Source[]) => {
     }
     const [source] = exact
     if (source) {
-      if (selection === 'new' || exact.size > 1 || conflict(source, work))
+      if (selection === 'new' || !compatible(exact, source, work))
         return { held: 'identifier-conflict', candidates } as const
       return { source }
     }

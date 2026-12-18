@@ -12,16 +12,15 @@ const invalidNumber = (value: number | null | undefined, min: number) =>
 const validRating = ({ rating, ratingScope, activity }: Partial<Encounter>) =>
   rating == null ? ratingScope == null && activity !== 'rated' : ratingScope != null
 
+const missingSeason = ({ episodeNumber, ratingScope, seasonNumber }: Partial<Encounter>) =>
+  (episodeNumber != null || ratingScope === 'season') && seasonNumber == null
+
+const missingEpisode = ({ episodeNumber, ratingScope, episodeTitle }: Partial<Encounter>) =>
+  (Boolean(episodeTitle) || ratingScope === 'episode') && episodeNumber == null
+
 const validateEncounter: CollectionBeforeValidateHook<Encounter> = ({ data, originalDoc, req }) => {
   const encounter = { ...originalDoc, ...data }
-  const {
-    occurredAt,
-    datePrecision = 'unknown',
-    seasonNumber,
-    episodeNumber,
-    episodeTitle,
-    ratingScope,
-  } = encounter
+  const { occurredAt, datePrecision = 'unknown', seasonNumber, episodeNumber } = encounter
   const reject = (path: string, message: string) =>
     new ValidationError({
       collection: 'encounters',
@@ -40,10 +39,10 @@ const validateEncounter: CollectionBeforeValidateHook<Encounter> = ({ data, orig
   if (!validRating(encounter)) {
     throw reject('ratingScope', 'Supply both a rating and its scope, or neither.')
   }
-  if ((episodeNumber != null || ratingScope === 'season') && seasonNumber == null) {
+  if (missingSeason(encounter)) {
     throw reject('seasonNumber', 'Identify the season.')
   }
-  if ((episodeTitle || ratingScope === 'episode') && episodeNumber == null) {
+  if (missingEpisode(encounter)) {
     throw reject('episodeNumber', 'Identify the episode.')
   }
   return data

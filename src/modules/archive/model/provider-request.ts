@@ -20,7 +20,15 @@ export const providerRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('begin') }),
   z.strictObject({ action: z.literal('poll') }),
   z.strictObject({ action: z.literal('status') }),
-  z.strictObject({ action: z.literal('sync'), full: z.boolean().default(false), apply }),
+  z.strictObject({
+    action: z.literal('sync'),
+    approval: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    full: z.boolean().default(false),
+    apply,
+  }),
 ])
 
 export type ProviderRequest = z.input<typeof providerRequest>

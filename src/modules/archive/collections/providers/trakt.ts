@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { z } from 'zod'
 
 import type { Activity, Work } from './catalog'
@@ -126,27 +126,48 @@ export const historyStart = (now: number, last?: number, full?: number) => {
   return new Date(last - 86400000).toISOString()
 }
 
+const pageSize = (response: Response, page: number) => {
+  if (response.status !== 200 || response.headers.get('x-pagination-page') !== String(page))
+    throw new Error('Incomplete Trakt response')
+  return z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .parse(response.headers.get('x-pagination-item-count'))
+}
 /** Keep pagination validation and ID uniqueness common to all five streams. */
 export const traktPages = () => {
   const records = new Map<string, ReturnType<typeof asRecord>>()
+  const totals = new Map<Stream, { count: number; expected: number }>()
   const append = async (stream: Stream, page: number, response: Response) => {
-    if (response.status !== 200 || response.headers.get('x-pagination-page') !== String(page))
-      throw new Error('Incomplete Trakt response')
+    const expected = pageSize(response, page)
     const rows = parsePage(await response.text(), stream)
-    if (
-      !rows.length &&
-      page <= Number(response.headers.get('x-pagination-page-count')) &&
-      Number(response.headers.get('x-pagination-item-count')) > 0
-    )
+    const previous = totals.get(stream) ?? { count: 0, expected }
+    const count = previous.count + rows.length
+    if (previous.expected !== expected || count > expected || (!rows.length && count !== expected))
       throw new Error('Truncated Trakt stream')
     for (const row of rows) {
       const key = row.events[0]!.externalEventKey
       if (records.has(key)) throw new Error('Unstable pagination')
       records.set(key, row)
     }
+    totals.set(stream, { count, expected })
     return rows.length > 0
   }
   return { append, records }
+}
+
+export const accountApproval = (
+  key: string,
+  account: string,
+  apply: boolean,
+  approval?: string,
+) => {
+  const receipt = createHmac('sha256', key)
+    .update('archive:trakt:preview:' + account)
+    .digest('hex')
+  if (apply && approval !== receipt) throw new Error('Preview the current account first')
+  return receipt
 }
 
 export const traktSnapshot = async (

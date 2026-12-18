@@ -36,13 +36,14 @@ const dateRead = (value?: string) => {
   return day + 'T00:00:00.000Z'
 }
 
+const shelfStatus = (shelf?: string) =>
+  shelf === 'to-read' ? 'want' : shelf === 'currently-reading' ? 'in-progress' : undefined
+
 const record = (input: unknown) => {
   const row = fields.parse(input)
   const id = row['Book Id']
   const identifiers = { goodreadsBookId: id, ...editionKeys([row.ISBN ?? '', row.ISBN13 ?? '']) }
-  const shelf = row['Exclusive Shelf']
-  const status =
-    shelf === 'to-read' ? 'want' : shelf === 'currently-reading' ? 'in-progress' : undefined
+  const status = shelfStatus(row['Exclusive Shelf'])
   const occurredAt = dateRead(row['Date Read'])
   const count = Math.max(Number(row['Read Count'] ?? 0), occurredAt ? 1 : 0)
   const events: Activity[] = Array.from({ length: count }, (_, index) => ({
