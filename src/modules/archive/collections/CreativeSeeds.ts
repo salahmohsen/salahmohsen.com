@@ -3,7 +3,7 @@ import type { CollectionConfig } from 'payload'
 import { archiveTrashHiddenFromAgents } from '@/core/server/access'
 
 import { seedStatuses, seedTypes } from '../model/archive-options'
-import { bidi, engineField, ownerBacklink, selection } from './fields'
+import { archiveContext, bidi, engineField, ownerBacklink, selection } from './fields'
 
 export const CreativeSeeds = {
   slug: 'creative-seeds',
@@ -17,6 +17,7 @@ export const CreativeSeeds = {
   trash: true,
   versions: { maxPerDoc: 50 },
   fields: [
+    archiveContext(),
     {
       type: 'tabs',
       tabs: [

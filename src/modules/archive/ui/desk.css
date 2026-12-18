@@ -1,0 +1,112 @@
+.archive-desk {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  min-inline-size: 0;
+  margin-block: var(--space-4) var(--space-8);
+  color: var(--foreground);
+  font: 400 var(--text-sm)/1.6 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.archive-desk :where(div, form, section, details, fieldset) {
+  min-inline-size: 0;
+}
+.archive-desk :is(h1, h2, h3, p, blockquote, fieldset) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.archive-desk :is(h1, h2, h3, summary) {
+  font-weight: 500;
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+.archive-desk h1 {
+  font-size: var(--text-lg);
+}
+.archive-desk summary {
+  cursor: pointer;
+  padding-block: var(--space-2);
+}
+.archive-desk img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+.archive-desk a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  color: inherit;
+}
+.archive-desk small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.archive-desk [role='alert'] {
+  color: var(--danger);
+}
+.archive-desk :is(textarea, blockquote) {
+  unicode-bidi: plaintext;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.archive-desk blockquote {
+  border-inline-start: 2px solid var(--border-strong);
+  padding-inline-start: var(--space-3);
+  max-inline-size: 70ch;
+}
+.archive-stack {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+.archive-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.archive-line {
+  border-block-start: 1px solid var(--border);
+  padding-block: var(--space-3);
+}
+.archive-columns {
+  display: grid;
+  gap: var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+}
+.archive-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-8);
+}
+@container (min-width: 54rem) {
+  .archive-workspace {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+  .archive-desk .archive-workspace textarea {
+    min-block-size: 18rem;
+  }
+}
+.archive-desk form {
+  max-inline-size: 45rem;
+}
+.archive-desk textarea {
+  min-block-size: 12rem;
+}
+@media (pointer: coarse) {
+  .archive-desk a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+  .archive-desk summary {
+    min-block-size: 44px;
+  }
+  .archive-desk :is(input, textarea, select) {
+    font-size: 1rem;
+  }
+}

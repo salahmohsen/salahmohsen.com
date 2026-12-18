@@ -4,7 +4,7 @@ import { archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { normalizeArabicSearch } from '../model/arabic-search'
 import { claimKinds, languages } from '../model/archive-options'
-import { bidi, engineField, ownerBacklink } from './fields'
+import { archiveContext, bidi, engineField, ownerBacklink } from './fields'
 
 export const Claims = {
   slug: 'claims',
@@ -48,6 +48,7 @@ export const Claims = {
   },
   versions: false,
   fields: [
+    archiveContext(),
     {
       type: 'row',
       fields: [

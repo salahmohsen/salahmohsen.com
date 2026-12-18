@@ -8,7 +8,7 @@ import {
 import { archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { connectionTypes } from '../model/archive-options'
-import { bidi, engineField, ownerBacklink } from './fields'
+import { archiveContext, bidi, engineField, ownerBacklink } from './fields'
 
 type ClaimId = string | number
 
@@ -71,6 +71,7 @@ export const Connections = {
   hooks: { beforeValidate: [rejectInvalidConnection] },
   versions: false,
   fields: [
+    archiveContext(),
     {
       type: 'row',
       fields: [

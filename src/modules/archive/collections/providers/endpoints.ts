@@ -9,7 +9,8 @@ import {
   type ProviderAction as Action,
 } from '../../model/provider-request'
 import { inTransaction, txRows } from '../mcp/db'
-import { attribution, externalLookup, localSearch } from './lookup'
+import { ownerRequest, reply, denied } from '../owner-request'
+import { attribution, branding, externalLookup, localSearch } from './lookup'
 import { reconcile, writeState } from './reconcile'
 import { historyStart, traktSnapshot } from './trakt'
 import { authorization } from './trakt-auth'
@@ -70,6 +71,11 @@ const configured = (req: PayloadRequest) => {
   }
 }
 
+const sessionState = (req: PayloadRequest) =>
+  ENV.TRAKT_CLIENT_ID && ENV.TRAKT_STORAGE_KEY && ENV.TRAKT_REDIRECT_URI
+    ? configured(req).auth.status()
+    : 'unconfigured'
+
 const traktAction = async (
   req: PayloadRequest,
   input: Extract<Action, { action: 'begin' | 'poll' | 'status' | 'sync' }>,
@@ -83,7 +89,8 @@ const traktAction = async (
   const prior = (await req.payload.kv.get<Checkpoint>(checkpoint)) ?? undefined
   if (input.action === 'status') {
     const { last, full, review, missing } = prior ?? {}
-    return { last, full, review, missing, attribution }
+    const state = await sessionState(req)
+    return { last, full, review, missing, attribution, state }
   }
   const { auth, clientId } = configured(req)
   if (input.action === 'begin') return auth.begin()
@@ -93,6 +100,7 @@ const traktAction = async (
 }
 
 const execute = async (req: PayloadRequest, input: Action, scheduled = false) => {
+  if (input.action === 'branding') return branding(input.type)
   if (input.action === 'local') return localSearch(req, input)
   if (input.action === 'external' || input.action === 'select') {
     const lookup = await externalLookup(input)
@@ -105,28 +113,10 @@ const execute = async (req: PayloadRequest, input: Action, scheduled = false) =>
   return inTransaction(req, () => traktAction(req, input, scheduled))
 }
 
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
-const denied = () => reply({ error: 'Forbidden' }, 403)
 const failure = () =>
   reply({ error: 'Provider operation failed. Check configuration, authorization and input.' }, 502)
 
-const owner: Endpoint['handler'] = async (req) => {
-  if (
-    req.user?.collection !== 'users' ||
-    req.headers.get('origin') !== (ENV.SERVER_URL ?? new URL(req.url!).origin)
-  )
-    return denied()
-  if (req.headers.get('content-type')?.split(';')[0] !== 'application/json')
-    return reply({ error: 'JSON required' }, 415)
-  const parsed = providerRequest.safeParse(await req.json?.().catch(() => null))
-  if (!parsed.success) return reply({ error: 'Invalid request' }, 400)
-  try {
-    return reply(await execute(req, parsed.data))
-  } catch {
-    return failure()
-  }
-}
+const owner = ownerRequest(providerRequest, execute, failure)
 
 const schedule: Endpoint['handler'] = async (req) => {
   const key = ENV.TRAKT_SCHEDULE_KEY

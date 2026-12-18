@@ -115,3 +115,9 @@ export const requiredTrimmed: TextareaFieldValidation = (value, options) => {
     ? options.req.t('validation:required')
     : standard
 }
+export const archiveContext = () =>
+  ({
+    name: 'archiveContext',
+    type: 'ui',
+    admin: { components: { Field: '/modules/archive/ui/evidence#ArchiveContext' } },
+  }) as const

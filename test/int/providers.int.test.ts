@@ -8,6 +8,7 @@ import {
 } from 'payload'
 import { expect, it } from 'vitest'
 
+import { shareSenderNames } from '@/modules/archive/collections/entry-links'
 import type { RecordInput } from '@/modules/archive/collections/providers/catalog'
 import { bookWork } from '@/modules/archive/collections/providers/lookup'
 import { reconcile } from '@/modules/archive/collections/providers/reconcile'
@@ -24,6 +25,7 @@ const isolated = async (run: (req: PayloadRequest) => Promise<void>) => {
   const req = await createPayloadRequest({ payload: archive.payload })
   await initTransaction(req)
   try {
+    await shareSenderNames(req)
     await run(req)
   } finally {
     await killTransaction(req)
@@ -31,10 +33,10 @@ const isolated = async (run: (req: PayloadRequest) => Promise<void>) => {
 }
 
 const origin = process.env.SERVER_URL ?? 'http://localhost'
-const post = (action: object, authorization = '', path = '', site = origin) =>
+const post = (action: object, authorization = '', path = '/providers', site = origin) =>
   handleEndpoints({
     config: archive.sanitized,
-    request: new Request(origin + '/api/archive/providers' + path, {
+    request: new Request(origin + '/api/archive' + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', origin: site, authorization },
       body: JSON.stringify(action),
@@ -45,20 +47,22 @@ it('allows only same-origin owners to query catalog and denies unsigned scheduli
   const query = { action: 'local', query: archive.tag, type: 'book' }
   expect((await post(query)).status).toBe(403)
   expect((await post(query, 'agents API-Key ' + archive.agentKey)).status).toBe(403)
-  expect((await post({}, '', '/run')).status).toBe(403)
+  expect((await post({}, '', '/providers/run')).status).toBe(403)
   const data = { email: archive.tag + '@example.org', password: randomUUID() }
   const { payload } = archive
   const user = await payload.create({ collection: 'users', overrideAccess: true, data })
   try {
     const jwt = 'JWT ' + (await payload.login({ collection: 'users', data })).token
     await archive.make('sources', { type: 'book', title: archive.tag })
-    expect((await post(query, jwt, '', 'https://other.invalid')).status).toBe(403)
+    expect((await post(query, jwt, '/providers', 'https://other.invalid')).status).toBe(403)
     const response = await post(query, jwt)
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toContain('no-store')
     expect(await response.json()).toMatchObject({ results: [{ title: archive.tag }] })
     expect((await post({ action: 'sync', token: 'unexpected' }, jwt)).status).toBe(400)
-    expect((await post({ action: 'status' }, jwt)).status).toBe(200)
+    const status = await post({ action: 'status' }, jwt)
+    expect(status.status).toBe(200)
+    expect(await status.json()).toMatchObject({ state: 'unconfigured' })
   } finally {
     await payload.delete({ collection: 'users', id: user.id, overrideAccess: true })
   }
@@ -226,3 +230,56 @@ it('holds uncertain editions, attaches only after selection and preserves existi
       provenance: [{ provider: 'google-books' }, { provider: 'goodreads' }],
     })
   }))
+
+it('rejects unauthorized capture and rolls back a log if its reflection fails', async () => {
+  const { payload, tag } = archive
+  const date = '2025-02-12'
+  const { id: source } = await archive.make('sources', { type: 'book', title: tag + ' edition' })
+  const log = { action: 'log', date, source }
+  const capture = (input: object, auth = '', site = origin) => post(input, auth, '/capture', site)
+  expect((await capture(log)).status).toBe(403)
+  expect((await capture(log, 'agents API-Key ' + archive.agentKey)).status).toBe(403)
+  const data = { email: 'capture-' + tag + '@example.org', password: randomUUID() }
+  const owner = await archive.make('users', data)
+  try {
+    const jwt = 'JWT ' + (await payload.login({ collection: 'users', data })).token
+    expect((await capture(log, jwt, 'https://other.invalid')).status).toBe(403)
+    expect((await capture({ ...log, origin: 'trakt' }, jwt)).status).toBe(400)
+    const writing = { title: tag, language: 'mixed', body: '\u200b' }
+    expect((await capture({ ...log, writing }, jwt)).status).toBe(422)
+    expect(await archive.count('encounters', { source: { equals: source } })).toBe(0)
+    const movie = await archive.make('sources', { type: 'film', title: tag + ' film' })
+    expect((await capture({ ...log, source: movie.id }, jwt)).status).toBe(422)
+    const watched = await archive.make('encounters', {
+      source: movie.id,
+      origin: 'trakt',
+      datePrecision: 'exact',
+      occurredAt: date,
+      activity: 'watched',
+    })
+    const response = await capture(
+      {
+        action: 'reflect',
+        date,
+        encounter: watched.id,
+        writing: { ...writing, body: 'Synthetic · مثال' },
+      },
+      jwt,
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const { entry } = await response.json()
+    const saved = await payload.findByID({
+      collection: 'entries',
+      id: entry,
+      depth: 0,
+      overrideAccess: true,
+    })
+    expect(saved.encounters).toEqual([watched.id])
+    expect(saved.subjects).toEqual([{ relationTo: 'sources', value: movie.id }])
+    expect(await archive.count('encounters', { source: { equals: movie.id } })).toBe(1)
+    await payload.delete({ collection: 'encounters', id: watched.id, overrideAccess: true })
+  } finally {
+    await payload.delete({ collection: 'users', id: owner.id, overrideAccess: true })
+  }
+})

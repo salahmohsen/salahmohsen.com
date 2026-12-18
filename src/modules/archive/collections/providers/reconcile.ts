@@ -5,18 +5,13 @@ import type { PayloadRequest } from 'payload'
 import type { Encounter, Source } from '@/payload-types'
 import { inSequence } from '@/shared/lib/in-sequence'
 
+import type { ProviderReport } from '../../model/provider-request'
 import { txRows } from '../mcp/db'
 import type { Activity, RecordInput, Work } from './catalog'
 import { sourceChange, sourceIndex } from './match'
 
 type Origin = 'trakt' | 'goodreads'
-type Report = {
-  sources: { created: number; updated: number; unchanged: number }
-  encounters: { created: number; updated: number; unchanged: number }
-  missing: number[]
-  review: { reason: string; candidates: number[]; identifiers: Work['identifiers']; key?: string }[]
-  sourceIds: Set<number>
-}
+type Report = Omit<ProviderReport, 'sourceIds'> & { sourceIds: Set<number> }
 
 const counts = () => ({ created: 0, updated: 0, unchanged: 0 })
 const signature = (

@@ -40,8 +40,17 @@ const outboundBody = 'outbound body e2e'
 const inboundBody = 'inbound body e2e'
 
 const groups = {
-  Brain: ['Entries', 'Sources', 'People', 'Life Events', 'Creative Seeds', 'Life Profile'],
-  Engine: ['Claims', 'Evidence', 'Connections'],
+  Brain: [
+    'Entries',
+    'Sources',
+    'Encounters',
+    'Inquiries',
+    'Projects',
+    'People',
+    'Life Events',
+    'Life Profile',
+  ],
+  Engine: ['Claims', 'Evidence', 'Connections', 'Creative Seeds'],
 } as const
 
 test.describe('Archive admin', () => {

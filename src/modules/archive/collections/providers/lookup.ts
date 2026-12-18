@@ -43,6 +43,53 @@ export const attribution = {
   },
 }
 
+const logos = {
+  book: {
+    page: attribution.book.guidelines,
+    hosts: new Set([
+      'developers.google.com',
+      'books.google.com',
+      'www.google.com',
+      'www.gstatic.com',
+    ]),
+    pattern: /powered[_-]?by[_-]?(?:google)?/i,
+  },
+  screen: {
+    page: 'https://www.themoviedb.org/about/logos-attribution',
+    hosts: new Set(['www.themoviedb.org']),
+    pattern: /\/logos\/v2\/blue_short[.-]/,
+  },
+}
+
+export function brandImage(html: string, kind: keyof typeof logos) {
+  const { page, hosts, pattern } = logos[kind]
+  for (const [, src] of html.matchAll(/<(?:img|a)\s[^>]*?\b(?:src|href)=["']([^"']+)["']/gi)) {
+    if (!src || !URL.canParse(src, page)) continue
+    const url = new URL(src, page)
+    if (
+      !hosts.has(url.hostname) ||
+      url.protocol !== 'https:' ||
+      url.port ||
+      url.username ||
+      url.password
+    )
+      continue
+    if (pattern.test(url.pathname) && /\.(?:svg|png|gif)$/i.test(url.pathname))
+      return url.origin + url.pathname
+  }
+  throw new Error('Provider branding unavailable')
+}
+
+export const branding = async (type: Extract<ProviderAction, { action: 'branding' }>['type']) => {
+  const kind = type === 'book' ? 'book' : 'screen'
+  const response = await fetch(logos[kind].page, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  })
+  if (!response.ok) throw new Error('Provider branding unavailable')
+  return { image: brandImage(await response.text(), kind) }
+}
+
 const publicationYear = (date?: string) =>
   date && /^\d{4}/.test(date) ? Number(date.slice(0, 4)) : undefined
 
@@ -110,7 +157,14 @@ export const localSearch = async (req: PayloadRequest, input: Lookup & { action:
         })),
       ],
     },
-    select: { title: true, creator: true, identifiers: true, edition: true, provenance: true },
+    select: {
+      type: true,
+      title: true,
+      creator: true,
+      identifiers: true,
+      edition: true,
+      provenance: true,
+    },
   })
   return { results: docs, attribution }
 }

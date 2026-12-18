@@ -8,6 +8,7 @@ const apply = z.boolean().default(false)
 export const providerPath = '/archive/providers'
 export const providerRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('local'), query, type }),
+  z.strictObject({ action: z.literal('branding'), type }),
   z.strictObject({ action: z.literal('external'), query, type }),
   z.strictObject({
     action: z.literal('select'),
@@ -24,3 +25,16 @@ export const providerRequest = z.discriminatedUnion('action', [
 
 export type ProviderRequest = z.input<typeof providerRequest>
 export type ProviderAction = z.output<typeof providerRequest>
+type Counts = { created: number; updated: number; unchanged: number }
+export type ProviderReport = {
+  sources: Counts
+  encounters: Counts
+  missing: number[]
+  review: {
+    reason: string
+    candidates: number[]
+    identifiers: Record<string, string | null | undefined>
+    key?: string
+  }[]
+  sourceIds: number[]
+}

@@ -31,6 +31,7 @@ import {
   unlinkFromEntries,
 } from './entry-links'
 import {
+  archiveContext,
   bidi,
   datePrecisionField,
   ownerBacklink,
@@ -90,6 +91,7 @@ export const Entries = {
     ],
   },
   fields: [
+    archiveContext(),
     {
       type: 'tabs',
       tabs: [

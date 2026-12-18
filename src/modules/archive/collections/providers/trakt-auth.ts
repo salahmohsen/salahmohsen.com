@@ -82,6 +82,12 @@ export const authorization = (
     return pair.access_token
   }
   return {
+    async status() {
+      const session = await store.load()
+      return session.state === 'pending' && Date.now() >= session.expiresAt
+        ? 'expired'
+        : session.state
+    },
     async begin() {
       const response = await post('device/code', { client_id })
       if (!response.ok) throw new Error('Device request failed')

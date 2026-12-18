@@ -27,6 +27,7 @@ import {
   archiveSynthesisTools,
   collections as archiveCollections,
   globals as archiveGlobals,
+  captureEndpoint,
   providerEndpoints,
 } from './modules/archive/collections'
 import { migrations } from './migrations'
@@ -74,6 +75,7 @@ export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
+    components: { beforeDashboard: ['/modules/archive/ui/dashboard#ArchiveDashboard'] },
     dashboard: {
       widgets: [],
       defaultLayout: [
@@ -113,7 +115,6 @@ export default buildConfig({
             limit: 5,
           },
         },
-        { widgetSlug: 'activity', width: 'medium' },
         { widgetSlug: 'collections', width: 'full' },
       ],
     },
@@ -121,7 +122,7 @@ export default buildConfig({
   serverURL: ENV.SERVER_URL ?? '',
   collections,
   globals: archiveGlobals,
-  endpoints: providerEndpoints,
+  endpoints: [captureEndpoint, ...providerEndpoints],
   queryPresets: { access: privateAccess, constraints: {} },
   editor: lexicalEditor(),
   secret: ENV.PAYLOAD_SECRET,

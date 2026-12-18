@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 
 import { editionKeys } from './catalog'
-import { bookWork, attribution } from './lookup'
+import { bookWork, attribution, brandImage } from './lookup'
 import { historyStart, parsePage, traktPages } from './trakt'
 
 describe('provider decoding', () => {
@@ -84,4 +84,17 @@ describe('provider decoding', () => {
     expect(attribution.book.display).toContain('Powered by Google')
     expect(attribution.screen.display).toContain('not endorsed or certified by TMDB')
   })
+})
+it('uses official provider graphics without forwarding untrusted URLs or query parameters', () => {
+  const asset = '/assets/2/v4/logos/v2/blue_short-version.svg'
+  expect(
+    brandImage(
+      '<img src="https://other.invalid' + asset + '"><a href="' + asset + '?discard=1">',
+      'screen',
+    ),
+  ).toBe('https://www.themoviedb.org' + asset)
+  expect(brandImage('<img src="/books/images/poweredbygoogle.png">', 'book')).toBe(
+    'https://developers.google.com/books/images/poweredbygoogle.png',
+  )
+  expect(() => brandImage('<img src="//other.invalid/poweredby.png">', 'book')).toThrow()
 })

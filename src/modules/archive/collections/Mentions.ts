@@ -4,7 +4,7 @@ import { archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { languages, stances, voiceTypes } from '../model/archive-options'
 import { requireLiveEntries } from './entry-links'
-import { bidi, engineField, ownerBacklink, validateCalendarDate } from './fields'
+import { archiveContext, bidi, engineField, ownerBacklink, validateCalendarDate } from './fields'
 
 export const Mentions = {
   slug: 'mentions',
@@ -17,6 +17,7 @@ export const Mentions = {
   },
   versions: false,
   fields: [
+    archiveContext(),
     { name: 'verbatimExcerpt', type: 'textarea', required: true, admin: bidi },
     engineField(),
     ownerBacklink('inquiries', 'mentions'),
