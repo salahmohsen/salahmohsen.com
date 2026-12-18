@@ -81,7 +81,7 @@ export const exploreEvidence = archiveTool(
     ) SELECT * FROM ranked WHERE ordinal<=3 ORDER BY ordinal,"claimId",counter DESC LIMIT 48`,
     )
     const ids = [...new Set(grounds.map((row) => row.claimId))]
-    const complete = fullyInScope(args, sql`c.source_claim_id,c.target_claim_id`)
+    const complete = sql`${fullyInScope(args, sql`c.source_claim_id,c.target_claim_id`)} AND (c.engine_input_fingerprint IS NULL OR EXISTS (SELECT 1 FROM mentions m JOIN entries e ON e.id=m.entry_id WHERE m.claim_id IN (c.source_claim_id,c.target_claim_id) AND ${inScope(args)} AND e.processing_content_fingerprint=c.engine_input_fingerprint))`
     const connections =
       ids.length < 2
         ? []

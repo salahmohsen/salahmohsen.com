@@ -31,6 +31,21 @@ const codes = (input: ExtractionInput) =>
   planExtraction(input, bodyText).problems.map(({ code, path }) => ({ code, path }))
 
 describe('planExtraction problems', () => {
+  it.each([
+    '> First sentence. I moved.',
+    '“First sentence. I moved. Last.”',
+    '«First sentence.\nI moved.\nLast.»',
+    '"First sentence. I moved. Last."',
+  ])('rejects a quoted second sentence as self in %s', (text) => {
+    const input = batch({
+      mentionsToCreate: [{ ...self({ claimId: 1 }), verbatimExcerpt: 'I moved.' }],
+    })
+    const original = { kind: 'reflection', messages: [] }
+    expect(planExtraction(input, text, original).problems.map((p) => p.code)).toContain(
+      'unattributed-passage',
+    )
+    expect(planExtraction(input, '“First sentence.”\nI moved.', original).problems).toEqual([])
+  })
   it('accepts a consistent batch', () => {
     const result = planExtraction(
       batch({ claimsToCreate: [claim('a')], mentionsToCreate: [self({ tempKey: 'a' })] }),

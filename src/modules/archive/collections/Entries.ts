@@ -21,6 +21,7 @@ import {
 } from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
+import { markLostGrounds } from './mcp/claim-candidates'
 import { entryKinds, languages } from '../model/archive-options'
 import { hasEntryTextContent } from '../model/entry-text'
 import { correspondenceField, guardMessageRestore, isCorrespondence } from './entry-correspondence'
@@ -81,6 +82,7 @@ export const Entries = {
     beforeChange: [guardMessageRestore, entryBeforeChange],
     beforeDelete: [
       async ({ id, req }) => {
+        await markLostGrounds(req, id)
         await req.payload.delete({
           collection: 'mentions',
           where: { entry: { equals: id } },

@@ -84,31 +84,6 @@ describe('invited evidence', () => {
     }
   })
 
-  it('reads a bounded original without graph or owner fields, and hides trash', async () => {
-    const entry = await archive.entry('أول\nsecond\nlast', {
-      processing: { importRef: 'private-key' },
-    })
-    const original = await archive.callTool('read_original_context', {
-      entryId: entry.id,
-      offset: 4,
-      length: 6,
-    })
-    expect(original.data).toEqual({
-      id: entry.id,
-      passage: 'second',
-      nextOffset: 10,
-      kind: 'diary',
-      language: 'ar-eg',
-      datePrecision: 'exact',
-      occurredAt: null,
-      contentFingerprint: entry.fingerprint,
-    })
-    await archive.trash(entry.id)
-    expect((await archive.callTool('read_original_context', { entryId: entry.id })).data).toEqual({
-      error: 'entry-not-found',
-    })
-  })
-
   it('keeps negation, code switching and the complete qualifying clause', async () => {
     const text = 'مش دايماً بقول yes، بس ساعات.'
     const entry = await archive.entry(text)
@@ -237,6 +212,22 @@ describe('invited evidence', () => {
     expect(seed.supportingMentions).toHaveLength(2)
     expect(seed.counterevidenceMentions).toHaveLength(1)
     expect(seed.engine).toMatchObject({ version: 'archive-v2', model: 'deterministic' })
+    const changed = Number(seed.supportingMentions?.[0])
+    const stance = async (value: 'assert' | 'reject') => {
+      await archive.payload.update({
+        collection: 'mentions',
+        id: changed,
+        data: { stance: value },
+        overrideAccess: true,
+      })
+      expect((await score()).isError).toBe(false)
+      return readSeed(seed.id)
+    }
+    const revised = await stance('reject')
+    expect(revised.supportingMentions).not.toContain(changed)
+    expect(revised.counterevidenceMentions).toContain(changed)
+    expect(revised.score).toBe(0)
+    expect((await stance('assert')).supportingMentions).toContain(changed)
     const connectionId = seed.connections?.[0]
     const entryIds = [first.id, second.id, exception.id]
     const explore = (focus: object, scope: object) =>

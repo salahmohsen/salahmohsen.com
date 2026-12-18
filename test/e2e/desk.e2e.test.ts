@@ -238,6 +238,18 @@ test('follows both sides, distinguishes counterevidence and reverses dismissal',
     ).toBe(status)
     await open('creative-seeds/' + seed)
   }
+  const payload = await getPayload({ config })
+  await payload.update({
+    collection: 'entries',
+    id: entry,
+    data: { title: 'Revised ' + tag },
+    overrideAccess: true,
+  })
+  await page.goto(origin + '/admin/collections/claims/' + left.claim)
+  await context.locator('summary').click()
+  await expect(context).toContainText('Exact passage unavailable')
+  await expect(context.locator('mark')).toHaveCount(0)
+  await expect(context).not.toContainText('Synthetic speaker')
 })
 
 test('reflects in Arabic on one Trakt watch without logging it again', async ({ page }) => {

@@ -3,7 +3,7 @@ import type { SQL } from '@payloadcms/db-postgres/drizzle'
 import type { PayloadRequest } from 'payload'
 
 import { normalizeArabicSearch, searchTokens } from '../../model/arabic-search'
-import { isoUtc, readRows, vectorParam } from './db'
+import { isoUtc, readRows, txRows, vectorParam } from './db'
 
 export type LaneName = 'semantic' | 'polarity' | 'lexical' | 'sources'
 
@@ -59,13 +59,31 @@ export const inScope = ({ entryIds, excludeEntryId }: Scope) => sql`
   AND ${excludeEntryId === undefined ? sql`TRUE` : sql`m.entry_id <> ${excludeEntryId}`}
   AND (m.engine_input_fingerprint IS NULL OR m.engine_input_fingerprint = e.processing_content_fingerprint)`
 
+const lostGrounds = 'archive:lost-grounds:'
+
+/** Preserve a claim ID flag after permanent deletion so scope checks still protect its derived text. */
+export const markLostGrounds = async (req: PayloadRequest, id: number | string) => {
+  await txRows(
+    req,
+    sql`INSERT INTO payload_kv(key,data)
+ SELECT DISTINCT ${lostGrounds}::text || claim_id::text,'true'::jsonb FROM mentions WHERE entry_id=${id}
+ ON CONFLICT (key) DO NOTHING`,
+  )
+}
+
 export const fullyInScope = (scope: Scope, claims: SQL) => sql`NOT EXISTS (
   SELECT 1 FROM mentions m JOIN entries e ON e.id=m.entry_id
-  WHERE m.claim_id IN (${claims}) AND (${inScope(scope)}) IS NOT TRUE)`
+  WHERE m.claim_id IN (${claims}) AND (${inScope(scope)}) IS NOT TRUE)
+ AND NOT EXISTS (SELECT 1 FROM claims anchor
+ WHERE anchor.id IN (${claims}) AND (
+ EXISTS(SELECT 1 FROM payload_kv k WHERE k.key=${lostGrounds}::text || anchor.id::text)
+ OR (anchor.engine_input_fingerprint IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM mentions m JOIN entries e ON e.id=m.entry_id
+ WHERE m.claim_id=anchor.id AND e.processing_content_fingerprint=anchor.engine_input_fingerprint AND ${inScope(scope)}))))`
 
 const eligible = (scope: Scope) => sql`
   SELECT DISTINCT m.claim_id FROM mentions m JOIN entries e ON e.id = m.entry_id
-  WHERE ${inScope(scope)}`
+  WHERE ${inScope(scope)} AND ${fullyInScope(scope, sql`c.id`)}`
 
 const nearest = (
   req: PayloadRequest,

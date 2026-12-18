@@ -143,11 +143,48 @@ const absorb = (entry: PoolEntry, candidate: SeedCandidate, replaceScore: boolea
   }
 }
 
+type Evidence = { id: number; stance: string | null }
+
+export const validGrounds = (
+  links: Pick<SeedFields, 'supportingMentions' | 'counterevidenceMentions'>,
+  live: ReadonlyMap<number, Evidence>,
+) => {
+  const rejected = links.supportingMentions.filter((id) => live.get(id)?.stance === 'reject')
+  const supportingMentions = links.supportingMentions.filter(
+    (id) => live.has(id) && live.get(id)?.stance !== 'hunch' && live.get(id)?.stance !== 'reject',
+  )
+  const counterevidenceMentions = union(
+    links.counterevidenceMentions.filter((id) => live.has(id)),
+    rejected,
+  )
+  return { supportingMentions, counterevidenceMentions }
+}
+
+const refreshUnmatched = (
+  pool: PoolEntry[],
+  matched: Set<PoolEntry>,
+  evidence: readonly Evidence[],
+) => {
+  const live = new Map(evidence.map((item) => [item.id, item]))
+  for (const entry of pool) {
+    if (!entry.existing || matched.has(entry) || isCurated(entry)) continue
+    const next = { ...entry.next, ...validGrounds(entry.next, live) }
+    if (
+      sameSet(entry.next.supportingMentions, next.supportingMentions) &&
+      sameSet(entry.next.counterevidenceMentions, next.counterevidenceMentions)
+    )
+      continue
+    entry.next = { ...next, score: 0 }
+    matched.add(entry)
+  }
+}
+
 /** Matches candidates to existing seeds by type and claim overlap, refreshing only evidence on incubating seeds and leaving curated or trashed seeds alone. */
 export const reconcileSeeds = (
   candidates: readonly SeedCandidate[],
   existing: readonly ExistingSeed[],
   statementOf: (claimId: number) => string,
+  evidence?: readonly Evidence[],
 ) => {
   const pool: PoolEntry[] = existing.map((seed) => ({
     existing: seed,
@@ -167,6 +204,7 @@ export const reconcileSeeds = (
       if (entry.existing) matched.add(entry)
     }
   }
+  if (evidence) refreshUnmatched(pool, matched, evidence)
   const refreshed = [...matched].flatMap((entry) =>
     entry.existing && changedFrom(entry.existing, entry.next)
       ? [

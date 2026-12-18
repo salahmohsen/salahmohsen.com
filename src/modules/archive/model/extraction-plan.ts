@@ -177,11 +177,26 @@ export type Original = {
   messages: Array<{ direction: string; body: string; senderId: number | null }>
 }
 
-const attributed = (mention: Mention, original: Original) => {
-  const { voiceType, verbatimExcerpt, personId } = mention
+const quoted = (body: string, excerpt: string) => {
+  const before = body.slice(0, body.indexOf(excerpt))
+  if (/(?:^|\n)\s*>|["“”«»]/u.test(excerpt)) return true
+  if (/(?:^|\n)\s*>[^\n]*$/u.test(before)) return true
+  const open = before.match(/["“«]/gu)?.length ?? 0
+  const closed = before.match(/[”»]/gu)?.length ?? 0
+  return (open + closed) % 2 !== 0
+}
+
+const attributed = (mention: Mention, original: Original, body: string) => {
+  const { voiceType, verbatimExcerpt } = mention
   if (original.kind === 'dream') return false
-  if (voiceType === 'self' && /(?:^|\n)\s*>|["“”«»]/u.test(verbatimExcerpt)) return false
-  if (original.kind !== 'correspondence') return true
+  if (voiceType === 'self' && quoted(body, verbatimExcerpt)) return false
+  return original.kind !== 'correspondence' || messageAttribution(mention, original)
+}
+
+const messageAttribution = (
+  { voiceType, verbatimExcerpt, personId }: Mention,
+  original: Original,
+) => {
   const matches = original.messages.filter((message) =>
     normalizeEntryText(message.body).includes(verbatimExcerpt),
   )
@@ -193,11 +208,11 @@ const attributed = (mention: Mention, original: Original) => {
   )
 }
 
-const groundingProblems = (input: ExtractionInput, original: Original) => {
+const groundingProblems = (input: ExtractionInput, original: Original, body: string) => {
   const seen = new Set<string>()
   const passages = input.mentionsToCreate.flatMap((mention, index) => {
     const path = ['mentionsToCreate', index, 'verbatimExcerpt']
-    if (!attributed(mention, original))
+    if (!attributed(mention, original, body))
       return [problem('unattributed-passage', path, 'Check the speaker and original passage.')]
     const key = JSON.stringify([refKey(mention.claim), mention.verbatimExcerpt])
     if (seen.has(key))
@@ -253,7 +268,7 @@ export const planExtraction = (
       ...claimProblems(input, mentionRefs),
       ...mentionProblems(input, tempKeys),
       ...connectionProblems(input, tempKeys),
-      ...(original ? groundingProblems(input, original) : []),
+      ...(original ? groundingProblems(input, original, bodyText ?? '') : []),
     ],
     plan: {
       claims: input.claimsToCreate.map((claim) => ({

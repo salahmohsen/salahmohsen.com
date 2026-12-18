@@ -708,7 +708,20 @@ describe('archive', () => {
       })
       const mentioned = await mention(entry.id, claim.id)
 
+      const visible = (user: typeof asAgent | typeof asUser) =>
+        payload
+          .find({
+            collection: 'mentions',
+            where: { id: { equals: mentioned.id } },
+            user,
+            depth: 0,
+            overrideAccess: false,
+          })
+          .then((result) => result.totalDocs)
+      expect(await visible(asAgent)).toBe(1)
       await trash('entries', entry.id)
+      expect(await visible(asAgent)).toBe(0)
+      expect(await visible(asUser)).toBe(1)
       expect(await count('mentions', [mentioned.id])).toBe(1)
 
       await payload.delete({

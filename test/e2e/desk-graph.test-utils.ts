@@ -45,6 +45,7 @@ export const graph = async (tag: string, book: number) => {
         speakerLabel: 'Synthetic speaker',
         stance,
         verbatimExcerpt: quote,
+        engine: { inputFingerprint: entry.processing?.contentFingerprint },
       },
     })
     return { claim: claim.id, mention: mention.id }

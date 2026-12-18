@@ -8,7 +8,14 @@ import { archiveContext, bidi, engineField, ownerBacklink, validateCalendarDate 
 
 export const Mentions = {
   slug: 'mentions',
-  access: archiveReadOnlyForAgents,
+  access: {
+    ...archiveReadOnlyForAgents,
+    read: ({ req }) => {
+      if (req.user?.collection === 'users') return true
+      if (req.user?.collection !== 'agents') return false
+      return { entry: { exists: true }, 'entry.deletedAt': { exists: false } }
+    },
+  },
   labels: { singular: 'Evidence', plural: 'Evidence' },
   admin: {
     group: 'Engine',

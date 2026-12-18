@@ -175,11 +175,21 @@ const createConnections = (
 const createLifeEvents = (req: PayloadRequest, { entry, plan }: Write) =>
   inOrder(
     plan.lifeEvents.map((event) => async () => {
+      const importRef =
+        'extraction:' + digest([entry.id, event.dateProvenance?.anchorPhrase, event.title])
+      const {
+        docs: [existing],
+      } = await req.payload.find({
+        collection: 'life-events',
+        where: { importRef: { equals: importRef } },
+        limit: 1,
+        ...own(req),
+      })
+      if (existing) return existing.id
       const { id } = await req.payload.create({
         collection: 'life-events',
         data: {
-          importRef:
-            'extraction:' + digest([entry.id, event.dateProvenance?.anchorPhrase, event.title]),
+          importRef,
           title: event.title,
           occurredAt: event.occurredAt,
           datePrecision: event.datePrecision,

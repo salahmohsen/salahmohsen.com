@@ -2,7 +2,12 @@ import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
 
-import { reconcileSeeds, type ExistingSeed, type SeedPlan } from '../../model/seed-reconcile'
+import {
+  validGrounds,
+  reconcileSeeds,
+  type ExistingSeed,
+  type SeedPlan,
+} from '../../model/seed-reconcile'
 import { detectSeedCandidates, type GraphEdge, type GraphMention } from '../../model/seed-scoring'
 import { inScope, liveMentions } from './claim-candidates'
 import { inOrder, inTransaction, isoUtc, txRows } from './db'
@@ -253,6 +258,7 @@ export const scoreCreativeSeeds = archiveTool(
         detectSeedCandidates(graph),
         existing,
         (claimId) => graph.statements.get(claimId) ?? '',
+        graph.mentions,
       )
       return { ...(await applyPlan(req, plan, existing)), plan, seeds: await topSeeds(req, limit) }
     })
@@ -266,19 +272,28 @@ export const scoreCreativeSeeds = archiveTool(
       refreshedSeedIds: run.refreshedSeedIds,
       unchanged: run.plan.unchanged,
       skippedCurated: run.plan.skippedCurated,
-      seeds: run.seeds.map((seed) => ({
-        id: seed.id,
-        seedType: seed.seedType,
-        score: seed.score ?? null,
-        lastActivityAt: seed.lastActivityAt ?? null,
-        workingQuestion: seed.workingQuestion,
-        structuralQuestions: (seed.structuralQuestions ?? []).map(({ question }) => question),
-        claimIds: idsOf(seed.claims),
-        connectionIds: idsOf(seed.connections),
-        sourceIds: idsOf(seed.sources),
-        evidence: evidenceFor(idsOf(seed.supportingMentions), byId),
-        counterevidence: evidenceFor(idsOf(seed.counterevidenceMentions), byId),
-      })),
+      seeds: run.seeds.map((seed) => {
+        const grounds = validGrounds(
+          {
+            supportingMentions: idsOf(seed.supportingMentions),
+            counterevidenceMentions: idsOf(seed.counterevidenceMentions),
+          },
+          byId,
+        )
+        return {
+          id: seed.id,
+          seedType: seed.seedType,
+          score: seed.score ?? null,
+          lastActivityAt: seed.lastActivityAt ?? null,
+          workingQuestion: seed.workingQuestion,
+          structuralQuestions: (seed.structuralQuestions ?? []).map(({ question }) => question),
+          claimIds: idsOf(seed.claims),
+          connectionIds: idsOf(seed.connections),
+          sourceIds: idsOf(seed.sources),
+          evidence: evidenceFor(grounds.supportingMentions, byId),
+          counterevidence: evidenceFor(grounds.counterevidenceMentions, byId),
+        }
+      }),
     }
   },
 )
