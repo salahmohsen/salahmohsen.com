@@ -1,9 +1,9 @@
 'use client'
 import { provider, edition } from './requests'
-import { useState } from 'react'
+import { useState, useId } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Input } from '@/components/arc/input/input'
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control'
+import { ToggleStrip } from '@/components/sdk/toggle-strip'
 import type { ProviderReport, ProviderRequest } from '../model/provider-request'
 import type { Choose } from './capture'
 import { Feedback, useCopy, useOperation } from './desk'
@@ -237,22 +237,25 @@ export function Catalog({ choose }: { choose: Choose }) {
   const { t } = useCopy()
   const operation = useOperation()
   const [words, edit] = useState('')
+  const typeLabel = useId()
   const [type, setType] = useState('book')
   const [result, set] = useState<{ query: Query; local: Local[] }>()
   return (
     <section className="archive-stack">
-      <SegmentedControl
+      <small id={typeLabel}>{t('Work type', 'نوع العمل')}</small>
+      <ToggleStrip
+        look="segmented"
+        labelledBy={typeLabel}
         value={type}
-        touchTargets
-        label={t('Work type', 'نوع العمل')}
+
         onValueChange={(value) => {
           setType(value)
           set(undefined)
         }}
-        options={[
-          { value: 'book', label: t('Books', 'كتب') },
-          { value: 'film', label: t('Films', 'أفلام') },
-          { value: 'series', label: t('Series', 'مسلسلات') },
+        items={[
+          { value: 'book', content: t('Books', 'كتب') },
+          { value: 'film', content: t('Films', 'أفلام') },
+          { value: 'series', content: t('Series', 'مسلسلات') },
         ]}
       />
       <form

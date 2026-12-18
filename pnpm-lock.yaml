@@ -135,6 +135,9 @@ importers:
       payload:
         specifier: 4.0.0-beta.15
         version: 4.0.0-beta.15(graphql@16.15.0)(typescript@6.0.3)
+      qs-esm:
+        specifier: 8.0.1
+        version: 8.0.1
       react:
         specifier: 19.3.1
         version: 19.3.1

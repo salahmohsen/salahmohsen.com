@@ -1,0 +1,54 @@
+import { capturePath, captureRequest, type Receipt } from '../model/capture'
+import { cairoDay } from '../model/correspondence'
+import { post } from './requests'
+export type Draft = {
+  body: string
+  language: string
+  title: string
+  date: string
+  kind: string
+}
+
+export const emptyDraft = (ar: boolean, kind: 'diary' | 'note') =>
+  ({
+    body: '',
+    language: ar ? 'ar-eg' : 'en',
+    title: '',
+    date: '',
+    kind,
+  }) satisfies Draft
+
+export type Destination =
+  | { action: 'log' | 'about'; source: number }
+  | { action: 'reflect'; encounter: number }
+
+export async function saveCapture(
+  { body, title, date, kind, language }: Draft,
+  destination: Destination | null,
+) {
+  const input = captureRequest.parse({
+    ...(destination ?? { action: 'write', kind }),
+    date: date || cairoDay(new Date()),
+    writing: body.trim() ? { body, title, language } : undefined,
+  })
+  const receipt = await post<Receipt>(capturePath, input)
+  if (input.writing && !receipt.entry) throw new Error('Missing entry receipt')
+  if (input.action === 'log' && !receipt.encounter) throw new Error('Missing encounter receipt')
+  return receipt
+}
+
+export function rememberPlace(element: HTMLElement, restoreSelection: () => void) {
+  const positions: { node: HTMLElement; top: number; left: number }[] = []
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    positions.push({ node, top: node.scrollTop, left: node.scrollLeft })
+  }
+  return () => {
+    if (!element.isConnected) return
+    element.focus({ preventScroll: true })
+    restoreSelection()
+    for (const { node, top, left } of positions) {
+      node.scrollTop = top
+      node.scrollLeft = left
+    }
+  }
+}

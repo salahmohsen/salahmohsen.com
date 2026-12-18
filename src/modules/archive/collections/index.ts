@@ -16,6 +16,8 @@ import { Sources } from './Sources'
 export { addClaimSearchIndexes } from './claims-search-indexes'
 export { archivePrompts } from './mcp/prompts'
 export { archiveSynthesisTools } from './mcp/tools'
+export { readingEndpoint } from './reading'
+export { browseEndpoints } from './browse'
 export { captureEndpoint } from './capture'
 export { providerEndpoints } from './providers/endpoints'
 

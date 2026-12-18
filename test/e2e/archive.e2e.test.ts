@@ -106,15 +106,15 @@ test.describe('Archive admin', () => {
     await cleanupTestUser(archiveUser)
   })
 
-  test('shows the archive dashboard widgets and the Brain and Engine groups', async () => {
+  test('keeps review behind a deliberate action and the Brain and Engine groups', async () => {
     await page.goto(`${origin}/admin`)
 
-    for (const title of [
-      'Entries Needing Review',
-      'Proposed Life Events',
-      'Incubating Creative Seeds',
-    ]) {
-      await expect(page.getByText(title, { exact: true })).toBeVisible()
+    const desk = page.locator('.archive-desk')
+    await expect(desk.getByRole('heading', { name: 'Quick capture' })).toBeVisible()
+    await expect(desk.getByText('Entries Needing Review')).toHaveCount(0)
+    await desk.getByRole('button', { name: 'Review', exact: true }).click()
+    for (const title of ['Entries Needing Review', 'Proposed Life Events', 'Creative seeds']) {
+      await expect(desk.getByText(title, { exact: true })).toBeVisible()
     }
     await expect(
       page.getByText(/Widget configuration error|Could not load documents|does not exist/),

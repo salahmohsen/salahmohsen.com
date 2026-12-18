@@ -1,8 +1,11 @@
 'use client'
-import { useAuth, useLocale, usePayloadAPI } from '@payloadcms/ui'
-import { useSyncExternalStore, useState, useTransition, type ReactNode } from 'react'
+import { DirectionProvider } from '@radix-ui/react-direction'
+import { useAuth, useLocale } from '@payloadcms/ui'
+import { stringify } from 'qs-esm'
+import { useEffect, useSyncExternalStore, useState, useTransition, type ReactNode } from 'react'
 import type { CollectionSlug, DataFromCollectionSlug, Where } from 'payload'
 import { Button } from '@/components/arc/button/button'
+import '@/shared/ui/theme/fonts.css'
 import '@/components/arc/foundation.css'
 import './desk.css'
 
@@ -17,7 +20,33 @@ export function useOwnerSession() {
   return interactive && user?.collection === 'users'
 }
 
+const english: Record<string, string> = {
+  self: 'Writer’s own words',
+  source: 'Quoted source',
+  'external-person': 'Other speaker',
+  assert: 'Passage states the idea',
+  lean: 'Passage leans toward the idea',
+  hunch: 'Passage suggests a possibility',
+  reject: 'Passage argues against the idea',
+  exact: 'Exact date',
+  circa: 'Approximate date',
+  month: 'Month known',
+  year: 'Year known',
+  'evolves-from': 'Develops from',
+  'in-progress': 'In progress',
+}
 const terms: Record<string, string> = {
+  open: 'مفتوح',
+  paused: 'متوقف',
+  closed: 'مغلق',
+  planned: 'مخطط',
+  active: 'نشط',
+  completed: 'مكتمل',
+  archived: 'مؤرشف',
+  unknown: 'غير معروف',
+  book: 'كتاب',
+  series: 'مسلسل',
+  film: 'فيلم',
   diary: 'يوميات',
   reflection: 'تأمل',
   dream: 'حلم',
@@ -33,14 +62,14 @@ const terms: Record<string, string> = {
   work: 'العمل',
   episode: 'الحلقة',
   season: 'الموسم',
-  self: 'الكاتب',
+  self: 'بصوت الكاتب',
   source: 'المصدر',
   'external-person': 'شخص آخر',
-  assert: 'تأكيد',
-  lean: 'ميل',
-  hunch: 'حدس',
-  reject: 'رفض',
-  exact: 'دقيق',
+  assert: 'المقطع بيؤكّد الفكرة',
+  lean: 'المقطع بيميل للفكرة',
+  hunch: 'المقطع بيطرح احتمال',
+  reject: 'المقطع بيعترض على الفكرة',
+  exact: 'تاريخ محدد',
   month: 'شهر',
   year: 'سنة',
   circa: 'تقريبي',
@@ -78,7 +107,7 @@ export const useCopy = () => {
   const t = (en: string, arabic: string) => (ar ? arabic : en)
   return {
     ar,
-    term: (key: string) => (ar ? (terms[key] ?? key) : key),
+    term: (key: string) => (ar ? terms : english)[key] ?? key,
     t,
     n: (value: number) => value.toLocaleString(locale),
     day: (value?: string | null, precision?: string | null) => {
@@ -92,9 +121,11 @@ export const useCopy = () => {
 export function Desk({ children }: { children: ReactNode }) {
   const { ar } = useCopy()
   return (
-    <section className="archive-desk" lang={ar ? 'ar' : 'en'} dir={ar ? 'rtl' : 'ltr'}>
-      {children}
-    </section>
+    <DirectionProvider dir={ar ? 'rtl' : 'ltr'}>
+      <section className="archive-desk" lang={ar ? 'ar' : 'en'} dir={ar ? 'rtl' : 'ltr'}>
+        {children}
+      </section>
+    </DirectionProvider>
   )
 }
 
@@ -138,7 +169,7 @@ type ListProps<C extends CollectionSlug> = {
   children: (doc: DataFromCollectionSlug<C>) => ReactNode
 }
 
-function Pagination({
+export function Pagination({
   page,
   totalPages,
   onPage,
@@ -190,16 +221,42 @@ function recordParams<C extends CollectionSlug>({
 export function Records<C extends CollectionSlug>(props: ListProps<C>) {
   const { collection, children } = props
   const { t } = useCopy()
-  const params = recordParams(props)
-  const [{ data, isError, isLoading }, { setParams }] = usePayloadAPI('/api/' + collection, {
-    initialParams: params,
-  })
-  if (isError || isLoading) return <Feedback failed={isError} pending={isLoading} />
-  const { docs, page, totalPages } = data as {
-    docs: DataFromCollectionSlug<C>[]
-    page: number
-    totalPages: number
-  }
+  const [current, onPage] = useState(1)
+  const body = stringify({ ...recordParams(props), page: current, locale: useLocale()?.code })
+  const [result, set] = useState<{
+    body: string
+    data?: { docs: DataFromCollectionSlug<C>[]; page: number; totalPages: number }
+  }>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const run = async () => {
+      const response = await fetch('/api/' + collection, {
+        method: 'POST',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Payload-HTTP-Method-Override': 'GET',
+        },
+        body,
+      })
+      if (!response.ok) throw new Error('Unavailable')
+      const data = await response.json()
+      return data
+    }
+    void run()
+      .then((data) => {
+        if (!controller.signal.aborted) set({ body, data })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) set({ body })
+      })
+    return () => controller.abort()
+  }, [body, collection])
+  const pending = result?.body !== body
+  if (pending || !result.data) return <Feedback pending={pending} failed={!pending} />
+  const { docs, page, totalPages } = result.data
   if (!docs.length) return <small>{t('Nothing here yet', 'لا توجد سجلات بعد')}</small>
   return (
     <div>
@@ -208,11 +265,7 @@ export function Records<C extends CollectionSlug>(props: ListProps<C>) {
           {children(doc)}
         </div>
       ))}
-      <Pagination
-        page={page}
-        totalPages={totalPages}
-        onPage={(page) => setParams({ ...params, page })}
-      />
+      <Pagination page={page} totalPages={totalPages} onPage={onPage} />
     </div>
   )
 }

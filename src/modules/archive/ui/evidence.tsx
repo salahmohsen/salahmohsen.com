@@ -1,7 +1,13 @@
 'use client'
 import { Passage } from './passage'
 import { recordUrl } from './requests'
-import { useDocumentInfo, useField, usePayloadAPI } from '@payloadcms/ui'
+import {
+  useDocumentInfo,
+  useField,
+  useFormModified,
+  useFormProcessing,
+  usePayloadAPI,
+} from '@payloadcms/ui'
 import { useState } from 'react'
 import type { Where } from 'payload'
 import { Button } from '@/components/arc/button/button'
@@ -166,6 +172,15 @@ function Grounds({ seed, chapters }: { seed: CreativeSeed; chapters: Chapters })
   )
 }
 
+function DecisionState() {
+  const modified = useFormModified()
+  const processing = useFormProcessing()
+  const { t } = useCopy()
+  if (processing) return t('Saving…', 'جارٍ الحفظ…')
+  return modified
+    ? t('Pending · Save applies all record changes', 'تغييرات معلّقة · الحفظ بيطبّق كل تعديلات السجل')
+    : t('Saved status', 'الحالة المحفوظة')
+}
 function Decision({ seed }: { seed: boolean }) {
   const { t, term } = useCopy()
   const { value, setValue } = useField<string>({ path: 'status' })
@@ -173,7 +188,13 @@ function Decision({ seed }: { seed: boolean }) {
   const dismissed = value === 'dismissed'
   return (
     <div className="archive-row">
+      {!seed && value === 'proposed' && (
+        <Button type="button" size="sm" onClick={() => setValue('confirmed')}>
+          {t('Confirm link', 'أكّد الرابط')}
+        </Button>
+      )}
       <Button
+        size="sm"
         type="button"
         variant="secondary"
         onClick={() => {
@@ -183,12 +204,9 @@ function Decision({ seed }: { seed: boolean }) {
       >
         {dismissed ? t('Restore', 'استعد') : t('Dismiss', 'استبعد')}
       </Button>
-      <small>
-        {t(
-          'Save to change status. The record and its links remain.',
-          'احفظ لتغيير الحالة. يبقى السجل وروابطه.',
-        )}{' '}
-        · {term(value)}
+      <small role="status">
+        <DecisionState /> · {term(value)} ·{' '}
+        {t('Dismissal keeps all links.', 'الاستبعاد بيحتفظ بكل الروابط.')}
       </small>
     </div>
   )

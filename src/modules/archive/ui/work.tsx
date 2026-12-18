@@ -31,12 +31,14 @@ function EventRow({ item, choose }: { item: Encounter; choose: Choose }) {
   const label = [title, when, details(item, copy)].join(' · ')
   return (
     <>
-      <a href={recordUrl('encounters', item.id)}>
+      <a target="_blank" rel="noreferrer" href={recordUrl('encounters', item.id)}>
         <bdi>{label}</bdi>
       </a>
       <div className="archive-row">
         {typeof source !== 'number' && (
-          <a href={recordUrl('sources', source.id)}>{t('Work', 'العمل')}</a>
+          <a target="_blank" rel="noreferrer" href={recordUrl('sources', source.id)}>
+            {t('Work', 'العمل')}
+          </a>
         )}
         <Button
           type="button"
@@ -87,7 +89,7 @@ export function WorkRow({ work, choose }: { work: Local; choose: Choose }) {
   const title = [work.title, edition(work)].filter(Boolean).join(' · ')
   return (
     <div>
-      <a href={recordUrl('sources', work.id)}>
+      <a target="_blank" rel="noreferrer" href={recordUrl('sources', work.id)}>
         <bdi>{title}</bdi>
       </a>
       <div className="archive-row">

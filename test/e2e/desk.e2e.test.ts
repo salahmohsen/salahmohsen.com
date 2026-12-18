@@ -106,8 +106,11 @@ for (const ar of [false, true]) {
       await expect(
         desk.getByRole('link', { name: ar ? 'افتح النص' : 'Open writing' }),
       ).toBeVisible()
+      await desk.getByRole('button', { name: ar ? 'تصفّح الأرشيف' : 'Browse archive' }).click()
       await desk.locator('input[type=date]:not([name])').fill(when)
-      await expect(desk.getByText(title + String(ar), { exact: true })).toBeVisible()
+      await expect(
+        desk.locator('#desk-content').getByText(title + String(ar), { exact: true }),
+      ).toBeVisible()
       expect(leaked).toEqual([])
       const payload = await getPayload({ config })
       const { docs } = await payload.find({
@@ -175,9 +178,9 @@ test('keeps book lookup local, logs repeat reads and only creates prose when sup
     },
   ])
   await desk.getByText('Diary only').click()
-  await expect(desk.getByText(title, { exact: true })).toHaveCount(0)
+  await expect(desk.locator('#desk-content').getByText(title, { exact: true })).toHaveCount(0)
   await desk.getByText('All activity').click()
-  await expect(desk.getByText(title, { exact: true })).toBeVisible()
+  await expect(desk.locator('#desk-content').getByText(title, { exact: true })).toBeVisible()
   await desk.getByText('Trakt watches and ratings').click()
   await desk.getByText('Check status').click()
   await expect(desk.getByText('unconfigured')).toBeVisible()
@@ -203,7 +206,7 @@ test('follows both sides, distinguishes counterevidence and reverses dismissal',
   await open('claims/' + left.claim)
   await expect(context).toContainText('Mar 16, 2026')
   await expect(context.locator('small').filter({ hasText: 'Synthetic speaker' })).toContainText(
-    'exact · ' + tag,
+    'Exact date · ' + tag,
   )
   await open('connections/' + edge)
   await expect(context.locator('mark')).toHaveCount(2)
@@ -294,4 +297,65 @@ test('reflects in Arabic on one Trakt watch without logging it again', async ({ 
     where: { source: { equals: film } },
   })
   expect(totalDocs).toBe(1)
+})
+
+test('keeps searches and drafts private, restores keyboard position and respects Arabic arrows', async ({
+  page,
+}) => {
+  const payload = await getPayload({ config })
+  const needle = 'خصوصية ' + tag
+  const thread = 'Mail ' + tag
+  const data = {
+    title: thread,
+    kind: 'correspondence' as const,
+    occurredAt: '2099-01-01',
+    correspondence: {
+      channel: 'email' as const,
+      messages: [{ direction: 'outbound' as const, sentAt: '2099-01-01', body: needle }],
+    },
+  }
+  await payload.create({ collection: 'entries', data, overrideAccess: true })
+  const desk = await dashboard(page, true)
+  const urls: string[] = []
+  page.on('request', (req) => urls.push(decodeURI(req.url())))
+  const initial = page.url()
+  const history = await page.evaluate(() => window.history.length)
+  const draft = desk.locator('#archive-capture textarea')
+  await draft.fill(needle)
+  await expect(desk).not.toContainText(thread)
+  await desk.getByRole('button', { name: 'تصفّح الأرشيف' }).click()
+  const search = desk.locator('.desk-search input')
+  await search.fill(thread)
+  await search.press('Enter')
+  const row = desk.locator('.pub-reveal-row').filter({ hasText: thread })
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('عاين المراسلات')
+  await expect(row).not.toContainText(needle)
+  await row.focus()
+  const y = await page.evaluate(() => window.scrollY)
+  await row.press('Enter')
+  await expect(desk.locator('.desk-body')).toContainText(needle)
+  await expect(desk.getByRole('button', { name: 'ارجع هنا' })).toHaveCount(0)
+  await desk.getByRole('button', { name: 'ارجع', exact: true }).click()
+  await expect(row).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBe(y)
+  await expect(search).toHaveValue(thread)
+  await desk.locator('.desk-filters [role=combobox]').first().click()
+  expect(
+    await page
+      .getByRole('option')
+      .first()
+      .evaluate((el) => getComputedStyle(el).direction),
+  ).toBe('rtl')
+  await page.keyboard.press('Escape')
+  await desk.getByRole('button', { name: 'المكتبة' }).click()
+  const books = desk.getByRole('button', { name: 'كتب', exact: true })
+  await books.focus()
+  await books.press('ArrowLeft')
+  await expect(desk.getByRole('button', { name: 'أفلام', exact: true })).toBeFocused()
+  await desk.getByRole('button', { name: 'ارجع للمكتب' }).click()
+  await expect(draft).toHaveValue(needle)
+  expect(page.url()).toBe(initial)
+  expect(await page.evaluate(() => window.history.length)).toBe(history)
+  expect(urls.some((url) => url.includes(tag) || url.includes('where['))).toBe(false)
 })

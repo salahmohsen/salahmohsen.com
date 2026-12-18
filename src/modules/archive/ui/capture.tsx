@@ -1,77 +1,85 @@
 'use client'
-import { post, recordUrl } from './requests'
-import { useState, type SubmitEvent } from 'react'
+
+import { useRef, useState, type SubmitEvent } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Input } from '@/components/arc/input/input'
 import { Select } from '@/components/arc/select/select'
 import { Textarea } from '@/components/arc/textarea/textarea'
-import { capturePath, captureRequest, type Receipt } from '../model/capture'
-import { cairoDay } from '../model/correspondence'
+import { capturePath, type Receipt } from '../model/capture'
+import { emptyDraft, saveCapture, type Destination, type Draft } from './draft'
+import { Language } from './capture-writing'
 import { Feedback, useCopy, useOperation } from './desk'
+import { recordUrl } from './requests'
+import { rememberPlace } from './draft'
+import { SideNote } from './side-note'
 
-export type Target = { title: string } & (
-  | { action: 'log' | 'about'; source: number }
-  | { action: 'reflect'; encounter: number }
-)
+export type Target = { title: string } & Destination
 export type Choose = (target: Target | null) => void
 
-const captureTarget = (data: FormData, target: Target | null) => {
-  if (!target) return { action: 'write', kind: data.get('kind') }
+type CaptureProps = {
+  target: Target | null
+  choose: Choose
+  refresh: () => void
+  onSaved?: (entryId: number) => void
+}
+
+const destinationFor = (target: Target | null) => {
+  if (!target) return null
   return target.action === 'reflect'
     ? { action: target.action, encounter: target.encounter }
     : { action: target.action, source: target.source }
 }
 
-const request = (form: HTMLFormElement, target: Target | null) => {
-  const data = new FormData(form)
-  const body = String(data.get('body'))
-  const date = data.get('date') ? data.get('date') : cairoDay(new Date())
-  const writing = body.trim()
-    ? { body, title: data.get('title'), language: data.get('language') }
-    : undefined
-  return captureRequest.parse({ ...captureTarget(data, target), date, writing })
+type WritingProps = {
+  linked: boolean
+  draft: Draft
+  change: (fields: Partial<Draft>) => void
 }
 
-function WritingOptions({ linked }: { linked: boolean }) {
-  const { ar, t } = useCopy()
+function WritingOptions({ linked, draft, change }: WritingProps) {
+  const { ar, t, day } = useCopy()
+  const kinds = [
+    { value: 'diary', label: t('Diary', 'يوميات') },
+    { value: 'note', label: t('Note', 'ملاحظة') },
+    { value: 'dream', label: t('Dream', 'حلم') },
+    { value: 'poem', label: t('Poem', 'قصيدة') },
+    { value: 'reflection', label: t('Reflection', 'تأمل') },
+  ]
   return (
-    <div className="archive-columns">
-      <Input
-        name="title"
-        dir="auto"
-        label={t('Title (defaults to date)', 'العنوان (التاريخ تلقائيًا)')}
-      />
-      <Input
-        name="date"
-        type="date"
-        label={t('Date (today in Cairo if empty)', 'التاريخ (اليوم في القاهرة إن تركته فارغًا)')}
-      />
-      {!linked && (
-        <Select
-          name="kind"
-          label={t('Kind', 'النوع')}
-          defaultValue="diary"
-          options={[
-            { value: 'diary', label: t('Diary', 'يوميات') },
-            { value: 'note', label: t('Note', 'ملاحظة') },
-            { value: 'dream', label: t('Dream', 'حلم') },
-            { value: 'poem', label: t('Poem', 'قصيدة') },
-            { value: 'reflection', label: t('Reflection', 'تأمل') },
-          ]}
+    <details>
+      <summary>
+        {!linked && <>{kinds.find((item) => item.value === draft.kind)?.label} · </>}
+        {draft.date ? day(draft.date) : t('Today in Cairo', 'اليوم في القاهرة')} ·{' '}
+        {t('Details', 'التفاصيل')}
+      </summary>
+      <div className="archive-writing-options">
+        <Input
+          name="title"
+          dir="auto"
+          value={draft.title}
+          onChange={(event) => change({ title: event.target.value })}
+          label={t('Title (defaults to date)', 'العنوان (التاريخ تلقائيًا)')}
         />
-      )}
-      <Select
-        name="language"
-        label={t('Language', 'اللغة')}
-        defaultValue={ar ? 'ar-eg' : 'en'}
-        options={[
-          { value: 'en', label: 'English' },
-          { value: 'ar-eg', label: 'عامية مصرية' },
-          { value: 'ar-msa', label: 'فصحى' },
-          { value: 'mixed', label: t('Mixed', 'مختلط') },
-        ]}
-      />
-    </div>
+        <Input
+          name="date"
+          type="date"
+          value={draft.date}
+          onChange={(event) => change({ date: event.target.value })}
+          label={t('Date (today in Cairo if empty)', 'التاريخ (اليوم في القاهرة إن تركته فارغًا)')}
+        />
+        {!linked && (
+          <Select
+            name="kind"
+            dir={ar ? 'rtl' : 'ltr'}
+            label={t('Kind', 'النوع')}
+            value={draft.kind}
+            onValueChange={(kind) => change({ kind })}
+            options={kinds}
+          />
+        )}
+        <Language value={draft.language} onChange={(language) => change({ language })} />
+      </div>
+    </details>
   )
 }
 
@@ -81,10 +89,12 @@ function Saved({ receipt }: { receipt: Receipt }) {
     <div role="status" className="archive-row">
       {t('Saved', 'تم الحفظ')}
       {receipt.entry && (
-        <a href={recordUrl('entries', receipt.entry)}>{t('Open writing', 'افتح النص')}</a>
+        <a target="_blank" rel="noopener" href={recordUrl('entries', receipt.entry)}>
+          {t('Open writing', 'افتح النص')}
+        </a>
       )}
       {receipt.encounter && (
-        <a href={recordUrl('encounters', receipt.encounter)}>
+        <a target="_blank" rel="noopener" href={recordUrl('encounters', receipt.encounter)}>
           {t('Open encounter', 'افتح اللقاء')}
         </a>
       )}
@@ -92,73 +102,77 @@ function Saved({ receipt }: { receipt: Receipt }) {
   )
 }
 
-function CaptureFields({
+function CaptureActions({
   log,
-  linked,
   pending,
+  empty,
 }: {
   log: boolean
-  linked: boolean
   pending: boolean
+  empty: boolean
 }) {
   const { t } = useCopy()
   return (
     <>
-      <Textarea
-        name="body"
-        dir="auto"
-        required={!log}
-        label={log ? t('Reflection (optional)', 'تأمل (اختياري)') : t('Write', 'اكتب')}
-      />
-      <details>
-        <summary>{t('Title, kind, date and language', 'العنوان والنوع والتاريخ واللغة')}</summary>
-        <WritingOptions linked={linked} />
-      </details>
       <div className="archive-row">
-        <Button type="submit" loading={pending}>
+        <Button size="sm" type="submit" loading={pending} disabled={!log && empty}>
           {log ? t('Log encounter', 'سجّل اللقاء') : t('Save writing', 'احفظ النص')}
         </Button>
-        <a href={recordUrl('entries', 'create')}>
-          {t('Rich editor or correspondence', 'المحرر الكامل أو المراسلات')}
+        <a href={recordUrl('entries', 'create')} target="_blank" rel="noopener">
+          {t('Full editor in a new tab', 'المحرّر الكامل في تبويب جديد')}
         </a>
       </div>
       <small>
-        {log
-          ? t(
-              'Each log adds one private encounter. Only a reflection adds an entry.',
-              'كل تسجيل يضيف لقاءً خاصًا. التأمل وحده يضيف نصًا.',
-            )
-          : t(
-              'Saves one entry. No new activity or analysis.',
-              'يحفظ نصًا واحدًا بلا نشاط جديد أو تحليل.',
-            )}
-      </small>
-      <small>
+        {log &&
+          t(
+            'Each log adds one private encounter. Only a reflection adds an entry. ',
+            'كل تسجيل يضيف لقاءً خاصًا. التأمل وحده يضيف نصًا. ',
+          )}
         {t(
-          'Archive agents can read entries and works. Drafts stay here until you leave.',
-          'يمكن لوكلاء الأرشيف قراءة النصوص والأعمال. تفقد المسودة عند المغادرة.',
+          'Archive agents can read entries. Unsaved drafts stay here until you leave.',
+          'يمكن لوكلاء الأرشيف قراءة النصوص. تبقى المسودات هنا حتى تغادر الصفحة.',
         )}
       </small>
     </>
   )
 }
 
-type CaptureProps = { target: Target | null; choose: Choose; refresh: () => void }
-export function CaptureForm({ target, choose, refresh }: CaptureProps) {
-  const { t } = useCopy()
+export function CaptureForm({ target, choose, refresh, onSaved }: CaptureProps) {
+  const { ar, t } = useCopy()
+  const body = useRef<HTMLTextAreaElement>(null)
   const [receipt, setReceipt] = useState<Receipt>()
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const destination = destinationFor(target)
+  const key = JSON.stringify(destination)
+  const draft = drafts[key] ?? emptyDraft(ar, 'diary')
   const operation = useOperation()
   const log = target?.action === 'log'
+  const change = (fields: Partial<Draft>) => {
+    setReceipt(undefined)
+    setDrafts((current) => ({ ...current, [key]: { ...draft, ...fields } }))
+  }
+  const remember = () => {
+    const field = body.current
+    if (!field) return
+    const { selectionStart, selectionEnd, selectionDirection } = field
+    return rememberPlace(field, () =>
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection),
+    )
+  }
+  const saved = (entryId: number) => {
+    onSaved?.(entryId)
+    refresh()
+  }
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = event.currentTarget
     setReceipt(undefined)
     operation.run(async () => {
-      const result = await post<Receipt>(capturePath, request(form, target))
-      form.reset()
+      const result = await saveCapture(draft, destination)
+      setDrafts(({ [key]: _saved, ...rest }) => rest)
       setReceipt(result)
       choose(null)
-      refresh()
+      if (result.entry) saved(result.entry)
+      else refresh()
     })
   }
   return (
@@ -170,6 +184,10 @@ export function CaptureForm({ target, choose, refresh }: CaptureProps) {
       className="archive-stack"
     >
       <fieldset disabled={operation.pending} className="archive-stack">
+        <div className="archive-row">
+          <h2>{t('Quick capture', 'كتابة سريعة')}</h2>
+          <SideNote remember={remember} onSaved={saved} />
+        </div>
         {target && (
           <div className="archive-row">
             <bdi>{target.title}</bdi>
@@ -178,7 +196,19 @@ export function CaptureForm({ target, choose, refresh }: CaptureProps) {
             </Button>
           </div>
         )}
-        <CaptureFields log={log} linked={!!target} pending={operation.pending} />
+        <Textarea
+          name="body"
+          dir="auto"
+          rows={5}
+          placeholder={t('What’s on your mind?', 'إيه اللي في بالك؟')}
+          ref={body}
+          value={draft.body}
+          onChange={(event) => change({ body: event.target.value })}
+          required={!log}
+          label={log ? t('Reflection (optional)', 'تأمل (اختياري)') : t('Write', 'اكتب')}
+        />
+        <WritingOptions linked={!!target} draft={draft} change={change} />
+        <CaptureActions log={log} pending={operation.pending} empty={!draft.body.trim()} />
       </fieldset>
       <Feedback {...operation} />
       {receipt && <Saved receipt={receipt} />}

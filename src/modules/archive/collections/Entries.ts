@@ -47,6 +47,11 @@ const PrivateUploadsFeature = createServerFeature({
   feature: { ClientFeature: '/modules/archive/ui/private-uploads#PrivateUploadsFeatureClient' },
 })
 
+const SideNoteFeature = createServerFeature({
+  key: 'sideNote',
+  feature: { ClientFeature: '/modules/archive/ui/side-note-lexical#SideNoteFeatureClient' },
+})
+
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
   const standard = await validations.richText(value, options)
   if (standard !== true) return standard
@@ -139,6 +144,7 @@ export const Entries = {
                   }),
                   UploadFeature({ enabledCollections: ['private-media'] }),
                   PrivateUploadsFeature(),
+                  SideNoteFeature(),
                   InlineToolbarFeature(),
                 ],
                 admin: {

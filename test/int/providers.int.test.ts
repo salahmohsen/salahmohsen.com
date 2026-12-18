@@ -294,3 +294,108 @@ it('rejects unauthorized capture and rolls back a log if its reflection fails', 
     await payload.delete({ collection: 'users', id: owner.id, overrideAccess: true })
   }
 })
+
+it('restricts browsing and contextual comparisons to same-origin owners and current passages', async () => {
+  const { payload, tag, make, entry } = archive
+  const data = { email: tag + '-reader@example.org', password: randomUUID() }
+  const user = await payload.create({ collection: 'users', overrideAccess: true, data })
+  try {
+    const jwt = 'JWT ' + (await payload.login({ collection: 'users', data })).token
+    const title = 'مَسَاحة ' + tag
+    const quote = 'exact passage'
+    const a = await entry('before ' + quote + ' after', { title, occurredAt: '2024-01-01' })
+    const b = await entry('then ' + quote)
+    const request = { entry: a.id, compare: false }
+    for (const path of ['/browse', '/reading']) {
+      expect((await post(request, '', path)).status).toBe(403)
+      expect((await post(request, 'agents API-Key ' + archive.agentKey, path)).status).toBe(403)
+      expect((await post(request, jwt, path, 'https://elsewhere.invalid')).status).toBe(403)
+    }
+    const find = (query: string) => post({ query }, jwt, '/browse')
+    const result = await find('مساحة ' + tag)
+    expect(result.headers.get('cache-control')).toContain('no-store')
+    expect(await result.json()).toMatchObject({ total: 1, items: [{ id: a.id, title }] })
+    const secret = 'sentinel-' + tag
+    const mail = await make('entries', {
+      kind: 'correspondence',
+      title: 'thread ' + tag,
+      occurredAt: '2099-01-02',
+      correspondence: {
+        channel: 'email',
+        messages: [{ direction: 'outbound', sentAt: '2099-01-02', body: secret }],
+      },
+    })
+    const recent = await handleEndpoints({
+      config: archive.sanitized,
+      request: new Request(origin + '/api/archive/browse', { headers: { authorization: jwt } }),
+    })
+    expect(recent.status).toBe(200)
+    const initial = await recent.json()
+    expect(initial.items).not.toContainEqual(expect.objectContaining({ kind: 'correspondence' }))
+    expect(JSON.stringify(initial)).not.toContain(secret)
+    expect(await (await find(secret)).json()).toMatchObject({ total: 0 })
+    expect(await (await find('thread ' + tag)).json()).toMatchObject({
+      items: [{ id: mail.id, excerpt: '' }],
+    })
+    const side = async (item: typeof a) => {
+      const claim = await make('claims', {
+        statement: tag + item.id,
+        language: 'en',
+        kind: 'claim',
+      })
+      await make('mentions', {
+        entry: item.id,
+        claim: claim.id,
+        voiceType: 'self',
+        stance: 'hunch',
+        verbatimExcerpt: quote,
+        engine: { inputFingerprint: item.fingerprint },
+      })
+      return claim.id
+    }
+    const left = await side(a)
+    const right = await side(b)
+    const edge = await make('connections', {
+      sourceClaim: left,
+      targetClaim: right,
+      type: 'tension',
+      qualification: 'Different days',
+    })
+    const read = async (compare: boolean) =>
+      (await post({ ...request, compare }, jwt, '/reading')).json()
+    expect(await read(false)).toMatchObject({ linked: true, text: 'before ' + quote + ' after' })
+    expect(await read(true)).toMatchObject([
+      {
+        id: edge.id,
+        left: { quote, context: 'before ' + quote + ' after' },
+        right: { entry: b.id },
+        qualification: 'Different days',
+      },
+    ])
+    await payload.update({
+      collection: 'connections',
+      id: edge.id,
+      data: { status: 'dismissed' },
+      overrideAccess: true,
+    })
+    expect(await read(false)).toMatchObject({ linked: false })
+    await payload.update({
+      collection: 'connections',
+      id: edge.id,
+      data: { status: 'confirmed' },
+      overrideAccess: true,
+    })
+    await payload.update({
+      collection: 'entries',
+      id: b.id,
+      data: { body: plainTextToLexical('changed ' + quote) as never },
+      overrideAccess: true,
+    })
+    expect(await read(true)).toEqual([])
+    await archive.trash(a.id)
+    expect((await post(request, jwt, '/reading')).status).toBe(404)
+    expect(await (await find('مساحة ' + tag)).json()).toMatchObject({ total: 0 })
+  } finally {
+    await payload.delete({ collection: 'users', id: user.id, overrideAccess: true })
+  }
+})

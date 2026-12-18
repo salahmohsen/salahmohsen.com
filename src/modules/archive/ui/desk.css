@@ -1,4 +1,8 @@
 .archive-desk {
+  --rule: 1px solid var(--border);
+  --surface-hover: var(--surface-muted);
+  --font-body: var(--font-inter), var(--font-plex-arabic), sans-serif;
+  --editorial: var(--font-playfair-display), var(--font-amiri), serif;
   container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -6,7 +10,7 @@
   min-inline-size: 0;
   margin-block: var(--space-4) var(--space-8);
   color: var(--foreground);
-  font: 400 var(--text-sm)/1.6 var(--font-body);
+  font: 400 14px/1.55 var(--font-body);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -19,12 +23,13 @@
   border: 0;
 }
 .archive-desk :is(h1, h2, h3, summary) {
-  font-weight: 500;
-  font-size: var(--text-base);
+  font-weight: 600;
+  font-size: 17px;
   line-height: 1.5;
 }
 .archive-desk h1 {
-  font-size: var(--text-lg);
+  font-size: 28px;
+  letter-spacing: -0.035em;
 }
 .archive-desk summary {
   cursor: pointer;
@@ -42,7 +47,7 @@
 .archive-desk small {
   display: block;
   color: var(--text-secondary);
-  font-size: var(--text-xs);
+  font-size: 12px;
 }
 .archive-desk [role='alert'] {
   color: var(--danger);
@@ -77,36 +82,256 @@
   gap: var(--space-6);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
 }
-.archive-workspace {
+
+.archive-desk [hidden] {
+  display: none;
+}
+.archive-desk:lang(ar) {
+  font-size: 16px;
+  --text-sm: 15px;
+  --text-xs: 14px;
+}
+.archive-desk:lang(ar) small {
+  font-size: 14px;
+}
+.archive-desk :dir(rtl) {
+  letter-spacing: normal;
+}
+.archive-desk nav [aria-pressed='true'] {
+  background: var(--surface-muted);
+  box-shadow: inset 0 -2px currentColor;
+}
+.archive-desk :is(a, summary, button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.archive-stack {
+  align-content: start;
+}
+.desk-bar,
+.desk-search,
+.desk-filters {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.desk-bar {
+  justify-content: space-between;
+}
+.desk-bar > div > small {
+  font:
+    500 12px/1.6 var(--font-plex-mono),
+    var(--font-plex-arabic),
+    monospace;
+  text-transform: uppercase;
+}
+.desk-search {
+  max-inline-size: 48rem;
+}
+.desk-search > :first-child {
+  flex: 1;
+  min-inline-size: 10rem;
+}
+.desk-filters {
+  align-items: end;
+}
+.desk-filters > * {
+  max-inline-size: 100%;
+}
+.archive-workspace,
+.desk-reader {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-8);
+  border-block: var(--rule);
 }
-@container (min-width: 54rem) {
+.archive-workspace > * {
+  padding-block: var(--space-5);
+}
+.desk-reader > * {
+  padding-block: var(--space-6);
+}
+.archive-workspace > :last-child,
+.desk-reader > aside {
+  border-block-start: var(--rule);
+}
+.desk-lead {
+  display: grid;
+  align-content: center;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+.desk-lead small {
+  color: var(--info-foreground, var(--text-secondary));
+  font-weight: 600;
+}
+.archive-desk .desk-editorial {
+  font: 600 clamp(26px, 3.1cqi, 40px)/1.25 var(--editorial);
+  letter-spacing: -0.025em;
+}
+.archive-desk .desk-editorial:dir(rtl) {
+  font:
+    400 clamp(30px, 3.8cqi, 46px)/1.6 var(--font-amiri),
+    serif;
+  letter-spacing: normal;
+}
+.desk-lead p {
+  font-size: 17px;
+  line-height: 1.65;
+}
+.desk-lead p:dir(rtl) {
+  font-size: 19px;
+}
+.desk-jump {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+  background: none;
+  font: 500 1em var(--font-body);
+  color: inherit;
+  cursor: pointer;
+  min-block-size: 32px;
+}
+.desk-jump:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.archive-desk:dir(rtl) :is(.desk-jump, .desk-bar) svg.lucide-arrow-right,
+.archive-desk:dir(rtl) .lucide-arrow-left {
+  transform: scaleX(-1);
+}
+.desk-reader h1 {
+  margin-block: var(--space-5);
+}
+.desk-body {
+  font-size: 19px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  max-inline-size: 66ch;
+}
+.desk-body:dir(rtl) {
+  font-size: 22px;
+  line-height: 2;
+}
+.desk-body[data-scale='0'] {
+  font-size: 16px;
+}
+.desk-body[data-scale='2'] {
+  font-size: 24px;
+}
+.desk-body[data-scale='3'] {
+  font-size: 28px;
+}
+.desk-reason {
+  background: var(--surface-muted);
+  padding: var(--space-5);
+}
+.desk-flow {
+  padding: var(--space-3) var(--space-2);
+  max-inline-size: 70ch;
+}
+.desk-step {
+  position: relative;
+  padding-inline-start: var(--space-6);
+  display: grid;
+  gap: var(--space-2);
+}
+.desk-step:not(:last-child) {
+  padding-block-end: var(--space-5);
+}
+.desk-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-block: 10px -10px;
+  inset-inline-start: 0;
+  border-inline-start: var(--rule);
+}
+.desk-step::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: -4px;
+  inline-size: 9px;
+  block-size: 9px;
+  background: var(--background);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+.desk-step:first-child::after {
+  background: currentColor;
+}
+@container (width>=800px) {
   .archive-workspace {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
-  .archive-desk .archive-workspace textarea {
-    min-block-size: 18rem;
+  .archive-workspace > .desk-lead {
+    grid-area: 1/1;
+    border: 0;
+    padding-inline-end: var(--space-6);
+  }
+  .archive-workspace:has(.desk-lead) > form {
+    grid-area: 1/2;
+    padding-inline-start: var(--space-6);
+    border-inline-start: var(--rule);
+  }
+  .archive-workspace:not(:has(.desk-lead)) > form {
+    grid-column: 1/-1;
+  }
+  .desk-reader {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+  .desk-reader > :first-child {
+    padding-inline-end: var(--space-8);
+  }
+  .desk-reader > aside {
+    border-block-start: 0;
+    border-inline-start: var(--rule);
+    padding-inline-start: var(--space-6);
   }
 }
-.archive-desk form {
-  max-inline-size: 45rem;
-}
-.archive-desk textarea {
-  min-block-size: 12rem;
-}
 @media (pointer: coarse) {
+  .archive-desk :is(button, a, summary) {
+    min-block-size: 44px;
+  }
   .archive-desk a {
     display: inline-flex;
     align-items: center;
-    min-block-size: 44px;
-  }
-  .archive-desk summary {
-    min-block-size: 44px;
   }
   .archive-desk :is(input, textarea, select) {
-    font-size: 1rem;
+    font-size: 16px;
   }
+}
+
+.archive-desk mark {
+  background: var(--accent-subtle);
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.archive-desk .desk-reader figure {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.archive-desk .desk-reader figure img {
+  max-block-size: 18rem;
+  object-fit: contain;
+}
+.archive-desk .archive-columns details p {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+.archive-desk #archive-capture > fieldset > .archive-row:last-of-type {
+  justify-content: space-between;
+  flex-direction: row-reverse;
+}
+.archive-desk #archive-capture > fieldset > .archive-row:last-of-type a {
+  font-size: var(--text-sm);
+}
+.archive-desk .desk-reader .archive-line > div > a:first-child {
+  font: 600 20px/1.5 var(--editorial);
 }

@@ -27,6 +27,8 @@ import {
   archiveSynthesisTools,
   collections as archiveCollections,
   globals as archiveGlobals,
+  readingEndpoint,
+  browseEndpoints,
   captureEndpoint,
   providerEndpoints,
 } from './modules/archive/collections'
@@ -75,54 +77,14 @@ export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
-    components: { beforeDashboard: ['/modules/archive/ui/dashboard#ArchiveDashboard'] },
-    dashboard: {
-      widgets: [],
-      defaultLayout: [
-        {
-          widgetSlug: 'collection-query',
-          width: 'medium',
-          data: {
-            title: 'Entries Needing Review',
-            relatedCollection: 'entries',
-            where: { needsReview: { equals: true } },
-            sortField: 'updatedAt',
-            sortDirection: 'desc',
-            limit: 5,
-          },
-        },
-        {
-          widgetSlug: 'collection-query',
-          width: 'medium',
-          data: {
-            title: 'Proposed Life Events',
-            relatedCollection: 'life-events',
-            where: { status: { equals: 'proposed' } },
-            sortField: 'updatedAt',
-            sortDirection: 'desc',
-            limit: 5,
-          },
-        },
-        {
-          widgetSlug: 'collection-query',
-          width: 'medium',
-          data: {
-            title: 'Incubating Creative Seeds',
-            relatedCollection: 'creative-seeds',
-            where: { status: { equals: 'incubating' } },
-            sortField: 'updatedAt',
-            sortDirection: 'desc',
-            limit: 5,
-          },
-        },
-        { widgetSlug: 'collections', width: 'full' },
-      ],
+    components: {
+      views: { dashboard: { Component: '/modules/archive/ui/payload-dashboard#ArchiveDashboard' } },
     },
   },
   serverURL: ENV.SERVER_URL ?? '',
   collections,
   globals: archiveGlobals,
-  endpoints: [captureEndpoint, ...providerEndpoints],
+  endpoints: [readingEndpoint, ...browseEndpoints, captureEndpoint, ...providerEndpoints],
   queryPresets: { access: privateAccess, constraints: {} },
   editor: lexicalEditor(),
   secret: ENV.PAYLOAD_SECRET,

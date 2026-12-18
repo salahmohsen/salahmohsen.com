@@ -1,0 +1,54 @@
+#archive-capture,
+#archive-capture fieldset {
+  gap: var(--space-2);
+}
+
+#archive-capture textarea {
+  min-block-size: 9rem;
+}
+
+#archive-capture summary {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.archive-writing-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-4);
+  padding-block: var(--space-2) var(--space-4);
+}
+
+.archive-side-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+  font: 400 var(--text-sm) / var(--leading-body) var(--font-body);
+  color: var(--text-secondary);
+}
+
+.entry-body .archive-side-note {
+  position: sticky;
+  inset-block-start: var(--doc-controls-height);
+  z-index: 1;
+  justify-content: flex-end;
+  background: var(--background);
+  padding-block: var(--space-1);
+}
+
+.archive-note-dialog {
+  font: 400 var(--text-sm) / var(--leading-body) var(--font-body);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.archive-note-dialog textarea {
+  unicode-bidi: plaintext;
+  line-height: 1.75;
+}
+
+.archive-note-dialog [role='alert'] {
+  color: var(--danger);
+}
