@@ -11,15 +11,18 @@ const main = async () => {
   const args = process.argv.slice(
     process.argv.findIndex((arg) => arg.endsWith('/goodreads.cli.ts')) + 1,
   )
-  const apply = args.length === 1 && args[0] === '--apply'
+  const deployed = args[0] === '--deployed'
+  const mode = deployed ? args.slice(1) : args
+  const apply = mode.length === 1 && mode[0] === '--apply'
   const target = new URL(ENV.DATABASE_URL)
   if (
-    (args.length && !apply) ||
+    (mode.length && !apply) ||
+    !['postgres:', 'postgresql:'].includes(target.protocol) ||
     !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) ||
     target.search ||
-    ENV.NODE_ENV !== 'test'
+    ENV.NODE_ENV !== (deployed ? 'production' : 'test')
   )
-    throw new Error('Local test environment required')
+    throw new Error('Database target and import mode do not match')
   const { records, invalid } = goodreadsPlan(await text(process.stdin))
   const payload = await getPayload({ config })
   try {
@@ -44,7 +47,7 @@ const main = async () => {
 
 await main().catch(() => {
   process.stderr.write(
-    'Goodreads import failed. Check the local target, CSV format and arguments.\n',
+    'Goodreads import failed. Check the database target, CSV format and arguments.\n',
   )
   process.exitCode = 1
 })

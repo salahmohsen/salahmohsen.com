@@ -85,7 +85,7 @@ Import `ProviderRequest`, `providerRequest` and `providerPath` from the archive 
 
 ## Approved local Goodreads export
 
-Use a source checkout with dependencies installed and a disposable, migrated, loopback PostgreSQL 18 database with pgvector. For comparison against existing records use an approved private local restore. Set `DATABASE_URL` and a local `PAYLOAD_SECRET` privately in the shell. The CLI rejects non-loopback hosts, URL query options and modes other than test. Keep the export outside the checkout. Set `GOODREADS_CSV` to its local path. Run from the repository root.
+Rehearse from a source checkout with dependencies installed and a disposable, migrated, loopback PostgreSQL 18 database with pgvector. For comparison against existing records use an approved private local restore. Set `DATABASE_URL` and a local `PAYLOAD_SECRET` privately in the shell. The CLI rejects non-loopback hosts and URL query options. Keep the export outside the checkout. Set `GOODREADS_CSV` to its local path. Run from the repository root.
 
 ```sh
 export NODE_ENV=test STORAGE=local EMAIL_PROVIDER=console
@@ -100,4 +100,14 @@ pnpm exec payload run src/modules/archive/server/goodreads.cli.ts --apply < "$GO
 pnpm exec payload run src/modules/archive/server/goodreads.cli.ts < "$GOODREADS_CSV"
 ```
 
-Only the CSV header and catalog or activity columns are consumed. Book Id and Title are required. Duplicate IDs, bad checksums, inconsistent ISBN pairs, invalid dates and invalid ratings are quarantined. Malformed CSV aborts. Zero means unrated. Read Count creates separate ordinal encounters. Only Date Read dates the last one, and a date alone records one read. Date Added and shelves never imply reading. Want and in-progress shelves can seed catalog status. Private notes and reviews are discarded. The CLI prints counts only. It makes no provider calls and is intentionally absent from the production command path.
+Only the CSV header and catalog or activity columns are consumed. Book Id and Title are required. Duplicate IDs, bad checksums, inconsistent ISBN pairs, invalid dates and invalid ratings are quarantined. Malformed CSV aborts. Zero means unrated. Read Count creates separate ordinal encounters. Only Date Read dates the last one, and a date alone records one read. Date Added and shelves never imply reading. Want and in-progress shelves can seed catalog status. Private notes and reviews are discarded. The CLI prints counts only and makes no provider calls.
+
+### Approved deployment import
+
+Use the deployed source revision after verifying the migration and a fresh restorable backup. Connect to the verified database through a private loopback tunnel. Supply the production environment privately, including the exact server origin, and keep the export on the operator machine. Production requires both `NODE_ENV=production` and `--deployed`. First preview, compare with rehearsal and investigate differences before applying. Repeat the preview to confirm zero creates and updates.
+
+```sh
+pnpm exec payload run src/modules/archive/server/goodreads.cli.ts --deployed < "$GOODREADS_CSV"
+pnpm exec payload run src/modules/archive/server/goodreads.cli.ts --deployed --apply < "$GOODREADS_CSV"
+pnpm exec payload run src/modules/archive/server/goodreads.cli.ts --deployed < "$GOODREADS_CSV"
+```
