@@ -14,6 +14,9 @@ const mention = (
   extra: Partial<GraphMention> = {},
 ) =>
   ({
+    id: entryId,
+    excerpt: `passage ${claimId} ${entryId}`,
+    stance: null,
     claimId,
     entryId,
     voiceType: 'self',
@@ -42,6 +45,8 @@ describe('detectSeedCandidates', () => {
       claimIds: [1, 2],
       connectionIds: [1],
       sourceIds: [5],
+      supportingMentions: [10, 11],
+      counterevidenceMentions: [],
       anchorClaimId: 1,
     })
   })
@@ -90,10 +95,30 @@ describe('detectSeedCandidates', () => {
     [2, 1],
   ])('finds an arc only from two entries: %i entries gives %i', (entries, count) => {
     const found = detectSeedCandidates({
-      edges: [edge(1, 'evolves-from', [1, 2])],
+      edges: [edge(1, 'evolves-from', [2, 1])],
       mentions: [mention(1, 10, 0), mention(2, 10 + entries - 1, 5)],
     })
     expect(found.filter(({ seedType }) => seedType === 'arc')).toHaveLength(count)
+  })
+
+  it('rejects reversed chronology, duplicated passages, single-work repetition and guesses', () => {
+    const first = mention(1, 10, 0)
+    const later = mention(2, 11, 120)
+    expect(
+      detectSeedCandidates({ edges: [edge(1, 'evolves-from', [1, 2])], mentions: [first, later] }),
+    ).toEqual([])
+    const edges = [edge(1, 'recurs', [1, 2])]
+    for (const change of [{ excerpt: first.excerpt }, { stance: 'reject' }, { stance: 'hunch' }]) {
+      expect(detectSeedCandidates({ edges, mentions: [first, { ...later, ...change }] })).toEqual(
+        [],
+      )
+    }
+    expect(
+      detectSeedCandidates({
+        edges,
+        mentions: [first, later].map((m) => ({ ...m, voiceType: 'source', sourceId: 3 })),
+      }),
+    ).toEqual([])
   })
 
   it('orders by score, then type, then lowest claim id', () => {

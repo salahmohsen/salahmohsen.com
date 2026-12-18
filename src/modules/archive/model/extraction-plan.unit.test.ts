@@ -132,7 +132,7 @@ describe('planExtraction problems', () => {
 })
 
 describe('planExtraction excerpts', () => {
-  it('reports each excerpt missing from the body by index, ignoring block prefixes', () => {
+  it('requires exact unambiguous passages including quote markers and spacing', () => {
     const excerpt = (verbatimExcerpt: string) => ({
       ...self({ claimId: 1 }),
       verbatimExcerpt,
@@ -145,11 +145,18 @@ describe('planExtraction excerpts', () => {
           excerpt('عنوان'),
           excerpt('أول خطوة'),
           excerpt('سيأتي   غدا'),
+          excerpt('> قال لي إنه سيأتي غدا'),
         ],
       }),
       bodyText,
     )
-    expect(result.invalidExcerpts).toEqual([{ index: 1, excerpt: 'never written' }])
+    expect(result.invalidExcerpts).toEqual([
+      { index: 0, excerpt: 'قال لي إنه سيأتي غدا' },
+      { index: 1, excerpt: 'never written' },
+      { index: 2, excerpt: 'عنوان' },
+      { index: 3, excerpt: 'أول خطوة' },
+      { index: 4, excerpt: 'سيأتي   غدا' },
+    ])
   })
 
   it('treats a null body as containing nothing', () => {

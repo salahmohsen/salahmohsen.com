@@ -10,18 +10,33 @@ export type ExistingSeed = {
   claimIds: number[]
   connectionIds: number[]
   sourceIds: number[]
+  supportingMentions: number[]
+  counterevidenceMentions: number[]
 }
 
 type SeedFields = Pick<
   SeedCandidate,
-  'seedType' | 'score' | 'lastActivityAt' | 'claimIds' | 'connectionIds' | 'sourceIds'
+  | 'seedType'
+  | 'score'
+  | 'lastActivityAt'
+  | 'claimIds'
+  | 'connectionIds'
+  | 'sourceIds'
+  | 'supportingMentions'
+  | 'counterevidenceMentions'
 >
 
 type SeedCreate = SeedFields & { workingQuestion: string }
 
 type SeedUpdate = Pick<
   SeedFields,
-  'score' | 'lastActivityAt' | 'claimIds' | 'connectionIds' | 'sourceIds'
+  | 'score'
+  | 'lastActivityAt'
+  | 'claimIds'
+  | 'connectionIds'
+  | 'sourceIds'
+  | 'supportingMentions'
+  | 'counterevidenceMentions'
 > & { id: number }
 
 export type SeedPlan = {
@@ -85,7 +100,9 @@ const changedFrom = (existing: ExistingSeed, next: SeedFields) =>
   existing.lastActivityAt !== next.lastActivityAt ||
   !sameSet(existing.claimIds, next.claimIds) ||
   !sameSet(existing.connectionIds, next.connectionIds) ||
-  !sameSet(existing.sourceIds, next.sourceIds)
+  !sameSet(existing.sourceIds, next.sourceIds) ||
+  !sameSet(existing.supportingMentions, next.supportingMentions) ||
+  !sameSet(existing.counterevidenceMentions, next.counterevidenceMentions)
 
 const fieldsOf = ({
   seedType,
@@ -94,8 +111,19 @@ const fieldsOf = ({
   claimIds,
   connectionIds,
   sourceIds,
+  supportingMentions,
+  counterevidenceMentions,
 }: SeedFields) =>
-  ({ seedType, score, lastActivityAt, claimIds, connectionIds, sourceIds }) satisfies SeedFields
+  ({
+    seedType,
+    score,
+    lastActivityAt,
+    claimIds,
+    connectionIds,
+    sourceIds,
+    supportingMentions,
+    counterevidenceMentions,
+  }) satisfies SeedFields
 
 const absorb = (entry: PoolEntry, candidate: SeedCandidate, replaceScore: boolean) => {
   const { next } = entry
@@ -106,6 +134,12 @@ const absorb = (entry: PoolEntry, candidate: SeedCandidate, replaceScore: boolea
     claimIds: union(next.claimIds, candidate.claimIds),
     connectionIds: union(next.connectionIds, candidate.connectionIds),
     sourceIds: union(next.sourceIds, candidate.sourceIds),
+    supportingMentions: replaceScore
+      ? candidate.supportingMentions
+      : union(next.supportingMentions, candidate.supportingMentions),
+    counterevidenceMentions: replaceScore
+      ? candidate.counterevidenceMentions
+      : union(next.counterevidenceMentions, candidate.counterevidenceMentions),
   }
 }
 
@@ -143,6 +177,8 @@ export const reconcileSeeds = (
             claimIds: entry.next.claimIds,
             connectionIds: entry.next.connectionIds,
             sourceIds: entry.next.sourceIds,
+            supportingMentions: entry.next.supportingMentions,
+            counterevidenceMentions: entry.next.counterevidenceMentions,
           },
         ]
       : [],

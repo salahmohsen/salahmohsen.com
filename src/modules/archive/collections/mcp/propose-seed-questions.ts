@@ -13,7 +13,10 @@ const question = z
   .refine((value) => !/[\r\n\v\f\u0085\p{Zl}\p{Zp}]/u.test(value), {
     message: 'Each question must be a single line.',
   })
-  .refine((value) => /[?؟]$/u.test(value), { message: 'Each question must end with ? or ؟.' })
+  .refine((value) => /[\p{L}\p{N}]/u.test(value), { message: 'Include a question in words.' })
+  .refine((value) => /^[^?؟]+[?؟]$/u.test(value), {
+    message: 'Each question must end with ? or ؟.',
+  })
 
 const input = z.strictObject({
   seedId: z.number().int().positive(),
@@ -29,7 +32,7 @@ const input = z.strictObject({
 export const proposeSeedQuestions = archiveTool(
   {
     description:
-      'Writes up to three structural questions on an incubating creative seed that has none yet. Each question is one line, at most 200 characters and ends with ? or ؟; they must be distinct. Refuses seeds that are missing, trashed, not incubating or already have questions.',
+      'Only when the owner explicitly requests persistence. Writes up to three structural questions on an incubating creative seed that has none yet. Each question is one line, at most 200 characters and ends with ? or ؟; they must be distinct. Refuses seeds that are missing, trashed, not incubating or already have questions.',
     input,
     annotations: { title: 'Propose seed questions', destructiveHint: false },
   },

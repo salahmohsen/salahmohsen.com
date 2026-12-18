@@ -14,6 +14,7 @@ import { planExtraction, type ExtractionPlan } from '../../model/extraction-plan
 import { shareSenderNames } from '../entry-links'
 import { inTransaction, isoUtc, readRows, txRows } from './db'
 import { writeExtraction, type EntryRow } from './extraction-writes'
+import { engineVersion } from './engine'
 import { archiveTool, ArchiveToolError } from './tool-response'
 import type { Embedder } from './voyage'
 
@@ -25,7 +26,11 @@ const line = (max: number) => z.string().trim().min(1).max(max)
 const input = z.strictObject({
   entryId: id,
   expectedContentFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-  forceReextract: z.boolean().default(false),
+  forceReextract: z
+    .boolean()
+    .optional()
+    .describe('Deprecated. Repeating the current fingerprint never appends.'),
+  model: line(100).default('unspecified'),
   claimsToCreate: z
     .array(
       z.strictObject({
@@ -42,7 +47,13 @@ const input = z.strictObject({
     .array(
       z.strictObject({
         claim: claimRef,
-        verbatimExcerpt: line(2000),
+        verbatimExcerpt: z
+          .string()
+          .min(1)
+          .max(2000)
+          .describe(
+            'Unique exact complete sentence or line with speaker, negation and qualifications intact.',
+          ),
         voiceType: z.enum(voiceTypes),
         stance: z.enum(stances).optional(),
         sourceId: id.optional(),
@@ -60,7 +71,12 @@ const input = z.strictObject({
         source: claimRef,
         target: claimRef,
         type: z.enum(connectionTypes),
-        rationale: line(1000).optional(),
+        rationale: line(1000).describe(
+          'Give the incompatible predictions under matching conditions, repeated mechanism, dated change, independent support or question answered.',
+        ),
+        qualification: line(1000).describe(
+          'State the strongest exception, scope limit or remaining uncertainty after checking both sides.',
+        ),
       }),
     )
     .max(60)
@@ -83,7 +99,9 @@ const input = z.strictObject({
 
 type Input = z.output<typeof input>
 
-const entryColumns = sql`id, body_text, deleted_at,
+const entryColumns = sql`id, kind, body_text, deleted_at,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('body',m.body,'direction',m.direction,'senderId',m.from_id))
+    FROM entries_correspondence_messages m WHERE m._parent_id=entries.id), '[]'::jsonb) AS messages,
   ${isoUtc(sql`coalesce(occurred_at, written_at)`)} AS default_occurred_at,
   processing_content_fingerprint, processing_last_extracted_fingerprint`
 
@@ -101,7 +119,7 @@ const gate = (entry: EntryRow | undefined, args: Input) => {
     throw new ArchiveToolError('fingerprint-mismatch', { currentFingerprint: current })
   }
   const done = entry.processing_last_extracted_fingerprint === args.expectedContentFingerprint
-  return { entry, skip: done && !args.forceReextract }
+  return { entry, skip: done }
 }
 
 const referenceTables = { claims: 'claimIds', sources: 'sourceIds', people: 'personIds' } as const
@@ -128,7 +146,7 @@ export const commitEntryExtraction = (embed: Embedder) =>
   archiveTool(
     {
       description:
-        'Commits one entry’s extraction in a single transaction: new claims (embedded as statement plus English pivot), mentions, connections and proposed life events. Excerpts must appear verbatim in the entry body text. Connection `origin` is derived server-side: `intra-entry` when both claims get a mention in this batch, otherwise `cross-entry`. Nothing is written when any check fails. An entry already extracted at this content fingerprint answers `already-extracted` unless `forceReextract` is true, which appends rows.',
+        'Commits one entry’s extraction in a single transaction: new claims (embedded as statement plus English pivot), mentions, connections and proposed life events. Excerpts must appear verbatim in the entry body text. Connection `origin` is derived server-side: `intra-entry` when both claims get a mention in this batch, otherwise `cross-entry`. Nothing is written when any check fails. An entry already extracted at this content fingerprint answers `already-extracted` even if forced. Use archive_extraction and archive_evaluator first. Only on explicit permission, including Voyage for new claims. Each relation needs rationale and qualification. Events require an exact dateProvenance.anchorPhrase in a self mention.',
       input,
       annotations: { title: 'Commit entry extraction', destructiveHint: false },
     },
@@ -139,11 +157,15 @@ export const commitEntryExtraction = (embed: Embedder) =>
       )
       const { entry, skip } = gate(row, args)
       if (skip) return alreadyExtracted(args)
-      const { invalidExcerpts, problems, plan } = planExtraction(args, entry.body_text)
-      if (invalidExcerpts.length > 0 || problems.length > 0) {
-        throw new ArchiveToolError('invalid-batch', { invalidExcerpts, problems })
-      }
+      const { invalidExcerpts, problems, plan } = planExtraction(args, entry.body_text, entry)
       const missing = await unknownReferences(req, plan.references)
+      if (invalidExcerpts.length > 0 || problems.length > 0) {
+        throw new ArchiveToolError('invalid-batch', {
+          invalidExcerpts,
+          problems,
+          unknownReferences: missing,
+        })
+      }
       if (missing.length > 0) {
         throw new ArchiveToolError('unknown-references', { unknownReferences: missing })
       }
@@ -159,14 +181,22 @@ export const commitEntryExtraction = (embed: Embedder) =>
         )
         const locked = gate(rows[0], args)
         if (locked.skip) return alreadyExtracted(args)
+        if (
+          entry.kind === 'correspondence' &&
+          planExtraction(args, locked.entry.body_text, locked.entry).problems.length
+        ) {
+          throw new ArchiveToolError('attribution-changed')
+        }
         const created = await writeExtraction(req, {
           entry: locked.entry,
           plan,
           vectors,
           fingerprint: args.expectedContentFingerprint,
+          model: args.model,
         })
         return {
           status: 'committed',
+          extractionVersion: engineVersion,
           entryId: args.entryId,
           contentFingerprint: args.expectedContentFingerprint,
           created,

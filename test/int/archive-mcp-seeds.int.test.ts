@@ -1,13 +1,7 @@
 import { sql } from '@payloadcms/db-postgres'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { archiveMcp } from '../archive-mcp.test-utils'
-import { voyageNetwork } from '../voyage.test-utils'
-
-vi.hoisted(() => {
-  process.env.VOYAGE_API_KEY = 'pa-test-key'
-  delete process.env.VOYAGE_BASE_URL
-})
 
 type SeedView = {
   id: number
@@ -29,7 +23,6 @@ type Scored = {
   seeds: SeedView[]
 }
 
-voyageNetwork()
 const archive = archiveMcp()
 const { tag } = archive
 
@@ -45,9 +38,10 @@ const claim = async (name: string) =>
   ).id
 
 const mention = async (claimId: number, date: string, extra: Record<string, unknown> = {}) => {
-  const { id: entry } = await archive.entry(`entry for ${claimId} on ${date}`)
+  const verbatimExcerpt = `excerpt ${claimId} ${date} ${tag}`
+  const { id: entry } = await archive.entry(verbatimExcerpt)
   return archive.make('mentions', {
-    verbatimExcerpt: `excerpt ${claimId} ${date} ${tag}`,
+    verbatimExcerpt,
     entry,
     claim: claimId,
     voiceType: 'self',
@@ -373,6 +367,8 @@ describe('propose_seed_questions', () => {
     ['a newline', ['Two\nlines?']],
     ['more than 200 characters', [`${'x'.repeat(200)}?`]],
     ['no question mark', ['Not a question']],
+    ['punctuation alone', ['؟']],
+    ['multiple questions in one slot', ['Why? When?']],
     ['duplicates', ['Same?', 'same?']],
     ['four questions', ['a?', 'b?', 'c?', 'd?']],
   ])('rejects %s', async (_name, questions) => {

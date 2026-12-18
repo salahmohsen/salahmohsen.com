@@ -23,6 +23,7 @@ import {
 import {
   addClaimSearchIndexes,
   archiveMcpTools,
+  archivePrompts,
   archiveSynthesisTools,
   collections as archiveCollections,
   globals as archiveGlobals,
@@ -146,6 +147,7 @@ export default buildConfig({
         collections,
         globals: archiveGlobals,
         allowed: archiveMcpTools,
+        prompts: archivePrompts,
         tools: archiveSynthesisTools({
           apiKey: ENV.VOYAGE_API_KEY,
           baseUrl: ENV.VOYAGE_BASE_URL,

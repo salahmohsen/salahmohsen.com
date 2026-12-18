@@ -6,7 +6,7 @@ import type {
   stances,
   voiceTypes,
 } from './archive-options'
-import { containsVerbatimExcerpt } from './entry-text'
+import { normalizeEntryText } from './entry-text'
 
 export type ClaimRef = { claimId: number } | { tempKey: string }
 
@@ -34,6 +34,7 @@ export type ExtractionInput = {
     target: ClaimRef
     type: (typeof connectionTypes)[number]
     rationale?: string
+    qualification?: string
   }>
   lifeEventsToPropose: Array<{
     title: string
@@ -50,6 +51,9 @@ type PlanProblemCode =
   | 'self-loop'
   | 'claim-without-mention'
   | 'voice-mismatch'
+  | 'unattributed-passage'
+  | 'unanchored-event'
+  | 'duplicate-evidence'
 
 type Mention = ExtractionInput['mentionsToCreate'][number]
 
@@ -168,14 +172,80 @@ const referencesOf = (input: ExtractionInput) => {
   } satisfies ExtractionPlan['references']
 }
 
+export type Original = {
+  kind: string
+  messages: Array<{ direction: string; body: string; senderId: number | null }>
+}
+
+const attributed = (mention: Mention, original: Original) => {
+  const { voiceType, verbatimExcerpt, personId } = mention
+  if (original.kind === 'dream') return false
+  if (voiceType === 'self' && /(?:^|\n)\s*>|["“”«»]/u.test(verbatimExcerpt)) return false
+  if (original.kind !== 'correspondence') return true
+  const matches = original.messages.filter((message) =>
+    normalizeEntryText(message.body).includes(verbatimExcerpt),
+  )
+  const [message] = matches
+  if (!message || matches.length !== 1) return false
+  if (message.direction === 'outbound') return true
+  return (
+    voiceType === 'source' || (voiceType === 'external-person' && personId === message.senderId)
+  )
+}
+
+const groundingProblems = (input: ExtractionInput, original: Original) => {
+  const seen = new Set<string>()
+  const passages = input.mentionsToCreate.flatMap((mention, index) => {
+    const path = ['mentionsToCreate', index, 'verbatimExcerpt']
+    if (!attributed(mention, original))
+      return [problem('unattributed-passage', path, 'Check the speaker and original passage.')]
+    const key = JSON.stringify([refKey(mention.claim), mention.verbatimExcerpt])
+    if (seen.has(key))
+      return [problem('duplicate-evidence', path, 'Each passage counts once per claim.')]
+    seen.add(key)
+    return []
+  })
+  const events = input.lifeEventsToPropose.flatMap(({ dateProvenance }, index) => {
+    const anchor = dateProvenance?.anchorPhrase
+    if (
+      anchor &&
+      input.mentionsToCreate.some(
+        (m) => m.voiceType === 'self' && m.verbatimExcerpt.includes(anchor),
+      )
+    )
+      return []
+    return [
+      problem(
+        'unanchored-event',
+        ['lifeEventsToPropose', index],
+        'Link the event to an exact anchorPhrase in a self mention.',
+      ),
+    ]
+  })
+  return [...passages, ...events]
+}
+
+const exactPassage = (text: string, excerpt: string) => {
+  const start = text.indexOf(excerpt)
+  if (start < 0 || start !== text.lastIndexOf(excerpt) || !excerpt.trim()) return false
+  const end = start + excerpt.length
+  const before = text.slice(0, start).split('\n').at(-1) ?? ''
+  const after = text.slice(end).split('\n', 1)[0] ?? ''
+  return (
+    (!before.trim() || /[.!?؟]\s+$/u.test(before)) && (!after.trim() || /[.!?؟]$/u.test(excerpt))
+  )
+}
+
 /** Validates an extraction batch against the entry text and derives what to write, collecting every problem instead of stopping at the first. */
-export const planExtraction = (input: ExtractionInput, bodyText: string | null) => {
+export const planExtraction = (
+  input: ExtractionInput,
+  bodyText: string | null,
+  original?: Original,
+) => {
   const tempKeys = new Set(input.claimsToCreate.map(({ tempKey }) => tempKey))
   const mentionRefs = new Set(input.mentionsToCreate.map(({ claim }) => refKey(claim)))
   const invalidExcerpts = input.mentionsToCreate.flatMap(({ verbatimExcerpt }, index) =>
-    containsVerbatimExcerpt(bodyText ?? '', verbatimExcerpt)
-      ? []
-      : [{ index, excerpt: verbatimExcerpt }],
+    exactPassage(bodyText ?? '', verbatimExcerpt) ? [] : [{ index, excerpt: verbatimExcerpt }],
   )
   return {
     invalidExcerpts,
@@ -183,6 +253,7 @@ export const planExtraction = (input: ExtractionInput, bodyText: string | null) 
       ...claimProblems(input, mentionRefs),
       ...mentionProblems(input, tempKeys),
       ...connectionProblems(input, tempKeys),
+      ...(original ? groundingProblems(input, original) : []),
     ],
     plan: {
       claims: input.claimsToCreate.map((claim) => ({

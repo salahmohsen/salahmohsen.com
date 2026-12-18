@@ -14,6 +14,7 @@ import { Projects } from './Projects'
 import { Sources } from './Sources'
 
 export { addClaimSearchIndexes } from './claims-search-indexes'
+export { archivePrompts } from './mcp/prompts'
 export { archiveSynthesisTools } from './mcp/tools'
 
 export const collections = [
@@ -33,14 +34,13 @@ export const collections = [
 export const globals = [ArchiveProfile]
 
 const read: McpCollectionTool[] = ['find', 'count']
-const readAndCreate: McpCollectionTool[] = ['find', 'count', 'create']
 
 /** The only MCP tools agents get on archive collections; every other collection tool stays denied. */
 export const archiveMcpTools: Record<string, McpCollectionTool[]> = {
   [Entries.slug]: read,
-  [Sources.slug]: readAndCreate,
-  [People.slug]: readAndCreate,
-  [LifeEvents.slug]: readAndCreate,
+  [Sources.slug]: read,
+  [People.slug]: read,
+  [LifeEvents.slug]: read,
   [Claims.slug]: read,
   [Mentions.slug]: read,
   [Connections.slug]: read,

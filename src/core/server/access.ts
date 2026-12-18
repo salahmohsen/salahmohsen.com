@@ -37,12 +37,6 @@ export const archiveReadOnlyForAgents = {
   read: isUserOrAgent,
 } satisfies CollectionConfig['access']
 
-/** `users` and `agents` can read and create; only `users` can update or delete documents. */
-export const archiveCreateForAgents = {
-  ...archiveReadOnlyForAgents,
-  create: isUserOrAgent,
-} satisfies CollectionConfig['access']
-
 /** Like `archiveReadOnlyForAgents`, but agents never see documents in the Trash; `users` see everything. */
 export const archiveTrashHiddenFromAgents = {
   ...archiveReadOnlyForAgents,

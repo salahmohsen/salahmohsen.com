@@ -119,11 +119,28 @@ describe('commit_entry_extraction', () => {
         }),
       ],
       connectionsToCreate: [
-        { source: { tempKey: 'a' }, target: { tempKey: 'b' }, type: 'supports' },
-        { source: { tempKey: 'a' }, target: { claimId: existing.id }, type: 'tension' },
+        {
+          source: { tempKey: 'a' },
+          target: { tempKey: 'b' },
+          type: 'supports',
+          rationale: 'common prediction',
+          qualification: 'limited to this account',
+        },
+        {
+          source: { tempKey: 'a' },
+          target: { claimId: existing.id },
+          type: 'tension',
+          rationale: 'incompatible predictions',
+          qualification: 'under matching conditions',
+        },
       ],
       lifeEventsToPropose: [
-        { title: `fired ${tag}`, occurredAt: '2024-05-06', peopleIds: [person.id] },
+        {
+          title: `fired ${tag}`,
+          occurredAt: '2024-05-06',
+          peopleIds: [person.id],
+          dateProvenance: { anchorPhrase: 'اتطردت' },
+        },
       ],
     })
 
@@ -141,6 +158,11 @@ describe('commit_entry_extraction', () => {
       collection: 'claims',
       id: first?.id ?? 0,
       overrideAccess: true,
+    })
+    expect(stored.engine).toMatchObject({
+      version: 'archive-v2',
+      inputFingerprint: entry.fingerprint,
+      idempotencyKey: expect.stringMatching(/^[a-f0-9]{64}$/u),
     })
     expect(stored.searchIndex).toEqual({
       englishPivot: 'I got fired from work',
@@ -192,6 +214,8 @@ describe('commit_entry_extraction', () => {
       id: entry.id,
       overrideAccess: true,
     })
+    expect(after.processing?.extractionVersion).toBe('archive-v2')
+    expect(Date.parse(after.processing?.lastExtractedAt ?? '')).toBeGreaterThan(0)
     expect(after.processing?.lastExtractedFingerprint).toBe(entry.fingerprint)
     for (const field of ['title', 'body', 'bodyText', 'updatedAt'] as const) {
       expect(after[field]).toEqual(before[field])
@@ -200,7 +224,7 @@ describe('commit_entry_extraction', () => {
     expect(await versionCount(entry.id)).toBe(versionsBefore)
   })
 
-  it('answers already-extracted on a repeat without calling Voyage, and appends on force', async () => {
+  it('answers already-extracted on a repeat without calling Voyage, including forced repeats', async () => {
     const entry = await freshEntry()
     const args = {
       entryId: entry.id,
@@ -218,12 +242,9 @@ describe('commit_entry_extraction', () => {
     expect(voyage.requests).toHaveLength(0)
 
     const forced = await commit({ ...args, forceReextract: true })
-    expect(forced.data.status).toBe('committed')
-    expect(await snapshot()).toEqual({
-      ...afterFirst,
-      claims: afterFirst.claims + 1,
-      mentions: afterFirst.mentions + 1,
-    })
+    expect(forced.data).toMatchObject({ status: 'already-extracted', skipped: true })
+    expect(await snapshot()).toEqual(afterFirst)
+    expect(voyage.requests).toHaveLength(0)
   })
 
   it('refuses a stale fingerprint and writes nothing', async () => {
@@ -282,7 +303,13 @@ describe('commit_entry_extraction', () => {
         mention({ tempKey: 'ghost' }, lines[1] ?? ''),
       ],
       connectionsToCreate: [
-        { source: { tempKey: 'a' }, target: { tempKey: 'a' }, type: 'supports' },
+        {
+          source: { tempKey: 'a' },
+          target: { tempKey: 'a' },
+          type: 'supports',
+          rationale: 'common prediction',
+          qualification: 'limited to this account',
+        },
       ],
     })
     const problems = data.problems as Array<{ code: string }>
@@ -311,7 +338,13 @@ describe('commit_entry_extraction', () => {
           personId: missingId,
         }),
       ],
-      lifeEventsToPropose: [{ title: `x ${tag}`, peopleIds: [missingId - 1] }],
+      lifeEventsToPropose: [
+        {
+          title: `x ${tag}`,
+          dateProvenance: { anchorPhrase: 'اتطردت' },
+          peopleIds: [missingId - 1],
+        },
+      ],
     })
     expect(data.unknownReferences).toEqual(
       expect.arrayContaining([
@@ -347,9 +380,17 @@ describe('commit_entry_extraction', () => {
       claimsToCreate: [newClaim('a')],
       mentionsToCreate: [mention({ tempKey: 'a' }, lines[0] ?? '')],
       connectionsToCreate: [
-        { source: { tempKey: 'a' }, target: { claimId: existing.id }, type: 'evolves-from' },
+        {
+          source: { tempKey: 'a' },
+          target: { claimId: existing.id },
+          type: 'evolves-from',
+          rationale: 'later change',
+          qualification: 'dates require verification',
+        },
       ],
-      lifeEventsToPropose: [{ title: `rolled back ${tag}` }],
+      lifeEventsToPropose: [
+        { title: `rolled back ${tag}`, dateProvenance: { anchorPhrase: 'اتطردت' } },
+      ],
     })
     expect(data.error).toBe('validation-failed')
     expect(voyage.requests).toHaveLength(1)
@@ -397,7 +438,13 @@ describe('commit_entry_extraction', () => {
           claimsToCreate: [newClaim('bad')],
           mentionsToCreate: [mention({ tempKey: 'bad' }, lines[0] ?? '')],
           connectionsToCreate: [
-            { source: { tempKey: 'bad' }, target: { claimId: existing.id }, type: 'evolves-from' },
+            {
+              source: { tempKey: 'bad' },
+              target: { claimId: existing.id },
+              type: 'evolves-from',
+              rationale: 'later change',
+              qualification: 'dates require verification',
+            },
           ],
         },
       },

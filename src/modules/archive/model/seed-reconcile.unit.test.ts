@@ -11,6 +11,8 @@ const candidate = (overrides: Partial<SeedCandidate> = {}) =>
     claimIds: [1, 2],
     connectionIds: [10],
     sourceIds: [],
+    supportingMentions: [1, 2],
+    counterevidenceMentions: [],
     anchorClaimId: 1,
     ...overrides,
   }) satisfies SeedCandidate
@@ -26,6 +28,8 @@ const seed = (overrides: Partial<ExistingSeed> = {}) =>
     claimIds: [1, 2],
     connectionIds: [10],
     sourceIds: [],
+    supportingMentions: [1, 2],
+    counterevidenceMentions: [],
     ...overrides,
   }) satisfies ExistingSeed
 
@@ -42,6 +46,8 @@ describe('reconcileSeeds', () => {
         claimIds: [1, 2],
         connectionIds: [10],
         sourceIds: [],
+        supportingMentions: [1, 2],
+        counterevidenceMentions: [],
         workingQuestion: 'statement 1',
       },
     ])
@@ -56,6 +62,8 @@ describe('reconcileSeeds', () => {
           claimIds: [2, 3],
           connectionIds: [11],
           sourceIds: [5],
+          supportingMentions: [2, 3],
+          counterevidenceMentions: [4],
         }),
       ],
       [seed({ claimIds: [1, 2, 3], connectionIds: [10] })],
@@ -70,6 +78,8 @@ describe('reconcileSeeds', () => {
         claimIds: [1, 2, 3],
         connectionIds: [10, 11],
         sourceIds: [5],
+        supportingMentions: [2, 3],
+        counterevidenceMentions: [4],
       },
     ])
   })

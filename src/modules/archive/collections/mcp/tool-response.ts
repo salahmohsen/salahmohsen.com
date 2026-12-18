@@ -29,7 +29,10 @@ const failureOf = (error: unknown, req: PayloadRequest) => {
       errors: error.data.errors.map(({ path, message }) => ({ path, message })),
     }
   }
-  req.payload.logger.error({ err: error, msg: 'archive MCP tool failed' })
+  req.payload.logger.error({
+    errorType: error instanceof Error ? error.name : 'unknown',
+    msg: 'archive MCP tool failed',
+  })
   return { error: 'internal-error' }
 }
 

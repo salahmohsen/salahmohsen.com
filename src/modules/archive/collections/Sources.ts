@@ -1,6 +1,6 @@
 import type { CollectionConfig, TextField } from 'payload'
 
-import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
+import { adminOnlyField, archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { languages, sourceTypes } from '../model/archive-options'
 import { lockEntryLinks, unlinkFromEntries } from './entry-links'
@@ -20,24 +20,18 @@ const providerId = (name: string, pattern = /^[1-9]\d*$/) =>
 
 export const Sources = {
   slug: 'sources',
-  access: archiveCreateForAgents,
+  access: archiveReadOnlyForAgents,
   admin: {
     group: 'Brain',
     useAsTitle: 'title',
     defaultColumns: ['title', 'type', 'creator', 'status', 'needsReview'],
   },
   llmInstructions:
-    'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Agents can find, count and create sources; check for an existing title or alias before creating one.',
+    'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Read only. A reference to a work does not establish agreement with its author.',
   hooks: {
     afterDelete: [unlinkFromEntries('sources')],
     beforeOperation: [lockEntryLinks],
-    beforeChange: [
-      keepEpisodeTargets,
-      ({ data, operation, req }) =>
-        operation === 'create' && req.user?.collection === 'agents'
-          ? { ...data, needsReview: true }
-          : data,
-    ],
+    beforeChange: [keepEpisodeTargets],
   },
   versions: false,
   fields: [

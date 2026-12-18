@@ -11,6 +11,9 @@ export type GraphEdge = {
 }
 
 export type GraphMention = {
+  id: number
+  excerpt: string
+  stance: string | null
   claimId: number
   entryId: number
   voiceType: 'self' | 'source'
@@ -27,6 +30,8 @@ export type SeedCandidate = {
   claimIds: number[]
   connectionIds: number[]
   sourceIds: number[]
+  supportingMentions: number[]
+  counterevidenceMentions: number[]
   anchorClaimId: number
 }
 
@@ -109,8 +114,31 @@ const detectClusters = (edges: GraphEdge[], claimIds: number[]) => {
   ]
 }
 
-const candidateOf = (cluster: Cluster, mentionsByClaim: ReadonlyMap<number, GraphMention[]>) => {
-  const mentions = cluster.claimIds.flatMap((id) => mentionsByClaim.get(id) ?? [])
+const independent = (mentions: GraphMention[]) => {
+  const passages = new Set<string>()
+  const sources = new Set<number>()
+  return mentions
+    .toSorted((a, b) => a.effectiveAt - b.effectiveAt || a.id - b.id)
+    .filter((m) => {
+      const text = m.excerpt.normalize('NFC').trim().replace(/\s+/gu, ' ')
+      if (passages.has(text)) return false
+      if (m.voiceType === 'source') {
+        if (m.sourceId === null || sources.has(m.sourceId)) return false
+        sources.add(m.sourceId)
+      }
+      passages.add(text)
+      return true
+    })
+}
+
+const candidateOf = (
+  cluster: Cluster,
+  mentionsByClaim: ReadonlyMap<number, GraphMention[]>,
+  exceptions: GraphMention[],
+) => {
+  const claims = new Set(cluster.claimIds)
+  const mentions = independent(cluster.claimIds.flatMap((id) => mentionsByClaim.get(id) ?? []))
+  if (new Set(mentions.map((m) => m.claimId)).size !== cluster.claimIds.length) return undefined
   const entries = new Set(mentions.map(({ entryId }) => entryId))
   const dates = mentions.map(({ effectiveAt }) => effectiveAt)
   const first = Math.min(...dates)
@@ -129,7 +157,7 @@ const candidateOf = (cluster: Cluster, mentionsByClaim: ReadonlyMap<number, Grap
   const anchor = cluster.claimIds
     .map((id) => ({
       id,
-      entries: new Set((mentionsByClaim.get(id) ?? []).map((m) => m.entryId)).size,
+      entries: new Set(mentions.filter((m) => m.claimId === id).map((m) => m.entryId)).size,
     }))
     .toSorted((a, b) => b.entries - a.entries || a.id - b.id)[0]
   if (!anchor) return undefined
@@ -146,6 +174,10 @@ const candidateOf = (cluster: Cluster, mentionsByClaim: ReadonlyMap<number, Grap
     claimIds: cluster.claimIds,
     connectionIds: ascending(cluster.edges.map(({ id }) => id)),
     sourceIds,
+    supportingMentions: ascending(mentions.map((m) => m.id)),
+    counterevidenceMentions: ascending(
+      exceptions.filter((m) => claims.has(m.claimId)).map((m) => m.id),
+    ),
     anchorClaimId: anchor.id,
   } satisfies SeedCandidate
 }
@@ -153,19 +185,31 @@ const candidateOf = (cluster: Cluster, mentionsByClaim: ReadonlyMap<number, Grap
 /** Seed candidates in the graph of self and source mentions, best first; `external-person` voices and dismissed edges never count. */
 export const detectSeedCandidates = ({ edges, mentions }: SeedGraph) => {
   const mentionsByClaim = new Map<number, GraphMention[]>()
+  const exceptions = mentions.filter((m) => m.stance === 'reject')
   for (const mention of mentions) {
+    if (mention.stance === 'reject' || mention.stance === 'hunch') continue
     const group = mentionsByClaim.get(mention.claimId) ?? []
     group.push(mention)
     mentionsByClaim.set(mention.claimId, group)
   }
-  const live = edges.filter(
-    ({ status, sourceClaimId, targetClaimId }) =>
-      status !== 'dismissed' &&
-      mentionsByClaim.has(sourceClaimId) &&
-      mentionsByClaim.has(targetClaimId),
-  )
+  const live = edges.filter(({ status, sourceClaimId, targetClaimId, type }) => {
+    const source = mentionsByClaim.get(sourceClaimId)
+    const target = mentionsByClaim.get(targetClaimId)
+    if (status === 'dismissed' || !source || !target) return false
+    if (type !== 'evolves-from') return true
+    return source.some(
+      (later) =>
+        later.voiceType === 'self' &&
+        target.some(
+          (earlier) =>
+            earlier.voiceType === 'self' &&
+            earlier.entryId !== later.entryId &&
+            earlier.effectiveAt < later.effectiveAt,
+        ),
+    )
+  })
   return detectClusters(live, ascending(mentionsByClaim.keys()))
-    .flatMap((cluster) => candidateOf(cluster, mentionsByClaim) ?? [])
+    .flatMap((cluster) => candidateOf(cluster, mentionsByClaim, exceptions) ?? [])
     .toSorted(
       (a, b) =>
         b.score - a.score ||

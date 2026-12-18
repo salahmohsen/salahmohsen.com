@@ -4,8 +4,9 @@ import { z } from 'zod'
 
 import { reconcileSeeds, type ExistingSeed, type SeedPlan } from '../../model/seed-reconcile'
 import { detectSeedCandidates, type GraphEdge, type GraphMention } from '../../model/seed-scoring'
-import { groupByClaim, liveMentions } from './claim-candidates'
+import { inScope, liveMentions } from './claim-candidates'
 import { inOrder, inTransaction, isoUtc, txRows } from './db'
+import { digest, provenance } from './engine'
 import { archiveTool } from './tool-response'
 
 const seedScoringLockKey = 4715263118
@@ -13,7 +14,10 @@ const seedScoringLockKey = 4715263118
 const input = z.strictObject({ limit: z.number().int().min(1).max(20).default(5) })
 
 const voicedMentions = sql`FROM mentions m JOIN entries e ON e.id = m.entry_id
-  WHERE e.deleted_at IS NULL AND m.voice_type IN ('self', 'source')`
+  WHERE ${inScope({})} AND m.voice_type IN ('self','source') AND e.kind<>'dream'
+    AND strpos(e.body_text,m.verbatim_excerpt)>0 AND length(trim(m.verbatim_excerpt))>0
+    AND coalesce(m.occurred_at,e.occurred_at,e.written_at) IS NOT NULL
+    AND (m.voice_type='self' OR m.source_id IS NOT NULL)`
 
 type EdgeRow = {
   id: number
@@ -24,6 +28,9 @@ type EdgeRow = {
 }
 
 type MentionRow = {
+  id: number
+  verbatim_excerpt: string
+  stance: string | null
   claim_id: number
   entry_id: number
   voice_type: GraphMention['voiceType']
@@ -32,19 +39,19 @@ type MentionRow = {
 }
 
 const loadGraph = async (req: PayloadRequest) => {
-  const [edges, mentions, claims, sources] = await inOrder([
+  const [mentions, edges, claims, sources] = await inOrder([
+    () =>
+      txRows<MentionRow>(
+        req,
+        sql`SELECT m.id,m.verbatim_excerpt,m.stance,m.claim_id, m.entry_id, m.voice_type, m.source_id,
+          ${isoUtc(sql`coalesce(m.occurred_at, e.occurred_at, e.written_at)`)} AS effective_at
+          ${voicedMentions} ORDER BY m.id FOR SHARE OF m,e`,
+      ),
     () =>
       txRows<EdgeRow>(
         req,
         sql`SELECT id, type, status, source_claim_id, target_claim_id FROM connections
-          WHERE status IS DISTINCT FROM 'dismissed' FOR SHARE`,
-      ),
-    () =>
-      txRows<MentionRow>(
-        req,
-        sql`SELECT m.claim_id, m.entry_id, m.voice_type, m.source_id,
-          ${isoUtc(sql`coalesce(m.occurred_at, e.occurred_at, e.written_at, m.created_at)`)} AS effective_at
-          ${voicedMentions}`,
+          WHERE status IS DISTINCT FROM 'dismissed' ORDER BY id FOR SHARE`,
       ),
     () =>
       txRows<{ id: number; statement: string }>(
@@ -75,6 +82,9 @@ const loadGraph = async (req: PayloadRequest) => {
     mentions: mentions.rows
       .filter((row) => liveClaims.has(row.claim_id))
       .map((row) => ({
+        id: row.id,
+        excerpt: row.verbatim_excerpt,
+        stance: row.stance,
         claimId: row.claim_id,
         entryId: row.entry_id,
         voiceType: row.voice_type,
@@ -89,6 +99,20 @@ const idsOf = (values: ReadonlyArray<number | { id: number }> | null | undefined
 
 const instant = (ms: number) => new Date(ms).toISOString()
 
+type Links = Pick<
+  ExistingSeed,
+  'claimIds' | 'connectionIds' | 'sourceIds' | 'supportingMentions' | 'counterevidenceMentions'
+>
+
+const fingerprint = (links: Links) =>
+  digest([
+    links.claimIds,
+    links.connectionIds,
+    links.sourceIds,
+    links.supportingMentions,
+    links.counterevidenceMentions,
+  ])
+
 const loadExistingSeeds = async (req: PayloadRequest) => {
   const { docs } = await req.payload.find({
     collection: 'creative-seeds',
@@ -98,37 +122,64 @@ const loadExistingSeeds = async (req: PayloadRequest) => {
     overrideAccess: true,
     req,
   })
-  return docs.map((doc) => ({
-    id: doc.id,
-    seedType: doc.seedType,
-    status: doc.status ?? 'unknown',
-    trashed: Boolean(doc.deletedAt),
-    score: doc.score ?? null,
-    lastActivityAt: doc.lastActivityAt ? Date.parse(doc.lastActivityAt) : null,
-    claimIds: idsOf(doc.claims),
-    connectionIds: idsOf(doc.connections),
-    sourceIds: idsOf(doc.sources),
-  })) satisfies ExistingSeed[]
+  return docs.map((doc) => {
+    const links = {
+      claimIds: idsOf(doc.claims),
+      connectionIds: idsOf(doc.connections),
+      sourceIds: idsOf(doc.sources),
+      supportingMentions: idsOf(doc.supportingMentions),
+      counterevidenceMentions: idsOf(doc.counterevidenceMentions),
+    }
+    return {
+      ...links,
+      id: doc.id,
+      seedType: doc.seedType,
+      status:
+        doc.engine?.inputFingerprint === fingerprint(links) ? (doc.status ?? 'unknown') : 'curated',
+      key: doc.engine?.idempotencyKey,
+      trashed: Boolean(doc.deletedAt),
+      score: doc.score ?? null,
+      lastActivityAt: doc.lastActivityAt ? Date.parse(doc.lastActivityAt) : null,
+    }
+  }) satisfies (ExistingSeed & { key?: string | null })[]
 }
 
-const applyPlan = async (req: PayloadRequest, plan: SeedPlan) => {
+const seedFields = (seed: SeedPlan['updates'][number] | SeedPlan['creates'][number]) => ({
+  score: seed.score,
+  lastActivityAt: instant(seed.lastActivityAt),
+  claims: seed.claimIds,
+  connections: seed.connectionIds,
+  sources: seed.sourceIds,
+  supportingMentions: seed.supportingMentions,
+  counterevidenceMentions: seed.counterevidenceMentions,
+})
+
+const applyPlan = async (
+  req: PayloadRequest,
+  plan: SeedPlan,
+  existing: Awaited<ReturnType<typeof loadExistingSeeds>>,
+) => {
   const own = { collection: 'creative-seeds', overrideAccess: true, req, depth: 0 } as const
+  const keys = new Set(existing.map((s) => s.key))
   const createdSeedIds = await inOrder(
-    plan.creates.map((seed) => async () => {
-      const { id } = await req.payload.create({
-        ...own,
-        data: {
-          status: 'incubating',
-          seedType: seed.seedType,
-          score: seed.score,
-          lastActivityAt: instant(seed.lastActivityAt),
-          workingQuestion: seed.workingQuestion,
-          claims: seed.claimIds,
-          connections: seed.connectionIds,
-          sources: seed.sourceIds,
+    plan.creates.flatMap((seed) => {
+      const engine = provenance('deterministic', fingerprint(seed), [seed.seedType, seed.claimIds])
+      if (keys.has(engine.idempotencyKey)) return []
+      return [
+        async () => {
+          const { id } = await req.payload.create({
+            ...own,
+            data: {
+              ...seedFields(seed),
+              engine,
+              status: 'incubating',
+              seedType: seed.seedType,
+              workingQuestion: seed.workingQuestion,
+            },
+          })
+          return id
         },
-      })
-      return id
+      ]
     }),
   )
   await inOrder(
@@ -138,11 +189,8 @@ const applyPlan = async (req: PayloadRequest, plan: SeedPlan) => {
           ...own,
           id: update.id,
           data: {
-            score: update.score,
-            lastActivityAt: instant(update.lastActivityAt),
-            claims: update.claimIds,
-            connections: update.connectionIds,
-            sources: update.sourceIds,
+            ...seedFields(update),
+            engine: { inputFingerprint: fingerprint(update), generatedAt: instant(Date.now()) },
           },
         }),
     ),
@@ -169,11 +217,11 @@ const topSeeds = async (req: PayloadRequest, limit: number) => {
 }
 
 const evidenceFor = (
-  claimIds: readonly number[],
-  mentionsByClaim: ReadonlyMap<number, Awaited<ReturnType<typeof liveMentions>>>,
+  mentionIds: readonly number[],
+  mentions: ReadonlyMap<number, Awaited<ReturnType<typeof liveMentions>>[number]>,
 ) =>
-  claimIds
-    .flatMap((claimId) => mentionsByClaim.get(claimId) ?? [])
+  mentionIds
+    .flatMap((id) => mentions.get(id) ?? [])
     .toSorted(
       (a, b) =>
         (b.occurred_at ? Date.parse(b.occurred_at) : -Infinity) -
@@ -192,7 +240,7 @@ const evidenceFor = (
 export const scoreCreativeSeeds = archiveTool(
   {
     description:
-      'Detects convergence, tension, arc and recurrence seeds in the claim graph and files them as incubating creative seeds. Scoring is deterministic and uses only self and source voices; people contribute nothing. Existing incubating seeds only get a refreshed score, last activity and extra links; curated, non-incubating and trashed seeds are never changed. Returns the top incubating seeds with their latest live evidence. New seeds carry the anchor claim’s statement as a placeholder working question, which `propose_seed_questions` and a human can improve.',
+      'Writes across the full archive only on explicit invitation. Detects convergence, tension, arc and recurrence seeds in the claim graph and files them as incubating creative seeds. Scoring is deterministic and uses only self and source voices; people contribute nothing. Existing incubating seeds only get a refreshed score, last activity and extra links; curated, non-incubating and trashed seeds are never changed. Returns the top incubating seeds with their latest live evidence. New seeds carry the anchor claim’s statement as a placeholder working question, which `propose_seed_questions` and a human can improve.',
     input,
     annotations: { title: 'Score creative seeds', idempotentHint: true, destructiveHint: false },
   },
@@ -200,19 +248,19 @@ export const scoreCreativeSeeds = archiveTool(
     const run = await inTransaction(req, async () => {
       await txRows(req, sql`SELECT pg_advisory_xact_lock(${seedScoringLockKey}::bigint)`)
       await txRows(req, sql`SELECT id FROM creative_seeds FOR NO KEY UPDATE`)
-      const graph = await loadGraph(req)
+      const [graph, existing] = await inOrder([() => loadGraph(req), () => loadExistingSeeds(req)])
       const plan = reconcileSeeds(
         detectSeedCandidates(graph),
-        await loadExistingSeeds(req),
+        existing,
         (claimId) => graph.statements.get(claimId) ?? '',
       )
-      return { ...(await applyPlan(req, plan)), plan, seeds: await topSeeds(req, limit) }
+      return { ...(await applyPlan(req, plan, existing)), plan, seeds: await topSeeds(req, limit) }
     })
     const mentions = await liveMentions(
       req,
       run.seeds.flatMap((seed) => idsOf(seed.claims)),
     )
-    const mentionsByClaim = groupByClaim(mentions)
+    const byId = new Map(mentions.map((m) => [m.id, m]))
     return {
       createdSeedIds: run.createdSeedIds,
       refreshedSeedIds: run.refreshedSeedIds,
@@ -228,7 +276,8 @@ export const scoreCreativeSeeds = archiveTool(
         claimIds: idsOf(seed.claims),
         connectionIds: idsOf(seed.connections),
         sourceIds: idsOf(seed.sources),
-        evidence: evidenceFor(idsOf(seed.claims), mentionsByClaim),
+        evidence: evidenceFor(idsOf(seed.supportingMentions), byId),
+        counterevidence: evidenceFor(idsOf(seed.counterevidenceMentions), byId),
       })),
     }
   },

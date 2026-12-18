@@ -129,6 +129,16 @@ describe('retrieve_claim_candidates', () => {
     expect(ids).not.toContain(onlyExcluded)
     const claim = data.claims.find(({ id }) => id === shared)
     expect(claim?.mentions.map(({ entryId }) => entryId)).toEqual([other.id])
+    expect(claim).toMatchObject({ statement: null, englishPivot: null })
+    const scoped = await retrieve({
+      entryIds: [other.id],
+      oppositeQueryText: 'opposite',
+      arabicQuery: 'only excluded shared',
+    })
+    expect(scoped.data.claims.map((row) => row.id)).toEqual([shared])
+    for (const idsInLane of Object.values(scoped.data.lanes)) {
+      expect(idsInLane).not.toContain(onlyExcluded)
+    }
   })
 
   it('runs the polarity lane only with oppositeQueryText, in one query request', async () => {

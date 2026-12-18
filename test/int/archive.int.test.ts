@@ -441,40 +441,35 @@ describe('archive', () => {
       return doc
     }
 
-    it('keeps an agent life event proposed and ignores its duplicate link', async () => {
+    it('restricts life events and duplicate links to owners', async () => {
       const original = await make('life-events', { title: `original ${tag}` })
       const data = { title: `event ${tag}`, status: 'confirmed', possibleDuplicateOf: original.id }
 
-      const byAgent = await create('life-events', data, asAgent)
+      await expect(create('life-events', data, asAgent)).rejects.toMatchObject({ status: 403 })
       const byUser = await create('life-events', data, asUser)
 
-      expect(byAgent.status).toBe('proposed')
-      expect(byAgent.possibleDuplicateOf ?? null).toBeNull()
       expect(byUser.status).toBe('confirmed')
       expect(byUser.possibleDuplicateOf).toBe(original.id)
     })
 
-    it('keeps an agent person proposed and ignores its merge target', async () => {
+    it('restricts people and merges to owners', async () => {
       const target = await make('people', { name: `target ${tag}` })
       const data = { name: `person ${tag}`, reviewStatus: 'verified', mergedInto: target.id }
 
-      const byAgent = await create('people', data, asAgent)
+      await expect(create('people', data, asAgent)).rejects.toMatchObject({ status: 403 })
       const byUser = await create('people', data, asUser)
 
-      expect(byAgent.reviewStatus).toBe('proposed')
-      expect(byAgent.mergedInto ?? null).toBeNull()
       expect(byUser.reviewStatus).toBe('verified')
       expect(byUser.mergedInto).toBe(target.id)
     })
 
-    it('flags every agent source for review and leaves user sources as written', async () => {
+    it('restricts sources and review flags to owners', async () => {
       const data = { title: `source ${tag}`, type: 'book', needsReview: false }
 
-      const byAgent = await create('sources', data, asAgent)
+      await expect(create('sources', data, asAgent)).rejects.toMatchObject({ status: 403 })
       const byUser = await create('sources', data, asUser)
       const flagged = await create('sources', { ...data, needsReview: true }, asUser)
 
-      expect(byAgent.needsReview).toBe(true)
       expect(byUser.needsReview).toBe(false)
       expect(flagged.needsReview).toBe(true)
     })
@@ -490,19 +485,14 @@ describe('archive', () => {
         translations: [{ language: 'en', title: tag }],
         provenance: [{ provider: 'manual' }],
       }
-      const proposed = await create('sources', data, asAgent)
-      const stored = await payload.findByID({
-        collection: 'sources',
-        id: proposed.id,
-        user: asUser,
-        overrideAccess: false,
-      })
-      expect(stored.identifiers?.googleBooksId ?? null).toBeNull()
-      expect(stored.edition?.publisher ?? null).toBeNull()
-      expect(stored.originalTitle ?? null).toBeNull()
-      expect(stored.originalLanguage ?? null).toBeNull()
-      expect(stored.translations ?? []).toEqual([])
-      expect(stored.provenance ?? []).toEqual([])
+      await expect(create('sources', data, asAgent)).rejects.toMatchObject({ status: 403 })
+      expect(
+        await payload.count({
+          collection: 'sources',
+          where: { 'identifiers.googleBooksId': { equals: tag } },
+          overrideAccess: true,
+        }),
+      ).toMatchObject({ totalDocs: 0 })
       expect(await create('sources', data, asUser)).toMatchObject(data)
     })
 

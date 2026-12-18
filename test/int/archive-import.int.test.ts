@@ -567,13 +567,22 @@ describe('archive importers', () => {
     expect('body' in seen).toBe(false)
     expect('importRef' in (seen.processing ?? {})).toBe(false)
 
-    const event = await payload.create({
+    await expect(
+      payload.create({
+        collection: 'life-events',
+        data: { title: `agent event ${tag}`, importRef: `agent:${tag}`, status: 'confirmed' },
+        ...asAgent,
+      }),
+    ).rejects.toMatchObject({ status: 403 })
+    const {
+      docs: [event],
+    } = await payload.find({
       collection: 'life-events',
-      data: { title: `agent event ${tag}`, importRef: `agent:${tag}`, status: 'confirmed' },
-      ...asAgent,
+      where: { importRef: { equals: eventRef } },
+      overrideAccess: true,
     })
-    expect(event.importRef ?? null).toBeNull()
-    expect(event.status).toBe('proposed')
+    if (!event) throw new Error('Missing imported event')
+    expect(event.importRef).toBe(eventRef)
     const found = await payload.findByID({ collection: 'life-events', id: event.id, ...asAgent })
     expect('importRef' in found).toBe(false)
   })
