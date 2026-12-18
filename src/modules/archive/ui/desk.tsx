@@ -63,22 +63,27 @@ const terms: Record<string, string> = {
   'denied-or-expired': 'مرفوض أو منتهي',
 }
 
+function dateOptions(precision?: string | null) {
+  return {
+    year: 'numeric',
+    month: precision === 'year' ? undefined : 'short',
+    day: precision === 'month' || precision === 'year' ? undefined : 'numeric',
+    timeZone: 'UTC',
+  } satisfies Intl.DateTimeFormatOptions
+}
+
 export const useCopy = () => {
   const ar = useLocale()?.code === 'ar'
   const locale = ar ? 'ar-EG' : 'en'
+  const t = (en: string, arabic: string) => (ar ? arabic : en)
   return {
     ar,
     term: (key: string) => (ar ? (terms[key] ?? key) : key),
-    t: (en: string, arabic: string) => (ar ? arabic : en),
+    t,
     n: (value: number) => value.toLocaleString(locale),
     day: (value?: string | null, precision?: string | null) => {
-      if (!value || precision === 'undated') return ar ? 'بلا تاريخ' : 'Undated'
-      const date = new Date(value).toLocaleDateString(locale, {
-        year: 'numeric',
-        month: precision === 'year' ? undefined : 'short',
-        day: precision === 'month' || precision === 'year' ? undefined : 'numeric',
-        timeZone: 'UTC',
-      })
+      if (!value || precision === 'undated') return t('Undated', 'بلا تاريخ')
+      const date = new Date(value).toLocaleDateString(locale, dateOptions(precision))
       return precision === 'circa' ? '≈ ' + date : date
     },
   }
@@ -133,17 +138,45 @@ type ListProps<C extends CollectionSlug> = {
   children: (doc: DataFromCollectionSlug<C>) => ReactNode
 }
 
-export function Records<C extends CollectionSlug>({
-  collection,
+function Pagination({
+  page,
+  totalPages,
+  onPage,
+}: {
+  page: number
+  totalPages: number
+  onPage: (page: number) => void
+}) {
+  const { t, n } = useCopy()
+  if (totalPages <= 1) return null
+  return (
+    <div className="archive-row">
+      <Button type="button" variant="ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+        {t('Previous', 'السابق')}
+      </Button>
+      <span>
+        {n(page)} / {n(totalPages)}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={page >= totalPages}
+        onClick={() => onPage(page + 1)}
+      >
+        {t('Next', 'التالي')}
+      </Button>
+    </div>
+  )
+}
+
+function recordParams<C extends CollectionSlug>({
   where,
   sort,
   fields,
   populate,
-  children,
   limit = 5,
 }: ListProps<C>) {
-  const { t, n } = useCopy()
-  const params = {
+  return {
     limit,
     sort,
     where,
@@ -152,6 +185,12 @@ export function Records<C extends CollectionSlug>({
     populate,
     select: Object.fromEntries(fields.map((key) => [key, true])),
   }
+}
+
+export function Records<C extends CollectionSlug>(props: ListProps<C>) {
+  const { collection, children } = props
+  const { t } = useCopy()
+  const params = recordParams(props)
   const [{ data, isError, isLoading }, { setParams }] = usePayloadAPI('/api/' + collection, {
     initialParams: params,
   })
@@ -169,29 +208,11 @@ export function Records<C extends CollectionSlug>({
           {children(doc)}
         </div>
       ))}
-      {totalPages > 1 && (
-        <div className="archive-row">
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page <= 1}
-            onClick={() => setParams({ ...params, page: page - 1 })}
-          >
-            {t('Previous', 'السابق')}
-          </Button>
-          <span>
-            {n(page)} / {n(totalPages)}
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page >= totalPages}
-            onClick={() => setParams({ ...params, page: page + 1 })}
-          >
-            {t('Next', 'التالي')}
-          </Button>
-        </div>
-      )}
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        onPage={(page) => setParams({ ...params, page })}
+      />
     </div>
   )
 }

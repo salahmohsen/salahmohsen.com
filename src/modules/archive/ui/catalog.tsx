@@ -17,16 +17,69 @@ type Match = Omit<Local, 'id' | 'provenance' | 'identifiers'> & {
 }
 type Target = 'new' | number | undefined
 
+type MatchResult = { report: ProviderReport; target: Target; applied: boolean }
+
+function MatchActions({
+  local,
+  select,
+  result,
+}: {
+  local: Local[]
+  select: (target: Target, apply?: boolean) => void
+  result?: MatchResult
+}) {
+  const { t, n } = useCopy()
+  return (
+    <>
+      <div className="archive-row">
+        <Button type="button" variant="secondary" onClick={() => select(undefined)}>
+          {t('Preview match', 'عاين المطابقة')}
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => select('new')}>
+          {t('Preview separate edition', 'عاين نسخة مستقلة')}
+        </Button>
+      </div>
+      {local.length > 0 && (
+        <details>
+          <summary>{t('Attach to a verified work', 'اربط بعمل مؤكد')}</summary>
+          {local.map((work) => (
+            <div key={work.id}>
+              <bdi>
+                {work.title} · {edition(work)}
+              </bdi>{' '}
+              <Button type="button" variant="ghost" onClick={() => select(work.id)}>
+                {t('Preview', 'عاين')} #{n(work.id)}
+              </Button>
+            </div>
+          ))}
+        </details>
+      )}
+      {result && (
+        <>
+          <Report report={result.report} />
+          {!result.report.review.length && (
+            <Button
+              type="button"
+              onClick={() => select(result.target ?? result.report.sourceIds[0] ?? 'new', true)}
+            >
+              {t('Save metadata only', 'احفظ البيانات فقط')}
+            </Button>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
 type SelectionProps = { item: Match; type: Query['type']; local: Local[]; choose: Choose }
 function Selection({ item, type, local, choose }: SelectionProps) {
-  const { t, n } = useCopy()
   const operation = useOperation()
-  const [result, set] = useState<{ report: ProviderReport; target: Target; applied: boolean }>()
-  const id =
-    item.identifiers.googleBooksId ?? item.identifiers.tmdbMovieId ?? item.identifiers.tmdbShowId
+  const [result, set] = useState<MatchResult>()
   const select = (target: Target, apply = false) =>
     operation.run(async () => {
       set(undefined)
+      const { googleBooksId, tmdbMovieId, tmdbShowId } = item.identifiers
+      const id = googleBooksId ?? tmdbMovieId ?? tmdbShowId
       const report = await provider<ProviderReport>({
         action: 'select',
         type,
@@ -48,89 +101,48 @@ function Selection({ item, type, local, choose }: SelectionProps) {
       {saved ? (
         <WorkRow work={{ ...item, id: saved, type }} choose={choose} />
       ) : (
-        <>
-          <div className="archive-row">
-            <Button type="button" variant="secondary" onClick={() => select(undefined)}>
-              {t('Preview match', 'عاين المطابقة')}
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => select('new')}>
-              {t('Preview separate edition', 'عاين نسخة مستقلة')}
-            </Button>
-          </div>
-          {local.length > 0 && (
-            <details>
-              <summary>{t('Attach to a verified work', 'اربط بعمل مؤكد')}</summary>
-              {local.map((work) => (
-                <div key={work.id}>
-                  <bdi>
-                    {work.title} · {edition(work)}
-                  </bdi>{' '}
-                  <Button type="button" variant="ghost" onClick={() => select(work.id)}>
-                    {t('Preview', 'عاين')} #{n(work.id)}
-                  </Button>
-                </div>
-              ))}
-            </details>
-          )}
-          {result && (
-            <>
-              <Report report={result.report} />
-              {!result.report.review.length && (
-                <Button
-                  type="button"
-                  onClick={() => select(result.target ?? result.report.sourceIds[0] ?? 'new', true)}
-                >
-                  {t('Save metadata only', 'احفظ البيانات فقط')}
-                </Button>
-              )}
-            </>
-          )}
-        </>
+        <MatchActions local={local} select={select} result={result} />
       )}
       <Feedback {...operation} />
     </fieldset>
   )
 }
 
-function External({
-  query,
-  local,
-  choose,
-  image,
-}: {
-  query: Query
-  local: Local[]
-  choose: Choose
-  image: string
-}) {
+type SearchProps = { books: boolean; image: string; pending: boolean; search: () => void }
+
+function ProviderSearch({ books, image, pending, search }: SearchProps) {
   const { t } = useCopy()
-  const operation = useOperation()
-  const [items, set] = useState<Match[]>()
-  const books = query.type === 'book'
   const [logo, setLogo] = useState<'loading' | 'failed' | 'ready'>('loading')
-  const search = () =>
-    operation.run(async () => {
-      set(undefined)
-      const { results } = await provider<{ results: Match[] }>({ ...query, action: 'external' })
-      set(results)
-    })
+  const brand = books
+    ? { label: 'Search Books', alt: 'Powered by Google', width: undefined, credits: null }
+    : {
+        label: t('Search TMDB', 'ابحث في TMDB'),
+        alt: 'TMDB',
+        width: 96,
+        credits: (
+          <div>
+            <h3>{t('Credits', 'المصدر')}</h3>
+            <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+          </div>
+        ),
+      }
   return (
-    <section className="archive-stack">
+    <>
       <div className="archive-row">
         <Button
           type="button"
           variant="secondary"
-          disabled={operation.pending || logo !== 'ready'}
+          disabled={pending || logo !== 'ready'}
           onClick={search}
         >
-          {books ? 'Search Books' : t('Search TMDB', 'ابحث في TMDB')}
+          {brand.label}
         </Button>
         <img
           onLoad={() => setLogo('ready')}
           onError={() => setLogo('failed')}
           src={image}
-          width={books ? undefined : 96}
-          alt={books ? 'Powered by Google' : 'TMDB'}
+          width={brand.width}
+          alt={brand.alt}
           referrerPolicy="no-referrer"
         />
       </div>
@@ -142,12 +154,27 @@ function External({
           )}
         </p>
       )}
-      {!books && (
-        <div>
-          <h3>{t('Credits', 'المصدر')}</h3>
-          <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
-        </div>
-      )}
+      {brand.credits}
+    </>
+  )
+}
+
+type ResultsProps = { query: Query; local: Local[]; choose: Choose }
+
+function External({ query, local, choose, image }: ResultsProps & { image: string }) {
+  const { t } = useCopy()
+  const operation = useOperation()
+  const [items, set] = useState<Match[]>()
+  const books = query.type === 'book'
+  const search = () =>
+    operation.run(async () => {
+      set(undefined)
+      const { results } = await provider<{ results: Match[] }>({ ...query, action: 'external' })
+      set(results)
+    })
+  return (
+    <section className="archive-stack">
+      <ProviderSearch books={books} image={image} pending={operation.pending} search={search} />
       <Feedback {...operation} />
       {items && (
         <div>
@@ -164,7 +191,7 @@ function External({
   )
 }
 
-function Results({ query, local, choose }: { query: Query; local: Local[]; choose: Choose }) {
+function Results({ query, local, choose }: ResultsProps) {
   const { t } = useCopy()
   const [external, show] = useState<string>()
   const operation = useOperation()

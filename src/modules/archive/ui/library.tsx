@@ -7,16 +7,20 @@ import type { Choose } from './capture'
 import { Records, useCopy } from './desk'
 import { Catalog } from './catalog'
 import { Encounters, WorkRow } from './work'
+
+function writingRange(date: string) {
+  if (!date) return undefined
+  const start = new Date(date)
+  return {
+    greater_than_equal: start.toISOString(),
+    less_than: new Date(start.getTime() + 86400000).toISOString(),
+  }
+}
+
 function Writing({ diary }: { diary: boolean }) {
   const { day, t, term } = useCopy()
   const [date, setDate] = useState('')
-  const start = date ? new Date(date) : undefined
-  const range = start
-    ? {
-        greater_than_equal: start.toISOString(),
-        less_than: new Date(start.getTime() + 86400000).toISOString(),
-      }
-    : undefined
+  const range = writingRange(date)
   return (
     <section className="archive-stack">
       <Input

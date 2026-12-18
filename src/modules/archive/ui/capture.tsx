@@ -15,6 +15,13 @@ export type Target = { title: string } & (
 )
 export type Choose = (target: Target | null) => void
 
+const captureTarget = (data: FormData, target: Target | null) => {
+  if (!target) return { action: 'write', kind: data.get('kind') }
+  return target.action === 'reflect'
+    ? { action: target.action, encounter: target.encounter }
+    : { action: target.action, source: target.source }
+}
+
 const request = (form: HTMLFormElement, target: Target | null) => {
   const data = new FormData(form)
   const body = String(data.get('body'))
@@ -22,13 +29,7 @@ const request = (form: HTMLFormElement, target: Target | null) => {
   const writing = body.trim()
     ? { body, title: data.get('title'), language: data.get('language') }
     : undefined
-  const link =
-    target?.action === 'reflect' ? { encounter: target.encounter } : { source: target?.source }
-  return captureRequest.parse(
-    target
-      ? { action: target.action, ...link, date, writing }
-      : { action: 'write', kind: data.get('kind'), date, writing },
-  )
+  return captureRequest.parse({ ...captureTarget(data, target), date, writing })
 }
 
 function WritingOptions({ linked }: { linked: boolean }) {
@@ -91,6 +92,57 @@ function Saved({ receipt }: { receipt: Receipt }) {
   )
 }
 
+function CaptureFields({
+  log,
+  linked,
+  pending,
+}: {
+  log: boolean
+  linked: boolean
+  pending: boolean
+}) {
+  const { t } = useCopy()
+  return (
+    <>
+      <Textarea
+        name="body"
+        dir="auto"
+        required={!log}
+        label={log ? t('Reflection (optional)', 'تأمل (اختياري)') : t('Write', 'اكتب')}
+      />
+      <details>
+        <summary>{t('Title, kind, date and language', 'العنوان والنوع والتاريخ واللغة')}</summary>
+        <WritingOptions linked={linked} />
+      </details>
+      <div className="archive-row">
+        <Button type="submit" loading={pending}>
+          {log ? t('Log encounter', 'سجّل اللقاء') : t('Save writing', 'احفظ النص')}
+        </Button>
+        <a href={recordUrl('entries', 'create')}>
+          {t('Rich editor or correspondence', 'المحرر الكامل أو المراسلات')}
+        </a>
+      </div>
+      <small>
+        {log
+          ? t(
+              'Each log adds one private encounter. Only a reflection adds an entry.',
+              'كل تسجيل يضيف لقاءً خاصًا. التأمل وحده يضيف نصًا.',
+            )
+          : t(
+              'Saves one entry. No new activity or analysis.',
+              'يحفظ نصًا واحدًا بلا نشاط جديد أو تحليل.',
+            )}
+      </small>
+      <small>
+        {t(
+          'Archive agents can read entries and works. Drafts stay here until you leave.',
+          'يمكن لوكلاء الأرشيف قراءة النصوص والأعمال. تفقد المسودة عند المغادرة.',
+        )}
+      </small>
+    </>
+  )
+}
+
 type CaptureProps = { target: Target | null; choose: Choose; refresh: () => void }
 export function CaptureForm({ target, choose, refresh }: CaptureProps) {
   const { t } = useCopy()
@@ -126,41 +178,7 @@ export function CaptureForm({ target, choose, refresh }: CaptureProps) {
             </Button>
           </div>
         )}
-        <Textarea
-          name="body"
-          dir="auto"
-          required={!log}
-          label={log ? t('Reflection (optional)', 'تأمل (اختياري)') : t('Write', 'اكتب')}
-        />
-        <details>
-          <summary>{t('Title, kind, date and language', 'العنوان والنوع والتاريخ واللغة')}</summary>
-          <WritingOptions linked={!!target} />
-        </details>
-        <div className="archive-row">
-          <Button type="submit" loading={operation.pending}>
-            {log ? t('Log encounter', 'سجّل اللقاء') : t('Save writing', 'احفظ النص')}
-          </Button>
-          <a href={recordUrl('entries', 'create')}>
-            {t('Rich editor or correspondence', 'المحرر الكامل أو المراسلات')}
-          </a>
-        </div>
-        <small>
-          {log
-            ? t(
-                'Each log adds one private encounter. Only a reflection adds an entry.',
-                'كل تسجيل يضيف لقاءً خاصًا. التأمل وحده يضيف نصًا.',
-              )
-            : t(
-                'Saves one entry. No new activity or analysis.',
-                'يحفظ نصًا واحدًا بلا نشاط جديد أو تحليل.',
-              )}
-        </small>
-        <small>
-          {t(
-            'Archive agents can read entries and works. Drafts stay here until you leave.',
-            'يمكن لوكلاء الأرشيف قراءة النصوص والأعمال. تفقد المسودة عند المغادرة.',
-          )}
-        </small>
+        <CaptureFields log={log} linked={!!target} pending={operation.pending} />
       </fieldset>
       <Feedback {...operation} />
       {receipt && <Saved receipt={receipt} />}

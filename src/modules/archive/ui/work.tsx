@@ -6,13 +6,16 @@ import type { Encounter, Source } from '@/payload-types'
 import type { Choose } from './capture'
 import { Records, useCopy } from './desk'
 
+const rating = (item: Encounter, n: ReturnType<typeof useCopy>['n']) =>
+  item.rating != null ? n(item.rating) + '/' + n(item.origin === 'goodreads' ? 5 : 10) : null
+
 const details = (item: Encounter, { term, n }: ReturnType<typeof useCopy>) =>
   [
     term(item.activity),
     item.seasonNumber != null ? 'S' + n(item.seasonNumber) : null,
     item.episodeNumber ? 'E' + n(item.episodeNumber) : null,
     item.episodeTitle,
-    item.rating != null ? n(item.rating) + '/' + n(item.origin === 'goodreads' ? 5 : 10) : null,
+    rating(item, n),
     item.ratingScope && term(item.ratingScope),
     term(item.origin),
   ]
@@ -80,7 +83,7 @@ export type Local = Pick<
 export function WorkRow({ work, choose }: { work: Local; choose: Choose }) {
   const { t } = useCopy()
   const [history, show] = useState(false)
-  const screen = work.type === 'film' || work.type === 'series'
+  const screen = ['film', 'series'].includes(work.type)
   const title = [work.title, edition(work)].filter(Boolean).join(' · ')
   return (
     <div>
