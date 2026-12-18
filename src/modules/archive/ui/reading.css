@@ -1,0 +1,61 @@
+.desk-reader h1 {
+  margin-block: var(--space-5);
+}
+.desk-body {
+  font-size: 19px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  max-inline-size: 66ch;
+}
+.desk-body:dir(rtl) {
+  font-size: 22px;
+  line-height: 2;
+}
+.desk-body[data-scale='0'] {
+  font-size: 16px;
+}
+.desk-body[data-scale='2'] {
+  font-size: 24px;
+}
+.desk-body[data-scale='3'] {
+  font-size: 28px;
+}
+.desk-reason {
+  background: var(--surface-muted);
+  padding: var(--space-5);
+}
+.desk-flow {
+  padding: var(--space-3) var(--space-2);
+  max-inline-size: 70ch;
+}
+.desk-step {
+  position: relative;
+  padding-inline-start: var(--space-6);
+  display: grid;
+  gap: var(--space-2);
+}
+.desk-step:not(:last-child) {
+  padding-block-end: var(--space-5);
+}
+.desk-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-block: 10px -10px;
+  inset-inline-start: 0;
+  border-inline-start: var(--rule);
+}
+.desk-step::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: -4px;
+  inline-size: 9px;
+  block-size: 9px;
+  background: var(--background);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+.desk-step:first-child::after {
+  background: currentColor;
+}

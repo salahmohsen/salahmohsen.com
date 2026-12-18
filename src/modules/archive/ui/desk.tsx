@@ -8,6 +8,7 @@ import { Button } from '@/components/arc/button/button'
 import '@/shared/ui/theme/fonts.css'
 import '@/components/arc/foundation.css'
 import './desk.css'
+import './reading.css'
 
 const subscribe = () => () => undefined
 export function useOwnerSession() {
@@ -218,9 +219,8 @@ function recordParams<C extends CollectionSlug>({
   }
 }
 
-export function Records<C extends CollectionSlug>(props: ListProps<C>) {
-  const { collection, children } = props
-  const { t } = useCopy()
+function useRecords<C extends CollectionSlug>(props: ListProps<C>) {
+  const { collection } = props
   const [current, onPage] = useState(1)
   const body = stringify({ ...recordParams(props), page: current, locale: useLocale()?.code })
   const [result, set] = useState<{
@@ -254,9 +254,14 @@ export function Records<C extends CollectionSlug>(props: ListProps<C>) {
       })
     return () => controller.abort()
   }, [body, collection])
-  const pending = result?.body !== body
-  if (pending || !result.data) return <Feedback pending={pending} failed={!pending} />
-  const { docs, page, totalPages } = result.data
+  return { pending: result?.body !== body, data: result?.data, onPage }
+}
+export function Records<C extends CollectionSlug>(props: ListProps<C>) {
+  const { children } = props
+  const { t } = useCopy()
+  const { data, pending, onPage } = useRecords(props)
+  if (pending || !data) return <Feedback pending={pending} failed={!pending} />
+  const { docs, page, totalPages } = data
   if (!docs.length) return <small>{t('Nothing here yet', 'لا توجد سجلات بعد')}</small>
   return (
     <div>

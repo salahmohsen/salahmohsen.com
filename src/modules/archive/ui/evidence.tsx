@@ -181,10 +181,13 @@ function DecisionState() {
     ? t('Pending · Save applies all record changes', 'تغييرات معلّقة · الحفظ بيطبّق كل تعديلات السجل')
     : t('Saved status', 'الحالة المحفوظة')
 }
+function defaultStatus(seed: boolean) {
+  return seed ? 'incubating' : 'proposed'
+}
 function Decision({ seed }: { seed: boolean }) {
   const { t, term } = useCopy()
   const { value, setValue } = useField<string>({ path: 'status' })
-  const [previous, remember] = useState(seed ? 'incubating' : 'proposed')
+  const [previous, remember] = useState(() => defaultStatus(seed))
   const dismissed = value === 'dismissed'
   return (
     <div className="archive-row">

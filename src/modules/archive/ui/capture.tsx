@@ -6,11 +6,10 @@ import { Input } from '@/components/arc/input/input'
 import { Select } from '@/components/arc/select/select'
 import { Textarea } from '@/components/arc/textarea/textarea'
 import { capturePath, type Receipt } from '../model/capture'
-import { emptyDraft, saveCapture, type Destination, type Draft } from './draft'
+import { emptyDraft, rememberPlace, saveCapture, type Destination, type Draft } from './draft'
 import { Language } from './capture-writing'
 import { Feedback, useCopy, useOperation } from './desk'
 import { recordUrl } from './requests'
-import { rememberPlace } from './draft'
 import { SideNote } from './side-note'
 
 export type Target = { title: string } & Destination
@@ -36,8 +35,8 @@ type WritingProps = {
   change: (fields: Partial<Draft>) => void
 }
 
-function WritingOptions({ linked, draft, change }: WritingProps) {
-  const { ar, t, day } = useCopy()
+function useWritingDetails(draft: Draft) {
+  const { t, day } = useCopy()
   const kinds = [
     { value: 'diary', label: t('Diary', 'يوميات') },
     { value: 'note', label: t('Note', 'ملاحظة') },
@@ -45,12 +44,21 @@ function WritingOptions({ linked, draft, change }: WritingProps) {
     { value: 'poem', label: t('Poem', 'قصيدة') },
     { value: 'reflection', label: t('Reflection', 'تأمل') },
   ]
+  return {
+    kinds,
+    kindLabel: kinds.find((item) => item.value === draft.kind)?.label,
+    dateLabel: draft.date ? day(draft.date) : t('Today in Cairo', 'اليوم في القاهرة'),
+  }
+}
+
+function WritingOptions({ linked, draft, change }: WritingProps) {
+  const { ar, t } = useCopy()
+  const { kinds, kindLabel, dateLabel } = useWritingDetails(draft)
   return (
     <details>
       <summary>
-        {!linked && <>{kinds.find((item) => item.value === draft.kind)?.label} · </>}
-        {draft.date ? day(draft.date) : t('Today in Cairo', 'اليوم في القاهرة')} ·{' '}
-        {t('Details', 'التفاصيل')}
+        {!linked && <>{kindLabel} · </>}
+        {dateLabel} · {t('Details', 'التفاصيل')}
       </summary>
       <div className="archive-writing-options">
         <Input
@@ -137,9 +145,8 @@ function CaptureActions({
   )
 }
 
-export function CaptureForm({ target, choose, refresh, onSaved }: CaptureProps) {
-  const { ar, t } = useCopy()
-  const body = useRef<HTMLTextAreaElement>(null)
+function useCapture({ target, choose, refresh, onSaved }: CaptureProps) {
+  const { ar } = useCopy()
   const [receipt, setReceipt] = useState<Receipt>()
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const destination = destinationFor(target)
@@ -150,14 +157,6 @@ export function CaptureForm({ target, choose, refresh, onSaved }: CaptureProps) 
   const change = (fields: Partial<Draft>) => {
     setReceipt(undefined)
     setDrafts((current) => ({ ...current, [key]: { ...draft, ...fields } }))
-  }
-  const remember = () => {
-    const field = body.current
-    if (!field) return
-    const { selectionStart, selectionEnd, selectionDirection } = field
-    return rememberPlace(field, () =>
-      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection),
-    )
   }
   const saved = (entryId: number) => {
     onSaved?.(entryId)
@@ -174,6 +173,22 @@ export function CaptureForm({ target, choose, refresh, onSaved }: CaptureProps) 
       if (result.entry) saved(result.entry)
       else refresh()
     })
+  }
+  return { draft, change, log, operation, receipt, saved, submit }
+}
+
+export function CaptureForm(props: CaptureProps) {
+  const { t } = useCopy()
+  const { target, choose } = props
+  const { draft, change, log, operation, receipt, saved, submit } = useCapture(props)
+  const body = useRef<HTMLTextAreaElement>(null)
+  const remember = () => {
+    const field = body.current
+    if (!field) return
+    const { selectionStart, selectionEnd, selectionDirection } = field
+    return rememberPlace(field, () =>
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection),
+    )
   }
   return (
     <form

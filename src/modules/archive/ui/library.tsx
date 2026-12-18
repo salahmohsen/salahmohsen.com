@@ -1,5 +1,5 @@
 'use client'
-import { useState, useId } from 'react'
+import { useState, useRef } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Input } from '@/components/arc/input/input'
 import { SearchField } from '@/components/arc/search-field/search-field'
@@ -48,45 +48,60 @@ export function Activity({ choose, refresh }: { choose: Choose; refresh: () => v
   )
 }
 export const useBrowse = () => {
+  const last = useRef(0)
   const [shelf, set] = useState<Shelf>()
   const [filter, update] = useState<Filter>({})
   const operation = useOperation()
   const search = (next: Filter) => {
     update(next)
-    operation.run(async () => set(await post<Shelf>(browsePath, next)))
+    const request = ++last.current
+    operation.run(async () => {
+      const result = await post<Shelf>(browsePath, next)
+      if (last.current === request) set(result)
+    })
   }
   return { filter, shelf, search, operation }
 }
 type Browse = ReturnType<typeof useBrowse>
-function Types({ browse }: { browse: Browse }) {
-  const { ar, t, term, n } = useCopy()
-  const { shelf, filter, search } = browse
+function useYearFilter({ shelf, filter }: Browse) {
+  const { t, n } = useCopy()
+  return {
+    year: filter.date?.slice(0, 4) ?? 'all',
+    options: [
+      { label: t('All years', 'كل السنين'), value: 'all' },
+      ...(shelf?.years ?? []).map((value) => ({
+        value,
+        label: n(Number(value)).replace(/[,٬]/g, ''),
+      })),
+    ],
+  }
+}
+function Types({ browse, diaryOnly }: { browse: Browse; diaryOnly: boolean }) {
+  const { ar, t, term } = useCopy()
+  const { filter, search } = browse
+  const { year, options } = useYearFilter(browse)
   const dir = ar ? 'rtl' : 'ltr'
   return (
     <>
-      <Select
-        label={t('Kind', 'النوع')}
-        dir={dir}
-        value={filter.kind ?? 'all'}
-        options={[
-          { label: t('All writing', 'كل النصوص'), value: 'all' },
-          ...entryKinds.map((value) => ({ value, label: term(value) })),
-        ]}
-        onValueChange={(value) =>
-          search({ ...filter, kind: entryKinds.find((k) => k === value), page: 1 })
-        }
-      />
+      {!diaryOnly && (
+        <Select
+          label={t('Kind', 'النوع')}
+          dir={dir}
+          value={filter.kind ?? 'all'}
+          options={[
+            { label: t('All writing', 'كل النصوص'), value: 'all' },
+            ...entryKinds.map((value) => ({ value, label: term(value) })),
+          ]}
+          onValueChange={(value) =>
+            search({ ...filter, kind: entryKinds.find((k) => k === value), page: 1 })
+          }
+        />
+      )}
       <Select
         label={t('Year', 'السنة')}
         dir={dir}
-        value={filter.date?.slice(0, 4) ?? 'all'}
-        options={[
-          { label: t('All years', 'كل السنين'), value: 'all' },
-          ...(shelf?.years ?? []).map((value) => ({
-            value,
-            label: n(Number(value)).replace(/[,٬]/g, ''),
-          })),
-        ]}
+        value={year}
+        options={options}
         onValueChange={(value) =>
           search({ ...filter, date: value === 'all' ? undefined : value, page: 1 })
         }
@@ -94,20 +109,43 @@ function Types({ browse }: { browse: Browse }) {
     </>
   )
 }
-export function BrowseWriting({ browse, reading }: { browse: Browse; reading: Reading }) {
+type BrowseProps = { browse: Browse; reading: Reading }
+
+function BrowseResults({ browse, reading }: BrowseProps) {
   const { t, n } = useCopy()
   const { shelf, filter, search, operation } = browse
+  if (!shelf || operation.pending || operation.failed) return null
+  return (
+    <>
+      <small role="status">
+        {n(shelf.total)} {t('results', 'نتيجة')}
+      </small>
+      <WritingRows items={shelf.items} reading={reading} />
+      <Pagination
+        page={shelf.page}
+        totalPages={shelf.pages}
+        onPage={(page) => search({ ...filter, page })}
+      />
+    </>
+  )
+}
+
+export function BrowseWriting({
+  browse,
+  reading,
+  diaryOnly = false,
+}: BrowseProps & { diaryOnly?: boolean }) {
+  const { t } = useCopy()
+  const { filter, search, operation } = browse
   const [words, change] = useState('')
-  const form = useId()
   const reset = () => {
     change('')
-    search({})
+    search(diaryOnly ? { kind: 'diary' } : {})
   }
   return (
     <section className="archive-stack">
       <h2>{t('Browse archive', 'تصفّح الأرشيف')}</h2>
       <form
-        id={form}
         className="desk-search"
         action={() => {
           search({ ...filter, page: 1, query: words })
@@ -134,7 +172,7 @@ export function BrowseWriting({ browse, reading }: { browse: Browse; reading: Re
         )}
       </small>
       <fieldset disabled={operation.pending} className="desk-filters">
-        <Types browse={browse} />
+        <Types browse={browse} diaryOnly={diaryOnly} />
         <Input
           type="date"
           label={t('Find writing by date', 'ابحث عن نص بتاريخ')}
@@ -155,19 +193,7 @@ export function BrowseWriting({ browse, reading }: { browse: Browse; reading: Re
         </Button>
       </fieldset>
       <Feedback {...operation} />
-      {shelf && !operation.pending && !operation.failed && (
-        <>
-          <small role="status">
-            {n(shelf.total)} {t('results', 'نتيجة')}
-          </small>
-          <WritingRows items={shelf.items} reading={reading} />
-          <Pagination
-            page={shelf.page}
-            totalPages={shelf.pages}
-            onPage={(page) => search({ ...filter, page })}
-          />
-        </>
-      )}
+      <BrowseResults browse={browse} reading={reading} />
     </section>
   )
 }

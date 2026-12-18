@@ -22,6 +22,10 @@ export type Destination =
   | { action: 'log' | 'about'; source: number }
   | { action: 'reflect'; encounter: number }
 
+function checkReceipt(receipt: Receipt, field: keyof Receipt, required: boolean) {
+  if (required && !receipt[field]) throw new Error(`Missing ${field} receipt`)
+}
+
 export async function saveCapture(
   { body, title, date, kind, language }: Draft,
   destination: Destination | null,
@@ -32,8 +36,8 @@ export async function saveCapture(
     writing: body.trim() ? { body, title, language } : undefined,
   })
   const receipt = await post<Receipt>(capturePath, input)
-  if (input.writing && !receipt.entry) throw new Error('Missing entry receipt')
-  if (input.action === 'log' && !receipt.encounter) throw new Error('Missing encounter receipt')
+  checkReceipt(receipt, 'entry', Boolean(input.writing))
+  checkReceipt(receipt, 'encounter', input.action === 'log')
   return receipt
 }
 

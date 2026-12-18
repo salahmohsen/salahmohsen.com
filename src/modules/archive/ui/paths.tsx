@@ -28,15 +28,21 @@ const populate = {
   'creative-seeds': { workingQuestion: true },
   inquiries: { question: true },
 }
-type Selection =
-  | number
-  | { id: number; title?: string; question?: string; workingQuestion?: string | null }
+type SelectedRecord = {
+  id: number
+  title?: string
+  question?: string
+  workingQuestion?: string | null
+}
+function selectionLabel(item: SelectedRecord) {
+  return item.title ?? item.question ?? item.workingQuestion ?? '#' + item.id
+}
 function Selected({
   items,
   to,
   label,
 }: {
-  items?: Selection[] | null
+  items?: (number | SelectedRecord)[] | null
   to: CollectionSlug
   label: string
 }) {
@@ -48,7 +54,7 @@ function Selected({
         const item = typeof value === 'number' ? { id: value } : value
         return (
           <Link key={item.id} id={item.id} to={to}>
-            {item.title ?? item.question ?? item.workingQuestion ?? '#' + item.id}
+            {selectionLabel(item)}
           </Link>
         )
       })}
@@ -58,16 +64,19 @@ function Selected({
 function Path({ item }: { item: Inquiry | Project }) {
   const { t, term } = useCopy()
   const inquiry = 'question' in item
+  const heading = inquiry
+    ? { title: item.question, text: item.context, form: null, collection: 'inquiries' as const }
+    : { title: item.title, text: item.intent, form: item.form, collection: 'projects' as const }
   return (
     <article className="desk-flow">
       <div className="desk-step">
         <small>
-          {term(item.status)} {!inquiry && item.form}
+          {term(item.status)} {heading.form}
         </small>
         <h3 className="desk-editorial" dir="auto">
-          {inquiry ? item.question : item.title}
+          {heading.title}
         </h3>
-        <p dir="auto">{inquiry ? item.context : item.intent}</p>
+        <p dir="auto">{heading.text}</p>
       </div>
       {!inquiry && (
         <Selected items={item.inquiries} to="inquiries" label={t('Questions', 'أسئلة')} />
@@ -84,7 +93,7 @@ function Path({ item }: { item: Inquiry | Project }) {
       )}
       <Selected items={item.seeds} to="creative-seeds" label={t('Seeds', 'بذور')} />
       <div className="desk-step">
-        <Link to={inquiry ? 'inquiries' : 'projects'} id={item.id}>
+        <Link to={heading.collection} id={item.id}>
           {t('Continue in editor', 'كمّل في المحرر')}
         </Link>
       </div>

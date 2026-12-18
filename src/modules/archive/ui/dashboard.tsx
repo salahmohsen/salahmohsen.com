@@ -1,6 +1,7 @@
 'use client'
 import { usePayloadAPI } from '@payloadcms/ui'
-import { BookOpen, Layers, Search } from 'lucide-react'
+import { Layers, Search } from 'lucide-react'
+import './sections.css'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { browsePath, type Writing } from '../model/browse'
@@ -70,28 +71,24 @@ function Heading({ view, go }: Nav) {
 }
 function Sections({ view, go }: Nav) {
   const { t } = useCopy()
+  const items = [
+    ['home', t('Recent writing', 'أحدث النصوص')],
+    ['diary', t('Diary only', 'اليوميات فقط')],
+    ['all', t('All activity', 'كل الأنشطة')],
+    ['library', t('Library', 'المكتبة')],
+  ] as const
   return (
-    <nav className="archive-row" aria-label={t('Browse', 'تصفّح')}>
-      <Button size="sm" variant="ghost" aria-pressed={view === 'home'} onClick={() => go('home')}>
-        {view === 'home' ? t('Recent writing', 'أحدث النصوص') : t('Back to desk', 'ارجع للمكتب')}
-      </Button>
-      <Button size="sm" variant="ghost" aria-pressed={view === 'diary'} onClick={() => go('diary')}>
-        {t('Diary only', 'اليوميات فقط')}
-      </Button>
-      <Button size="sm" variant="ghost" aria-pressed={view === 'all'} onClick={() => go('all')}>
-        {t('All activity', 'كل الأنشطة')}
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        aria-pressed={view === 'library'}
-        onClick={() => go('library')}
-      >
-        <BookOpen size={16} />
-        {t('Library', 'المكتبة')}
-      </Button>
+    <nav className="pub-article-tabs" aria-label={t('Browse', 'تصفّح')}>
+      {items.map(([id, label]) => (
+        <button type="button" key={id} aria-pressed={view === id} onClick={() => go(id)}>
+          <bdi>{label}</bdi>
+        </button>
+      ))}
     </nav>
   )
+}
+function focusWithoutScroll(target?: Element | null) {
+  if (target instanceof HTMLElement) target.focus({ preventScroll: true })
 }
 function useReader() {
   const [book, open] = useState<BookMark>()
@@ -104,7 +101,7 @@ function useReader() {
     if (!position.current) return
     const { y, node } = position.current
     const target = book ? pane.current?.querySelector('button') : node
-    if (target instanceof HTMLElement) target.focus({ preventScroll: true })
+    focusWithoutScroll(target)
     window.scrollTo({ top: book ? 0 : y, behavior: 'instant' })
   }, [book])
   const read = (item: Writing) => {
@@ -125,6 +122,7 @@ function useReader() {
         <Reader
           book={book}
           actions={{
+            preview: cover?.id === book.item.id ? cover.url : undefined,
             back: () => open(undefined),
             hold,
             cover: (url) => select({ id: book.item.id, url }),
@@ -146,22 +144,18 @@ function useWorkspace() {
   const go = (next: View) => {
     if (next === view) return
     showCapture(false)
+    pick(null)
     set(next)
     if (next === 'diary') browse.search({ kind: 'diary' })
-    if (next === 'all' || next === 'browse') browse.search({})
-    requestAnimationFrame(() =>
-      document
-        .getElementById(next === 'home' ? 'archive-capture' : 'desk-content')
-        ?.focus({ preventScroll: true }),
-    )
+    if (['all', 'browse'].includes(next)) browse.search({})
   }
   const choose = (next: Target | null) => {
     pick(next)
-    if (next) showCapture(true)
-    if (next)
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLTextAreaElement>('#archive-capture textarea')?.focus(),
-      )
+    if (!next) return
+    showCapture(true)
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLTextAreaElement>('#archive-capture textarea')?.focus(),
+    )
   }
   const refresh = () => {
     bump((n) => n + 1)
@@ -181,6 +175,12 @@ function useWorkspace() {
 }
 
 type WorkspaceState = ReturnType<typeof useWorkspace>
+function useLeadLabel(point?: Writing) {
+  const { t } = useCopy()
+  return point
+    ? t('Return point · this tab', 'نقطة الرجوع · التبويب ده')
+    : t('Latest writing', 'أحدث نص')
+}
 function CurrentWriting({
   state,
   reading,
@@ -190,16 +190,13 @@ function CurrentWriting({
   reading: Reading
   point?: Writing
 }) {
-  const { t } = useCopy()
   const { showWriting, nav, capture, items, isError, isLoading } = state
-  const lead = point ?? items[0]
-  const label = point
-    ? t('Return point · this tab', 'نقطة الرجوع · التبويب ده')
-    : t('Latest writing', 'أحدث نص')
+  const lead = nav.view === 'home' ? (point ?? items[0]) : undefined
+  const label = useLeadLabel(point)
   return (
     <div hidden={!showWriting} className="archive-workspace">
       <CaptureForm {...capture} />
-      {nav.view === 'home' && lead ? (
+      {lead ? (
         <Lead item={lead} reading={reading} label={label} />
       ) : (
         <Feedback pending={isLoading} failed={isError} />
@@ -207,11 +204,44 @@ function CurrentWriting({
     </div>
   )
 }
+function Content({
+  state,
+  reading,
+  point,
+}: {
+  state: WorkspaceState
+  reading: Reading
+  point?: Writing
+}) {
+  const {
+    nav: { view },
+    capture,
+    revision,
+    browse,
+    items,
+  } = state
+  const writing = <BrowseWriting key={view} browse={browse} reading={reading} />
+  const sections = {
+    home: <WritingRows reading={reading} items={point ? items : items.slice(1)} />,
+    library: <Library choose={capture.choose} />,
+    diary: <BrowseWriting key="diary" browse={browse} reading={reading} diaryOnly />,
+    browse: writing,
+    all: (
+      <>
+        {writing}
+        <Activity key={revision} choose={capture.choose} refresh={capture.refresh} />
+      </>
+    ),
+    review: <Review />,
+    projects: <Paths section="projects" />,
+    inquiries: <Paths section="inquiries" />,
+  }
+  return sections[view]
+}
 function Workspace() {
   const { point, reading, operation, book, reader } = useReader()
   const state = useWorkspace()
-  const { nav, capture, revision, browse, items } = state
-  const { view } = nav
+  const { nav } = state
   return (
     <>
       <div hidden={Boolean(book)} className="archive-stack">
@@ -219,19 +249,8 @@ function Workspace() {
         <CurrentWriting state={state} reading={reading} point={point} />
         <Sections {...nav} />
         <Feedback {...operation} />
-        <div tabIndex={-1} id="desk-content" className="archive-stack">
-          {view === 'home' && (
-            <WritingRows reading={reading} items={point ? items : items.slice(1)} />
-          )}
-          {view === 'library' && <Library choose={capture.choose} />}
-          {['diary', 'browse', 'all'].includes(view) && (
-            <BrowseWriting key={view} browse={browse} reading={reading} />
-          )}
-          {view === 'all' && (
-            <Activity key={revision} choose={capture.choose} refresh={capture.refresh} />
-          )}
-          {view === 'review' && <Review />}
-          {(view === 'projects' || view === 'inquiries') && <Paths section={view} />}
+        <div id="desk-content" className="archive-stack">
+          <Content state={state} reading={reading} point={point} />
         </div>
       </div>
       {reader}

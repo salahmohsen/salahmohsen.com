@@ -1,0 +1,94 @@
+@scope (.archive-desk) {
+  .pub-article-tabs {
+    --pub-ink: var(--foreground);
+    --pub-secondary: var(--text-secondary);
+    --pub-hairline: var(--border-strong);
+    border-bottom: var(--rule);
+    padding-inline-end: 2rem;
+    scroll-padding-inline-end: 2rem;
+  }
+  .pub-article-tabs > button {
+    font-family: var(--font-body);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    cursor: pointer;
+    padding: 0;
+  }
+  .pub-article-tabs {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 0;
+    gap: 1.75rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  }
+  .pub-article-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .pub-article-tabs:dir(rtl) {
+    mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
+  }
+  .pub-article-tabs > :is(a, button) {
+    position: relative;
+    display: inline-flex;
+    height: 48px;
+    flex: none;
+    align-items: center;
+    color: var(--pub-secondary);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    white-space: nowrap;
+    transition: color 100ms ease-out;
+  }
+  .pub-article-tabs > :is(a, button)::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--pub-hairline);
+    scale: 0 1;
+    transition: scale 100ms ease-out;
+  }
+  .pub-article-tabs > :is(a, button):is(:hover, :focus-visible) {
+    color: var(--pub-ink);
+  }
+  .pub-article-tabs > :is(a, button):is(:hover, :focus-visible)::after {
+    scale: 1 1;
+  }
+  .pub-article-tabs > :is(a, button):focus-visible {
+    outline: 2px solid var(--pub-ink);
+    outline-offset: -2px;
+  }
+  .pub-article-tabs > :is(a[aria-current='page'], button[aria-pressed='true']) {
+    color: var(--pub-ink);
+  }
+  .pub-article-tabs > :is(a[aria-current='page'], button[aria-pressed='true'])::after {
+    background: var(--pub-ink);
+    scale: 1 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pub-article-tabs > :is(a, button),
+    .pub-article-tabs > :is(a, button)::after {
+      transition: none;
+    }
+  }
+  @media (min-width: 64rem) {
+    .pub-article-tabs {
+      gap: 2rem;
+      mask-image: none;
+    }
+  }
+
+  .pub-article-tabs:lang(ar) > button {
+    font-size: 16px;
+  }
+}
+.archive-desk .pub-article-tabs > button:focus-visible {
+  outline-offset: -2px;
+}

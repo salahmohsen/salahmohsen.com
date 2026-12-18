@@ -97,6 +97,22 @@ for (const ar of [false, true]) {
           node.dataset.theme = 'dark'
           node.dataset.accent = 'blue'
         })
+      const tabs = desk.locator('.pub-article-tabs')
+      const active = tabs.locator('button[aria-pressed=true]')
+      await expect(tabs.getByRole('button')).toHaveCount(4)
+      await expect(active).toHaveCSS('box-shadow', 'none')
+      await expect(active).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(active).toHaveCSS('border-radius', '0px')
+      const line = await active.evaluate((button) => {
+        const underline = getComputedStyle(button, '::after')
+        return {
+          height: underline.height,
+          bottom: underline.bottom,
+          offset: Math.abs(button.getBoundingClientRect().width - parseFloat(underline.width)),
+        }
+      })
+      expect(line).toMatchObject({ height: '2px', bottom: '0px' })
+      expect(line.offset).toBeLessThan(1)
       await desk.screenshot({ path: test.info().outputPath('desk.png') })
       await desk.locator('textarea').fill(body)
       await desk.locator('form summary').click()
@@ -353,7 +369,7 @@ test('keeps searches and drafts private, restores keyboard position and respects
   await books.focus()
   await books.press('ArrowLeft')
   await expect(desk.getByRole('button', { name: 'أفلام', exact: true })).toBeFocused()
-  await desk.getByRole('button', { name: 'ارجع للمكتب' }).click()
+  await desk.getByRole('button', { name: 'أحدث النصوص' }).click()
   await expect(draft).toHaveValue(needle)
   expect(page.url()).toBe(initial)
   expect(await page.evaluate(() => window.history.length)).toBe(history)

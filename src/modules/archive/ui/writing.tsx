@@ -3,6 +3,7 @@ import { ArrowRight, ChevronRight } from 'lucide-react'
 import type { Writing } from '../model/browse'
 import { useCopy } from './desk'
 import './reveal.css'
+import './writing.css'
 
 export type Reading = { read: (item: Writing) => void; cover?: { id: number; url: string } }
 export function WritingRows({ items, reading }: { items: Writing[]; reading: Reading }) {
@@ -14,9 +15,12 @@ export function WritingRows({ items, reading }: { items: Writing[]; reading: Rea
     </div>
   )
 }
+function previewFor(item: Writing, cover: Reading['cover']) {
+  return cover?.id === item.id ? cover.url : undefined
+}
 function WritingRow({ item, reading }: { item: Writing; reading: Reading }) {
   const { t, term, day } = useCopy()
-  const url = reading.cover?.id === item.id ? reading.cover.url : undefined
+  const url = previewFor(item, reading.cover)
   const mail = item.kind === 'correspondence'
   return (
     <button

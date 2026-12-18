@@ -24,6 +24,7 @@ function useSideNote({ remember, onSaved }: NoteProps) {
   const note = useRef<HTMLTextAreaElement>(null)
   const restore = useRef<() => void>(undefined)
   const pending = state === 'saving'
+  const open = state !== 'closed' && state !== 'saved'
   const save = async () => {
     setState('saving')
     let receipt
@@ -42,17 +43,19 @@ function useSideNote({ remember, onSaved }: NoteProps) {
     if (open) restore.current = remember()
     setState(open ? 'editing' : 'closed')
   }
-  return { state, draft, setDraft, pending, save, toggle, restore, note }
+  return { state, draft, setDraft, pending, open, save, toggle, restore, note }
 }
 
 export function SideNote(props: NoteProps) {
   const { ar, t } = useCopy()
-  const { state, draft, setDraft, pending, save, toggle, restore, note } = useSideNote(props)
+  const { state, draft, setDraft, pending, open, save, toggle, restore, note } = useSideNote(props)
+  const lang = t('en', 'ar')
+  const dir = ar ? 'rtl' : 'ltr'
   const label = draft.body ? t('Resume note', 'كمّل الملاحظة') : t('Separate note', 'ملاحظة منفصلة')
   return (
-    <div className="archive-side-note" lang={ar ? 'ar' : 'en'} dir={ar ? 'rtl' : 'ltr'}>
+    <div className="archive-side-note" lang={lang} dir={dir}>
       {state === 'saved' && <span role="status">{t('Note saved', 'تم حفظ الملاحظة')}</span>}
-      <Dialog open={state !== 'closed' && state !== 'saved'} onOpenChange={toggle}>
+      <Dialog open={open} onOpenChange={toggle}>
         <DialogTrigger asChild>
           <Button
             type="button"
@@ -65,8 +68,8 @@ export function SideNote(props: NoteProps) {
           </Button>
         </DialogTrigger>
         <DialogContent
-          lang={ar ? 'ar' : 'en'}
-          dir={ar ? 'rtl' : 'ltr'}
+          lang={lang}
+          dir={dir}
           title={t('Write a separate note', 'اكتب ملاحظة منفصلة')}
           closeLabel={t('Close note', 'أغلق الملاحظة')}
           description={t(

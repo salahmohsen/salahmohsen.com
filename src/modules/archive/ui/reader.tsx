@@ -64,6 +64,7 @@ function Pair({ pair }: { pair: Comparison }) {
     </section>
   )
 }
+const count = (pairs: Comparison[]) => pairs[0]?.total ?? 0
 function Compare({ id }: { id: number }) {
   const { t, n } = useCopy()
   const operation = useOperation()
@@ -90,7 +91,7 @@ function Compare({ id }: { id: number }) {
         <div className="archive-stack">
           <small>
             {t('One pair per link. Shown', 'مقطعان لكل رابط. المعروض')} {n(pairs.length)} /{' '}
-            {n(pairs[0]?.total ?? 0)}
+            {n(count(pairs))}
           </small>
           {pairs.map((pair) => (
             <Pair key={pair.id} pair={pair} />
@@ -100,16 +101,22 @@ function Compare({ id }: { id: number }) {
     </section>
   )
 }
-type Actions = { back: () => void; hold: (item: Writing) => void; cover: (url: string) => void }
+type Actions = {
+  preview?: string
+  back: () => void
+  hold: (item: Writing) => void
+  cover: (url: string) => void
+}
 function Pictures({
   images,
   choose,
+  selected,
 }: {
+  selected?: string
   images: Original['images']
   choose: (url: string) => void
 }) {
   const { t, n } = useCopy()
-  const [selected, set] = useState('')
   if (!images.length) return null
   return (
     <details>
@@ -123,7 +130,6 @@ function Pictures({
             aria-pressed={selected === image.src}
             onClick={() => {
               const next = selected === image.src ? '' : image.src
-              set(next)
               choose(next)
             }}
           >
@@ -140,11 +146,35 @@ function Pictures({
     </details>
   )
 }
+function ReturnHere({ hold }: { hold: () => void }) {
+  const { t } = useCopy()
+  const [held, remember] = useState(false)
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="secondary"
+        onClick={() => {
+          hold()
+          remember(true)
+        }}
+      >
+        <BookOpen size={16} />
+        {held ? t('Return point set', 'تم التحديد') : t('Return here', 'ارجع هنا')}
+      </Button>
+      <small>
+        {t(
+          'Replaces the return point for this tab until reload.',
+          'يغيّر نقطة الرجوع في التبويب لحد إعادة التحميل.',
+        )}
+      </small>
+    </>
+  )
+}
 export function Reader({ book, actions }: { book: BookMark; actions: Actions }) {
   const { t, day, term } = useCopy()
   const { item, original } = book
   const [size, set] = useState(1)
-  const [held, remember] = useState(false)
   return (
     <div className="archive-stack">
       <div className="desk-bar">
@@ -187,32 +217,18 @@ export function Reader({ book, actions }: { book: BookMark; actions: Actions }) 
           </div>
         </article>
         <aside className="archive-stack">
-          {item.kind !== 'correspondence' && (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  actions.hold(item)
-                  remember(true)
-                }}
-              >
-                <BookOpen size={16} />
-                {held ? t('Return point set', 'تم التحديد') : t('Return here', 'ارجع هنا')}
-              </Button>
-              <small>
-                {t(
-                  'Replaces the return point for this tab until reload.',
-                  'يغيّر نقطة الرجوع في التبويب لحد إعادة التحميل.',
-                )}
-              </small>
-            </>
-          )}
           <a href={recordUrl('entries', item.id)} target="_blank" rel="noreferrer">
             {t('Edit original in a new tab', 'حرّر الأصل في تبويب جديد')}
           </a>
           {item.kind !== 'correspondence' && (
-            <Pictures images={original.images} choose={actions.cover} />
+            <>
+              <ReturnHere hold={() => actions.hold(item)} />
+              <Pictures
+                images={original.images}
+                choose={actions.cover}
+                selected={actions.preview}
+              />
+            </>
           )}
         </aside>
       </div>
