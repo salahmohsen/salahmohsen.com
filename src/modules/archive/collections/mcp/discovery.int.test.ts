@@ -1,40 +1,11 @@
-import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
-import { handleEndpoints } from 'payload'
-import { afterAll, beforeAll, expect, it } from 'vitest'
-import { archiveMcp } from '../../../../../test/archive-mcp.test-utils'
+import { afterAll, expect, it } from 'vitest'
+import { invitationFixture } from '../../../../../test/invitation.test-utils'
 import { discoveryPath, type Discovery } from '../../model/discovery'
 import { permitted } from './permits'
 
-const archive = archiveMcp({ scopedReader: true })
-const origin = process.env.SERVER_URL ?? 'http://localhost'
-const credentials = { email: randomUUID() + '@example.com', password: randomUUID() }
-let userId: number
-let owner: string
-
-beforeAll(async () => {
-  const user = await archive.payload.create({
-    collection: 'users',
-    data: credentials,
-    overrideAccess: true,
-  })
-  userId = user.id
-  const login = await archive.payload.login({ collection: 'users', data: credentials })
-  owner = 'JWT ' + login.token
-})
-
-const post = (body: object, path = discoveryPath, authorization = owner, source = origin) =>
-  handleEndpoints({
-    config: archive.sanitized,
-    request: new Request(origin + '/api' + path, {
-      method: 'POST',
-      headers: { origin: source, authorization, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
-  })
-
-const invitation = (body: object) =>
-  post({ agentId: archive.agentId, ...body }, '/archive/invitation')
+const fixture = invitationFixture()
+const { archive, post, invitation } = fixture
 const invite = async (entryIds: number[], mode = 'discover') => {
   const result = await invitation({ action: 'invite', entryIds, mode })
   expect(result.status).toBe(200)
@@ -53,7 +24,16 @@ const act = ({ id, revision }: Discovery, action: string, confirmDelete?: boolea
 const read = (run: string, entryId: number, offset = 0) =>
   archive.callTool('reread_original', { run, entryId, offset })
 const search = (run: string, term: string) => archive.callTool('search_originals', { run, term })
-const finish = (run: string, offer?: object) => archive.callTool('finish_discovery', { run, offer })
+const finish = async (run: string, offer?: object) => {
+  const { result, error } = await archive.post({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'finish_discovery', arguments: { run, offer } },
+  })
+  if (error) expect(error.message).toBe('Tool finish_discovery not found')
+  return { isError: Boolean(error ?? result.isError), data: result?.structuredContent }
+}
 
 const pair = async () => {
   const texts = ['🔔 الباب مقفول.', 'Perhaps the bell ends a scene.']
@@ -93,9 +73,7 @@ const pair = async () => {
 }
 
 afterAll(async () => {
-  await invitation({ action: 'revoke' })
   for (const item of await list()) if (item.title === archive.tag) await act(item, 'delete', true)
-  await archive.payload.delete({ collection: 'users', id: userId, overrideAccess: true })
 })
 
 it('denies generic and privileged tools, uninvited originals, invalid origins and forged grants', async () => {
@@ -109,7 +87,9 @@ it('denies generic and privileged tools, uninvited originals, invalid origins an
         .status,
     ).toBe(403)
   }
-  expect((await post(forbidden, discoveryPath, owner, 'https://example.com')).status).toBe(403)
+  expect((await post(forbidden, discoveryPath, fixture.owner, 'https://example.com')).status).toBe(
+    403,
+  )
   expect((await archive.callTool('invited_scope')).isError).toBe(true)
   for (const slug of ['entries', 'mentions', 'claims', 'discoveries']) {
     for (const name of ['findDocuments', 'countDocuments']) {
@@ -186,7 +166,7 @@ it('expires invitations, prevents credential widening and closes a read without 
   expect((await list()).some((item) => item.title === archive.tag)).toBe(false)
   const user = await archive.payload.findByID({
     collection: 'users',
-    id: userId,
+    id: fixture.userId,
     overrideAccess: true,
   })
   const key = await archive.payload.update({

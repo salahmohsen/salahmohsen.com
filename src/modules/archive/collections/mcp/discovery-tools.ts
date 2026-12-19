@@ -2,7 +2,7 @@ import { sql } from '@payloadcms/db-postgres'
 import { z } from 'zod'
 import { txRows } from './db'
 import { offer, prepareProposal } from './discovery-evidence'
-import { invited } from './invitation'
+import { closeInvitation, invited, visibleGrant } from './invitation'
 import { literalMatches, unavailable } from './originals'
 import { permit } from './permits'
 import { archiveTool } from './tool-response'
@@ -13,10 +13,11 @@ const scope = archiveTool(
   {
     description:
       'Check an existing owner invitation. Returns mode, IDs, run, expiry (epoch ms) and calls left. Costs one call. Never creates access. No generic fallback.',
-    input: z.strictObject({}),
+    input: z.strictObject({ run: run.optional() }),
   },
-  (_, req) =>
-    invited(req, undefined, (grant) => ({
+  (input, req) =>
+    invited(req, input.run, (grant) => ({
+      knowledge: grant.handoff?.knowledge ?? [],
       run: grant.run,
       mode: grant.mode,
       expires: grant.expires,
@@ -77,10 +78,22 @@ const read = archiveTool(
   'invited',
 )
 
+const close = archiveTool(
+  {
+    description:
+      'End only the bound invitation without saving a reading. No offer accepted. Works on stale or expired runs.',
+    input: z.strictObject({ run }),
+    annotations: { title: 'Close invitation', readOnlyHint: false, openWorldHint: false },
+  },
+  (input, req) => closeInvitation(req, input.run),
+  'invited',
+)
+
 const finish = archiveTool(
   {
     description:
       'Discovery researcher only. Close empty or, with explicit discover permission, persist for owner review one tentative reading grounded in opened, complete, unique owner sentences. Supply exact excerpts with Unicode [start,end) offsets. No graph or provider writes.',
+    visible: visibleGrant('finish'),
     input: z.strictObject({ run, offer: offer.optional() }),
   },
   (input, req) =>
@@ -88,6 +101,7 @@ const finish = archiveTool(
       req,
       input.run,
       async (grant, rows) => {
+        if (grant.handoff && grant.mode !== 'discover') return unavailable()
         if (!input.offer) return { status: 'closed' }
         if (grant.mode !== 'discover') return unavailable()
         const { data, identity } = prepareProposal(input.offer, grant, rows)
@@ -114,5 +128,6 @@ export const discoveryTools = {
   invited_scope: scope,
   search_originals: search,
   reread_original: read,
+  close_invitation: close,
   finish_discovery: finish,
 }

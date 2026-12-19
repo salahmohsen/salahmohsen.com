@@ -45,7 +45,12 @@ const respond = (data: Record<string, unknown>, isError?: true) => ({
 
 /** Defines an archive MCP tool whose `run(input, req)` result is returned as JSON text plus `structuredContent`. */
 export const archiveTool = <TSchema extends z.ZodObject>(
-  definition: { description: string; input: TSchema; annotations?: ToolAnnotations },
+  definition: {
+    description: string
+    input: TSchema
+    annotations?: ToolAnnotations
+    visible?: (req: PayloadRequest) => Promise<boolean>
+  },
   run: (input: z.output<TSchema>, req: PayloadRequest) => Promise<Record<string, unknown>>,
   authority: 'archive' | 'invited' = 'archive',
 ) => {
@@ -53,16 +58,18 @@ export const archiveTool = <TSchema extends z.ZodObject>(
     authority === 'archive'
       ? isArchiveAgent(req)
       : req.user?.collection === 'agents' && req.user.scopedReader === true
-  return defineTool({ ...definition, access: ({ req }) => allowed(req) }).handler(
-    async ({ input, req }) => {
-      try {
-        if (!allowed(req)) throw new ArchiveToolError('unavailable')
-        return respond(
-          await run(input as z.output<TSchema>, isolateObjectProperty(req, 'transactionID')),
-        )
-      } catch (error) {
-        return respond(failureOf(error, req), true)
-      }
-    },
-  )
+  const { visible, ...tool } = definition
+  return defineTool({
+    ...tool,
+    access: ({ req }) => allowed(req) && (visible?.(req) ?? true),
+  }).handler(async ({ input, req }) => {
+    try {
+      if (!allowed(req)) throw new ArchiveToolError('unavailable')
+      return respond(
+        await run(input as z.output<TSchema>, isolateObjectProperty(req, 'transactionID')),
+      )
+    } catch (error) {
+      return respond(failureOf(error, req), true)
+    }
+  })
 }

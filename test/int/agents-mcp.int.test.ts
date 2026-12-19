@@ -207,6 +207,11 @@ describe('agents and MCP', () => {
       expect((await denied.json()).error.message).toBe('Tool invited_scope not found')
     })
 
+    it('rejects the plugin development bypass before authentication', async () => {
+      const denied = await request('/api/mcp?overrideAccess=true', { method: 'POST' })
+      expect(denied.status).toBe(403)
+    })
+
     it('does not serve OAuth', async () => {
       const register = await request('/api/mcp/oauth/register', {
         method: 'POST',
