@@ -96,20 +96,18 @@ describe('retrieve_claim_candidates', () => {
 
     const { data, text } = await retrieve({})
 
-    expect(only(data.lanes.semantic, mine)).toEqual([closest, middle, farther, mixed])
+    expect(only(data.lanes.semantic, mine)).toEqual([closest, middle, farther])
     const byId = new Map(data.claims.map((claim) => [claim.id, claim]))
     expect(byId.get(middle)?.laneScores.semantic?.distance).toBeCloseTo(1 - Math.SQRT1_2, 5)
     expect(byId.get(farther)?.laneScores.semantic?.distance).toBeCloseTo(1 - 1 / Math.sqrt(5), 5)
     expect(byId.has(hidden)).toBe(false)
     expect(byId.has(unembedded)).toBe(false)
-    expect(byId.get(mixed)?.mentionCount).toBe(1)
-    expect(byId.get(mixed)?.mentions).toHaveLength(1)
-    expect(byId.get(mixed)?.mentions[0]?.entryId).toBe(live.id)
+    expect(byId.has(mixed)).toBe(false)
     expect(text).not.toContain(uniquePhrase)
     expect(text).not.toContain('bodyText')
   })
 
-  it('leaves out the excluded entry and shows only the other mentions of a shared claim', async () => {
+  it('excludes shared global representations from all lanes even after permanent deletion', async () => {
     const excluded = await archive.entry('excluded entry')
     const other = await archive.entry('other entry')
     const onlyExcluded = await seedClaim('only excluded', {
@@ -127,8 +125,26 @@ describe('retrieve_claim_candidates', () => {
 
     const ids = data.claims.map(({ id }) => id)
     expect(ids).not.toContain(onlyExcluded)
-    const claim = data.claims.find(({ id }) => id === shared)
-    expect(claim?.mentions.map(({ entryId }) => entryId)).toEqual([other.id])
+    expect(ids).not.toContain(shared)
+    const search = () =>
+      retrieve({
+        entryIds: [other.id],
+        oppositeQueryText: 'opposite',
+        arabicQuery: 'only excluded shared',
+      })
+    const scoped = await search()
+    expect(scoped.data.claims).toEqual([])
+    await archive.payload.delete({
+      collection: 'entries',
+      id: excluded.id,
+      trash: true,
+      overrideAccess: true,
+    })
+    expect((await search()).data.claims).toEqual([])
+    for (const idsInLane of Object.values(scoped.data.lanes)) {
+      expect(idsInLane).not.toContain(onlyExcluded)
+      expect(idsInLane).not.toContain(shared)
+    }
   })
 
   it('runs the polarity lane only with oppositeQueryText, in one query request', async () => {

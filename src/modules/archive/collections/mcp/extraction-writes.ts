@@ -1,12 +1,14 @@
 import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 
-import type { ClaimRef, ExtractionPlan } from '../../model/extraction-plan'
+import type { ClaimRef, ExtractionPlan, Original } from '../../model/extraction-plan'
 import { claimEmbeddingModel } from '../../model/claim-embedding'
 import { inOrder, txRows, vectorParam } from './db'
+import { digest, provenance, engineVersion } from './engine'
+import { inScope } from './claim-candidates'
 import { ArchiveToolError } from './tool-response'
 
-export type EntryRow = {
+export type EntryRow = Original & {
   id: number
   body_text: string | null
   default_occurred_at: string | null
@@ -19,6 +21,7 @@ type Write = {
   entry: EntryRow
   plan: ExtractionPlan
   vectors: readonly (readonly number[])[]
+  model: string
   fingerprint: string
 }
 
@@ -26,12 +29,25 @@ type Resolve = (ref: ClaimRef) => number
 
 const own = (req: PayloadRequest) => ({ overrideAccess: true, req, depth: 0 }) as const
 
-const createClaims = (req: PayloadRequest, { plan, vectors }: Write) =>
+const createClaims = (req: PayloadRequest, { plan, vectors, model, fingerprint, entry }: Write) =>
   inOrder(
     plan.claims.map((claim, index) => async () => {
+      const engine = provenance(model, fingerprint, [entry.id, claim.kind, claim.statement])
+      const {
+        rows: [existing],
+      } = await txRows<{ id: number; statement: string }>(
+        req,
+        sql`
+        SELECT id,statement FROM claims WHERE engine_idempotency_key=${engine.idempotencyKey} FOR SHARE`,
+      )
+      if (existing) {
+        if (existing.statement !== claim.statement) throw new ArchiveToolError('claim-edited')
+        return { tempKey: claim.tempKey, id: existing.id, reused: true }
+      }
       const { id } = await req.payload.create({
         collection: 'claims',
         data: {
+          engine,
           kind: claim.kind,
           language: claim.language,
           statement: claim.statement,
@@ -50,12 +66,22 @@ const createClaims = (req: PayloadRequest, { plan, vectors }: Write) =>
     }),
   )
 
-const createMentions = (req: PayloadRequest, { entry, plan }: Write, resolve: Resolve) =>
+const createMentions = (
+  req: PayloadRequest,
+  { entry, plan, model, fingerprint }: Write,
+  resolve: Resolve,
+) =>
   inOrder(
     plan.mentions.map((mention) => async () => {
       const { id } = await req.payload.create({
         collection: 'mentions',
         data: {
+          engine: provenance(model, fingerprint, [
+            entry.id,
+            fingerprint,
+            resolve(mention.claim),
+            mention.verbatimExcerpt,
+          ]),
           verbatimExcerpt: mention.verbatimExcerpt,
           entry: entry.id,
           claim: resolve(mention.claim),
@@ -73,14 +99,68 @@ const createMentions = (req: PayloadRequest, { entry, plan }: Write, resolve: Re
     }),
   )
 
-const createConnections = (req: PayloadRequest, { plan }: Write, resolve: Resolve) =>
+const checkConnection = async (
+  req: PayloadRequest,
+  entryId: number,
+  { source, target, type }: { source: number; target: number; type: string },
+) => {
+  const symmetric = type === 'tension' || type === 'recurs'
+  const {
+    rows: [existing],
+  } = await txRows(
+    req,
+    sql`SELECT id FROM connections WHERE type=${type}
+    AND ((source_claim_id=${source} AND target_claim_id=${target}) OR
+      (${symmetric} AND target_claim_id=${source} AND source_claim_id=${target})) FOR SHARE`,
+  )
+  if (existing) throw new ArchiveToolError('connection-already-reviewed-or-proposed')
+  const { rows } = await txRows(
+    req,
+    sql`
+    WITH evidence AS (
+      SELECT m.claim_id,m.entry_id,m.voice_type,m.verbatim_excerpt,m.source_id,e.date_precision,
+        coalesce(m.occurred_at,e.occurred_at,e.written_at) AS event_date
+      FROM mentions m JOIN entries e ON e.id=m.entry_id
+      WHERE m.claim_id IN (${source},${target}) AND ${inScope({})} AND e.kind <> 'dream'
+        AND strpos(e.body_text,m.verbatim_excerpt)>0
+        AND m.stance IS DISTINCT FROM 'hunch'
+    )
+    SELECT 1 FROM evidence a CROSS JOIN evidence b
+    WHERE a.claim_id=${source} AND b.claim_id=${target} AND ${entryId} IN (a.entry_id,b.entry_id)
+      AND a.verbatim_excerpt<>b.verbatim_excerpt
+      AND (${type !== 'recurs'} OR (a.entry_id<>b.entry_id AND (a.source_id IS NULL OR a.source_id IS DISTINCT FROM b.source_id)))
+      AND (${type !== 'evolves-from'} OR (a.voice_type='self' AND b.voice_type='self' AND a.entry_id<>b.entry_id
+        AND a.date_precision='exact' AND b.date_precision='exact' AND a.event_date>b.event_date))
+    LIMIT 1`,
+  )
+  if (!rows.length)
+    throw new ArchiveToolError('validation-failed', {
+      reason: 'missing-independent-or-ordered-evidence',
+    })
+  return [type, ...(symmetric ? [source, target].toSorted((a, b) => a - b) : [source, target])]
+}
+
+const createConnections = (
+  req: PayloadRequest,
+  { plan, model, fingerprint, entry }: Write,
+  resolve: Resolve,
+) =>
   inOrder(
     plan.connections.map((connection) => async () => {
+      const source = resolve(connection.source)
+      const target = resolve(connection.target)
+      const identity = await checkConnection(req, entry.id, {
+        source,
+        target,
+        type: connection.type,
+      })
       const { id } = await req.payload.create({
         collection: 'connections',
         data: {
-          sourceClaim: resolve(connection.source),
-          targetClaim: resolve(connection.target),
+          sourceClaim: source,
+          targetClaim: target,
+          engine: provenance(model, fingerprint, identity),
+          qualification: connection.qualification,
           type: connection.type,
           rationale: connection.rationale,
           origin: connection.origin,
@@ -95,9 +175,21 @@ const createConnections = (req: PayloadRequest, { plan }: Write, resolve: Resolv
 const createLifeEvents = (req: PayloadRequest, { entry, plan }: Write) =>
   inOrder(
     plan.lifeEvents.map((event) => async () => {
+      const importRef =
+        'extraction:' + digest([entry.id, event.dateProvenance?.anchorPhrase, event.title])
+      const {
+        docs: [existing],
+      } = await req.payload.find({
+        collection: 'life-events',
+        where: { importRef: { equals: importRef } },
+        limit: 1,
+        ...own(req),
+      })
+      if (existing) return existing.id
       const { id } = await req.payload.create({
         collection: 'life-events',
         data: {
+          importRef,
           title: event.title,
           occurredAt: event.occurredAt,
           datePrecision: event.datePrecision,
@@ -133,10 +225,16 @@ export const writeExtraction = async (req: PayloadRequest, write: Write) => {
     () =>
       txRows(
         req,
-        sql`UPDATE "entries" SET "processing_last_extracted_fingerprint" = ${fingerprint}
+        sql`UPDATE "entries" SET "processing_last_extracted_fingerprint" = ${fingerprint},
+          processing_extraction_version=${engineVersion}, processing_last_extracted_at=clock_timestamp()
           WHERE "id" = ${entry.id} AND "deleted_at" IS NULL AND "processing_content_fingerprint" = ${fingerprint}`,
       ),
   ])
   if (marked.rowCount !== 1) throw new ArchiveToolError('fingerprint-mismatch')
-  return { claims, mentions, connections, lifeEvents }
+  return {
+    claims: claims.filter((claim) => !('reused' in claim)),
+    mentions,
+    connections,
+    lifeEvents,
+  }
 }

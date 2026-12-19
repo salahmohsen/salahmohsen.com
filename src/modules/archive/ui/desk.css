@@ -1,0 +1,282 @@
+.archive-desk {
+  --rule: 1px solid var(--border);
+  --text-sm: 0.875rem;
+  --nav-fill: var(--foreground);
+  --font-body: var(--font-inter), var(--font-plex-arabic), sans-serif;
+  --editorial: var(--font-playfair-display), var(--font-amiri), serif;
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  min-inline-size: 0;
+  margin-block: var(--space-4) var(--space-8);
+  color: var(--foreground);
+  font: 400 var(--text-sm)/1.55 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.archive-desk :where(div, form, section, details, fieldset) {
+  min-inline-size: 0;
+}
+.archive-desk :is(h1, h2, h3, p, blockquote, fieldset) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.archive-desk :is(h1, h2, h3, summary) {
+  font-weight: 500;
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+.archive-desk h1 {
+  font-size: var(--text-xl);
+  letter-spacing: -0.035em;
+}
+.archive-desk summary {
+  cursor: pointer;
+  padding-block: var(--space-2);
+}
+.archive-desk img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+.archive-desk a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  color: inherit;
+}
+.archive-desk small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.archive-desk [role='alert'] {
+  color: var(--danger);
+}
+.archive-desk :is(textarea, blockquote) {
+  unicode-bidi: plaintext;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.archive-desk blockquote {
+  border-inline-start: 2px solid var(--border-strong);
+  padding-inline-start: var(--space-3);
+  max-inline-size: 70ch;
+}
+.archive-stack {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+.archive-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.archive-line {
+  border-block-start: 1px solid var(--border);
+  padding-block: var(--space-3);
+}
+.archive-columns {
+  display: grid;
+  gap: var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+}
+
+.archive-desk [hidden] {
+  display: none;
+}
+[data-theme='dark'] .archive-desk {
+  --nav-fill: #fff;
+}
+.archive-desk:lang(ar) {
+  --text-sm: 0.9375rem;
+}
+.archive-desk:lang(ar) small {
+  font-size: var(--text-xs);
+}
+.archive-desk :dir(rtl) {
+  letter-spacing: normal;
+}
+.archive-desk :is(a, summary, button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.archive-stack {
+  align-content: start;
+}
+.desk-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.desk-bar {
+  justify-content: space-between;
+}
+.desk-bar > div > small {
+  font:
+    500 12px/1.6 var(--font-plex-mono),
+    var(--font-plex-arabic),
+    monospace;
+}
+.archive-workspace,
+.desk-reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.archive-workspace,
+.desk-reading > .desk-bar,
+.desk-reading > header {
+  border-block-end: var(--rule);
+}
+.archive-workspace > *,
+.desk-reader > * {
+  padding: var(--desk-inset);
+}
+
+.archive-workspace > * + *,
+.desk-reader > aside {
+  border-block-start: var(--rule);
+}
+.desk-lead {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+.desk-lead small {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--control-height-sm);
+  font-weight: 500;
+}
+.archive-desk .desk-editorial {
+  font: 500 var(--text-xl)/1.35 var(--editorial);
+  letter-spacing: -0.025em;
+}
+.archive-desk .desk-editorial:dir(rtl) {
+  font:
+    400 var(--text-xl)/1.6 var(--font-amiri),
+    serif;
+  letter-spacing: normal;
+}
+.desk-lead p {
+  font-size: var(--text-base);
+  line-height: 1.65;
+}
+
+.desk-jump {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+  background: none;
+  font: 500 1em var(--font-body);
+  color: inherit;
+  cursor: pointer;
+  min-block-size: 32px;
+}
+.desk-jump:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.archive-desk:dir(rtl) :is(.desk-jump, .desk-bar) svg.lucide-arrow-right,
+.archive-desk:dir(rtl) .lucide-arrow-left {
+  transform: scaleX(-1);
+}
+@container (width>=760px) {
+  .archive-workspace {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+  .archive-workspace > .desk-lead {
+    border-block-start: 0;
+    border-inline-start: var(--rule);
+  }
+  .archive-workspace:not(:has(.desk-lead)) > form {
+    grid-column: 1/-1;
+  }
+  .desk-reader {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+  #desk-content > .desk-reader {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  }
+  .desk-reader > aside {
+    border-block-start: 0;
+    border-inline-start: var(--rule);
+  }
+}
+@media (pointer: coarse) {
+  .archive-desk :is(button, a, summary) {
+    min-block-size: 44px;
+  }
+  .archive-desk a {
+    display: inline-flex;
+    align-items: center;
+  }
+  .archive-desk :is(input, textarea, select) {
+    font-size: 16px;
+  }
+}
+
+.archive-desk mark {
+  background: var(--accent-subtle);
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.archive-desk .desk-reader figure {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.archive-desk .desk-reader figure img {
+  max-block-size: 18rem;
+  object-fit: contain;
+}
+.archive-desk .archive-columns details p {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+.desk-frame #desk-content > .desk-review {
+  padding: var(--desk-inset) 0 0;
+  gap: 0;
+}
+.desk-review > :is(.desk-bar, small) {
+  padding-inline: var(--desk-inset);
+}
+.desk-review > small {
+  padding-block: var(--space-2) var(--desk-inset);
+}
+.desk-review .archive-columns {
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.desk-review .archive-columns > section {
+  border-block-start: var(--rule);
+  padding: var(--desk-inset);
+}
+@container (width >= 44rem) {
+  .desk-review .archive-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .desk-review .archive-columns > section + section {
+    border-inline-start: var(--rule);
+  }
+}
+.desk-review h3 {
+  margin-block-end: var(--space-2);
+}
+.desk-review button[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.archive-desk .desk-reader .archive-line > div > a:first-child {
+  display: inline-block;
+  margin-block-end: var(--space-3);
+  font: 600 20px/1.5 var(--editorial);
+}

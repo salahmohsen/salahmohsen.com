@@ -23,9 +23,16 @@ import {
 import {
   addClaimSearchIndexes,
   archiveMcpTools,
+  archivePrompts,
   archiveSynthesisTools,
+  invitationEndpoint,
+  discoveryEndpoint,
   collections as archiveCollections,
   globals as archiveGlobals,
+  readingEndpoint,
+  browseEndpoints,
+  captureEndpoint,
+  providerEndpoints,
 } from './modules/archive/collections'
 import { migrations } from './migrations'
 
@@ -72,53 +79,21 @@ export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
-    dashboard: {
-      widgets: [],
-      defaultLayout: [
-        {
-          widgetSlug: 'collection-query',
-          width: 'medium',
-          data: {
-            title: 'Entries Needing Review',
-            relatedCollection: 'entries',
-            where: { needsReview: { equals: true } },
-            sortField: 'updatedAt',
-            sortDirection: 'desc',
-            limit: 5,
-          },
-        },
-        {
-          widgetSlug: 'collection-query',
-          width: 'medium',
-          data: {
-            title: 'Proposed Life Events',
-            relatedCollection: 'life-events',
-            where: { status: { equals: 'proposed' } },
-            sortField: 'updatedAt',
-            sortDirection: 'desc',
-            limit: 5,
-          },
-        },
-        {
-          widgetSlug: 'collection-query',
-          width: 'medium',
-          data: {
-            title: 'Incubating Creative Seeds',
-            relatedCollection: 'creative-seeds',
-            where: { status: { equals: 'incubating' } },
-            sortField: 'updatedAt',
-            sortDirection: 'desc',
-            limit: 5,
-          },
-        },
-        { widgetSlug: 'activity', width: 'medium' },
-        { widgetSlug: 'collections', width: 'full' },
-      ],
+    components: {
+      views: { dashboard: { Component: '/modules/archive/ui/payload-dashboard#ArchiveDashboard' } },
     },
   },
   serverURL: ENV.SERVER_URL ?? '',
   collections,
   globals: archiveGlobals,
+  endpoints: [
+    readingEndpoint,
+    ...browseEndpoints,
+    captureEndpoint,
+    ...providerEndpoints,
+    invitationEndpoint,
+    discoveryEndpoint,
+  ],
   queryPresets: { access: privateAccess, constraints: {} },
   editor: lexicalEditor(),
   secret: ENV.PAYLOAD_SECRET,
@@ -146,6 +121,7 @@ export default buildConfig({
         collections,
         globals: archiveGlobals,
         allowed: archiveMcpTools,
+        prompts: archivePrompts,
         tools: archiveSynthesisTools({
           apiKey: ENV.VOYAGE_API_KEY,
           baseUrl: ENV.VOYAGE_BASE_URL,

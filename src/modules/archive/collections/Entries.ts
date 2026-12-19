@@ -21,6 +21,7 @@ import {
 } from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
+import { markLostGrounds } from './mcp/claim-candidates'
 import { entryKinds, languages } from '../model/archive-options'
 import { hasEntryTextContent } from '../model/entry-text'
 import { correspondenceField, guardMessageRestore, isCorrespondence } from './entry-correspondence'
@@ -30,12 +31,25 @@ import {
   omitDeletedUploads,
   unlinkFromEntries,
 } from './entry-links'
-import { bidi, datePrecisionField, validateCalendarDate } from './fields'
+import {
+  archiveContext,
+  bidi,
+  datePrecisionField,
+  ownerBacklink,
+  ownerField,
+  selection,
+  validateCalendarDate,
+} from './fields'
 
 const PrivateUploadsFeature = createServerFeature({
   key: 'privateUploads',
   dependencies: ['upload'],
   feature: { ClientFeature: '/modules/archive/ui/private-uploads#PrivateUploadsFeatureClient' },
+})
+
+const SideNoteFeature = createServerFeature({
+  key: 'sideNote',
+  feature: { ClientFeature: '/modules/archive/ui/side-note-lexical#SideNoteFeatureClient' },
 })
 
 const validateEntryBody: RichTextField['validate'] = async (value, options) => {
@@ -73,6 +87,7 @@ export const Entries = {
     beforeChange: [guardMessageRestore, entryBeforeChange],
     beforeDelete: [
       async ({ id, req }) => {
+        await markLostGrounds(req, id)
         await req.payload.delete({
           collection: 'mentions',
           where: { entry: { equals: id } },
@@ -83,6 +98,7 @@ export const Entries = {
     ],
   },
   fields: [
+    archiveContext(),
     {
       type: 'tabs',
       tabs: [
@@ -128,6 +144,7 @@ export const Entries = {
                   }),
                   UploadFeature({ enabledCollections: ['private-media'] }),
                   PrivateUploadsFeature(),
+                  SideNoteFeature(),
                   InlineToolbarFeature(),
                 ],
                 admin: {
@@ -158,12 +175,15 @@ export const Entries = {
               relationTo: ['sources', 'people'],
               hasMany: true,
             },
+            { ...selection('encounters'), access: ownerField },
             { name: 'sourceUrl', type: 'text' },
           ],
         },
         {
           label: 'Backlinks',
           fields: [
+            ownerBacklink('inquiries', 'entries'),
+            ownerBacklink('projects', 'entries'),
             {
               name: 'mentions',
               label: 'Evidence',
@@ -215,10 +235,12 @@ export const Entries = {
           fields: [
             { name: 'contentFingerprint', type: 'text', admin: { readOnly: true } },
             { name: 'lastExtractedFingerprint', type: 'text', admin: { readOnly: true } },
+            { name: 'extractionVersion', type: 'text', access: adminOnlyField },
+            { name: 'lastExtractedAt', type: 'date', access: adminOnlyField },
             {
               name: 'importRef',
               type: 'text',
-              access: { ...adminOnlyField, read: isAdminUserField },
+              access: ownerField,
               admin: { readOnly: true },
             },
           ],

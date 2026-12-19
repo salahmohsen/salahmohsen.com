@@ -9,6 +9,7 @@ import {
   type LaneResults,
   type MentionRow,
 } from './claim-candidates'
+import { entryIds } from './evidence'
 import type { Embedder } from './voyage'
 import { archiveTool } from './tool-response'
 
@@ -23,6 +24,7 @@ const input = z.strictObject({
       'Arabic stems for the lexical lane. Matching is by substring of the normalized word (diacritics, hamza, alef-maqsura, ta marbuta and digits folded), so pass the stem: طرد finds اتطردت and الطرد.',
     ),
   oppositeQueryText: text.optional().describe('The opposite stance, for the polarity lane.'),
+  entryIds: entryIds.optional(),
   excludeEntryId: z.number().int().positive().optional(),
   limitPerLane: z.number().int().min(1).max(15).default(6),
 })
@@ -74,7 +76,7 @@ export const retrieveClaimCandidates = (embed: Embedder) =>
   archiveTool(
     {
       description:
-        'Finds archive claims related to a new entry, in four independent lanes: semantic (query embedding), polarity (embedding of the opposite stance), lexical (stem-based Arabic and English substring matching on normalized text) and sources (source-voiced claims by the query embedding). Claims that appear only on trashed entries never show. Returns each lane in its own order with its own scores and a few live mentions per claim; nothing is fused or ranked across lanes.',
+        'Only with permission to send query text to Voyage. Supply entryIds for limited scope. Finds archive claims related to a new entry, in four independent lanes: semantic (query embedding), polarity (embedding of the opposite stance), lexical (stem-based Arabic and English substring matching on normalized text) and sources (source-voiced claims by the query embedding). Claims that appear only on trashed entries never show. Shared claims with out-of-scope evidence omit statement and pivot. Returns each lane in its own order with its own scores and a few live mentions per claim; nothing is fused or ranked across lanes.',
       input,
       annotations: { title: 'Retrieve claim candidates', readOnlyHint: true },
     },
@@ -88,13 +90,14 @@ export const retrieveClaimCandidates = (embed: Embedder) =>
         arabicQuery: args.arabicQuery,
         queryVector,
         oppositeVector,
+        entryIds: args.entryIds,
         excludeEntryId: args.excludeEntryId,
         limit: args.limitPerLane,
       })
       const { scores, ids } = rankedClaims(lanes)
       const [claims, mentions] = await Promise.all([
-        claimRows(req, ids),
-        liveMentions(req, ids, args.excludeEntryId),
+        claimRows(req, ids, args),
+        liveMentions(req, ids, args),
       ])
       const mentionsByClaim = groupByClaim(mentions)
       const results = claims.map((claim) => {

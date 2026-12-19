@@ -4,7 +4,7 @@ import { archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { normalizeArabicSearch } from '../model/arabic-search'
 import { claimKinds, languages } from '../model/archive-options'
-import { bidi } from './fields'
+import { archiveContext, bidi, engineField, ownerBacklink } from './fields'
 
 export const Claims = {
   slug: 'claims',
@@ -48,6 +48,7 @@ export const Claims = {
   },
   versions: false,
   fields: [
+    archiveContext(),
     {
       type: 'row',
       fields: [
@@ -61,6 +62,7 @@ export const Claims = {
       ],
     },
     { name: 'statement', type: 'textarea', required: true, admin: bidi },
+    engineField(),
     {
       type: 'collapsible',
       label: 'Search Index',
@@ -81,6 +83,7 @@ export const Claims = {
       type: 'collapsible',
       label: 'Backlinks',
       fields: [
+        ownerBacklink('inquiries', 'claims'),
         {
           name: 'mentions',
           label: 'Evidence',

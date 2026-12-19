@@ -207,7 +207,10 @@ jobs:
       - name: Apply migrations
         run: pnpm db:migrate
       - name: End-to-end tests against the built application
-        run: pnpm test:e2e
+        run: |
+          export DISCOVERY_PERMIT_DIR="$(mktemp -d "$RUNNER_TEMP/discovery.XXXXXXXX")"
+          trap 'rm -rf -- "$DISCOVERY_PERMIT_DIR"' EXIT
+          pnpm test:e2e
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:

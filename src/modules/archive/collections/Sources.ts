@@ -1,30 +1,37 @@
-import type { CollectionConfig } from 'payload'
+import type { CollectionConfig, TextField } from 'payload'
 
-import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
+import { adminOnlyField, archiveReadOnlyForAgents } from '@/core/server/access'
 
 import { languages, sourceTypes } from '../model/archive-options'
 import { lockEntryLinks, unlinkFromEntries } from './entry-links'
-import { aliasesField, bidi } from './fields'
+import { keepEpisodeTargets } from './episode-target'
+import { aliasesField, bidi, keyHooks, ownerBacklink } from './fields'
+
+const providerId = (name: string, pattern = /^[1-9]\d*$/) =>
+  ({
+    name,
+    type: 'text',
+    unique: true,
+    access: adminOnlyField,
+    hooks: keyHooks(),
+    validate: (value) =>
+      value == null || pattern.test(value) || 'Use a canonical provider identifier.',
+  }) satisfies TextField
 
 export const Sources = {
   slug: 'sources',
-  access: archiveCreateForAgents,
+  access: archiveReadOnlyForAgents,
   admin: {
     group: 'Brain',
     useAsTitle: 'title',
     defaultColumns: ['title', 'type', 'creator', 'status', 'needsReview'],
   },
   llmInstructions:
-    'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Agents can find, count and create sources; check for an existing title or alias before creating one.',
+    'Books, films, series, poems, essays, podcasts and other sources the archive refers to. Read only. A reference to a work does not establish agreement with its author.',
   hooks: {
     afterDelete: [unlinkFromEntries('sources')],
     beforeOperation: [lockEntryLinks],
-    beforeChange: [
-      ({ data, operation, req }) =>
-        operation === 'create' && req.user?.collection === 'agents'
-          ? { ...data, needsReview: true }
-          : data,
-    ],
+    beforeChange: [keepEpisodeTargets],
   },
   versions: false,
   fields: [
@@ -50,6 +57,59 @@ export const Sources = {
     },
     { name: 'url', type: 'text' },
     {
+      name: 'identifiers',
+      type: 'group',
+      fields: [
+        providerId('traktMovieId'),
+        providerId('traktShowId'),
+        providerId('tmdbMovieId'),
+        providerId('tmdbShowId'),
+        providerId('googleBooksId', /^\S+$/),
+        providerId('isbn10', /^\d{9}[\dX]$/),
+        providerId('isbn13', /^97[89]\d{10}$/),
+        providerId('goodreadsBookId'),
+        providerId('goodreadsWorkId'),
+      ],
+    },
+    {
+      name: 'provenance',
+      type: 'array',
+      access: adminOnlyField,
+      fields: [
+        {
+          name: 'provider',
+          type: 'select',
+          required: true,
+          options: ['manual', 'trakt', 'tmdb', 'google-books', 'goodreads', 'isbn'],
+        },
+        { name: 'url', type: 'text' },
+        { name: 'retrievedAt', type: 'date' },
+      ],
+    },
+    { name: 'originalTitle', type: 'text', admin: bidi, access: adminOnlyField },
+    { name: 'originalLanguage', type: 'text', access: adminOnlyField },
+    {
+      name: 'translations',
+      type: 'array',
+      access: adminOnlyField,
+      fields: [
+        { name: 'language', type: 'text', required: true },
+        { name: 'title', type: 'text', required: true, admin: bidi },
+      ],
+    },
+    {
+      name: 'edition',
+      type: 'group',
+      access: adminOnlyField,
+      fields: [
+        { name: 'label', type: 'text', admin: bidi },
+        { name: 'publisher', type: 'text', admin: bidi },
+        { name: 'year', type: 'number' },
+        { name: 'language', type: 'text' },
+        { name: 'translator', type: 'text', admin: bidi },
+      ],
+    },
+    {
       type: 'collapsible',
       label: 'Aliases',
       admin: { initCollapsed: true },
@@ -59,6 +119,9 @@ export const Sources = {
       type: 'collapsible',
       label: 'Backlinks',
       fields: [
+        ownerBacklink('encounters', 'source'),
+        ownerBacklink('inquiries', 'sources'),
+        ownerBacklink('projects', 'sources'),
         {
           name: 'mentions',
           label: 'Evidence',

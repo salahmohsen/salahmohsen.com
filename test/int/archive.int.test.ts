@@ -31,6 +31,9 @@ const backendPid = async (req: PayloadRequest) => {
 
 const missingId = 2_147_483_647
 const archiveCollections = [
+  'encounters',
+  'inquiries',
+  'projects',
   'entries',
   'sources',
   'people',
@@ -279,6 +282,56 @@ describe('archive', () => {
       await selfMention(claimB)
     })
 
+    it('keeps graph provenance and distinct evidence through dismissal and reopening', async () => {
+      const owner = { user: asUser, overrideAccess: false, depth: 0 } as const
+      const engine = { version: '1', inputFingerprint: tag, idempotencyKey: tag, model: 'test' }
+      const link = {
+        sourceClaim: claimA,
+        type: 'tension',
+        targetClaim: claimB,
+        qualification: 'partial',
+        rationale: tag,
+        engine,
+      }
+      const connection = await make('connections', link)
+      await expect(make('connections', link)).rejects.toBeInstanceOf(ValidationError)
+      const supporting = await selfMention(claimA)
+      const counter = await selfMention(claimB)
+      const evidence = {
+        claims: [claimA, claimB],
+        connections: [connection.id],
+        supportingMentions: [supporting.id],
+        counterevidenceMentions: [counter.id],
+        premise: tag,
+        engine,
+      }
+      const seed = await make('creative-seeds', {
+        ...evidence,
+        workingQuestion: tag,
+        seedType: 'tension',
+      })
+      for (const status of ['dismissed', 'confirmed'] as const) {
+        expect(
+          await payload.update({
+            collection: 'connections',
+            id: connection.id,
+            data: { status },
+            ...owner,
+          }),
+        ).toMatchObject({ ...link, status })
+      }
+      for (const status of ['dismissed', 'incubating'] as const) {
+        expect(
+          await payload.update({
+            collection: 'creative-seeds',
+            id: seed.id,
+            data: { status },
+            ...owner,
+          }),
+        ).toMatchObject({ ...evidence, status })
+      }
+    })
+
     it('rejects a claim connected to itself', async () => {
       await expect(connect(claimA, 'supports', claimA)).rejects.toMatchObject({
         data: { errors: [{ path: 'targetClaim' }] },
@@ -371,8 +424,8 @@ describe('archive', () => {
     })
   })
 
-  describe('agent-created records', () => {
-    const create = async <Slug extends 'life-events' | 'people' | 'sources'>(
+  describe('archive authorship', () => {
+    const create = async <Slug extends (typeof archiveCollections)[number]>(
       collection: Slug,
       data: Record<string, unknown>,
       user: typeof asAgent | typeof asUser,
@@ -388,42 +441,185 @@ describe('archive', () => {
       return doc
     }
 
-    it('keeps an agent life event proposed and ignores its duplicate link', async () => {
+    it('restricts life events and duplicate links to owners', async () => {
       const original = await make('life-events', { title: `original ${tag}` })
       const data = { title: `event ${tag}`, status: 'confirmed', possibleDuplicateOf: original.id }
 
-      const byAgent = await create('life-events', data, asAgent)
+      await expect(create('life-events', data, asAgent)).rejects.toMatchObject({ status: 403 })
       const byUser = await create('life-events', data, asUser)
 
-      expect(byAgent.status).toBe('proposed')
-      expect(byAgent.possibleDuplicateOf ?? null).toBeNull()
       expect(byUser.status).toBe('confirmed')
       expect(byUser.possibleDuplicateOf).toBe(original.id)
     })
 
-    it('keeps an agent person proposed and ignores its merge target', async () => {
+    it('restricts people and merges to owners', async () => {
       const target = await make('people', { name: `target ${tag}` })
       const data = { name: `person ${tag}`, reviewStatus: 'verified', mergedInto: target.id }
 
-      const byAgent = await create('people', data, asAgent)
+      await expect(create('people', data, asAgent)).rejects.toMatchObject({ status: 403 })
       const byUser = await create('people', data, asUser)
 
-      expect(byAgent.reviewStatus).toBe('proposed')
-      expect(byAgent.mergedInto ?? null).toBeNull()
       expect(byUser.reviewStatus).toBe('verified')
       expect(byUser.mergedInto).toBe(target.id)
     })
 
-    it('flags every agent source for review and leaves user sources as written', async () => {
+    it('restricts sources and review flags to owners', async () => {
       const data = { title: `source ${tag}`, type: 'book', needsReview: false }
 
-      const byAgent = await create('sources', data, asAgent)
+      await expect(create('sources', data, asAgent)).rejects.toMatchObject({ status: 403 })
       const byUser = await create('sources', data, asUser)
       const flagged = await create('sources', { ...data, needsReview: true }, asUser)
 
-      expect(byAgent.needsReview).toBe(true)
       expect(byUser.needsReview).toBe(false)
       expect(flagged.needsReview).toBe(true)
+    })
+
+    it('prevents agents from reserving provider IDs or supplying edition and provenance data', async () => {
+      const data = {
+        title: tag,
+        type: 'book',
+        identifiers: { googleBooksId: tag },
+        edition: { publisher: tag },
+        originalTitle: tag,
+        originalLanguage: 'ar',
+        translations: [{ language: 'en', title: tag }],
+        provenance: [{ provider: 'manual' }],
+      }
+      await expect(create('sources', data, asAgent)).rejects.toMatchObject({ status: 403 })
+      expect(
+        await payload.count({
+          collection: 'sources',
+          where: { 'identifiers.googleBooksId': { equals: tag } },
+          overrideAccess: true,
+        }),
+      ).toMatchObject({ totalDocs: 0 })
+      expect(await create('sources', data, asUser)).toMatchObject(data)
+    })
+
+    it('scopes canonical IDs by provider and kind, and repeat events by origin', async () => {
+      const id = String(Date.now())
+      const film = { title: tag, type: 'film', identifiers: { traktMovieId: id, tmdbMovieId: id } }
+      await create('sources', film, asUser)
+      await expect(
+        create('sources', { ...film, identifiers: { traktMovieId: ` ${id} ` } }, asUser),
+      ).rejects.toBeInstanceOf(ValidationError)
+      const show = await create(
+        'sources',
+        { title: tag, type: 'series', identifiers: { traktShowId: id, tmdbShowId: id } },
+        asUser,
+      )
+      const activity = { source: show.id, activity: 'watched' }
+      const event = { ...activity, origin: 'trakt', externalEventKey: tag }
+      expect(await create('encounters', event, asUser)).toMatchObject({
+        ...event,
+        datePrecision: 'unknown',
+      })
+      await expect(create('encounters', event, asUser)).rejects.toBeInstanceOf(ValidationError)
+      await create('encounters', { ...event, origin: 'manual' }, asUser)
+      await create('encounters', activity, asUser)
+      await create('encounters', activity, asUser)
+      const stored = await payload.findByID({
+        collection: 'sources',
+        id: show.id,
+        user: asUser,
+        overrideAccess: false,
+        depth: 0,
+      })
+      expect(stored.encounters?.totalDocs ?? stored.encounters?.docs?.length).toBe(4)
+    })
+
+    it('requires a date for known precision and a complete rating target after partial edits', async () => {
+      const show = await create('sources', { title: tag, type: 'series' }, asUser)
+      const episode = {
+        source: show.id,
+        activity: 'watched',
+        rating: 9,
+        ratingScope: 'episode',
+        seasonNumber: 0,
+        episodeNumber: 2,
+        episodeTitle: tag,
+      }
+      const stored = await create('encounters', episode, asUser)
+      expect(stored).toMatchObject(episode)
+      const book = await create('sources', { title: tag, type: 'book' }, asUser)
+      await expect(
+        payload.update({
+          collection: 'sources',
+          id: show.id,
+          user: asUser,
+          overrideAccess: false,
+          data: { type: 'book' },
+        }),
+      ).rejects.toBeInstanceOf(ValidationError)
+      const edit = (data: Record<string, unknown>) =>
+        payload.update({
+          collection: 'encounters',
+          id: stored.id,
+          data,
+          user: asUser,
+          overrideAccess: false,
+        })
+      for (const data of [
+        { source: book.id },
+        { seasonNumber: null },
+        { episodeNumber: null },
+        { episodeNumber: 1.5 },
+        { rating: null },
+        { ratingScope: null },
+        { datePrecision: 'year' },
+        { occurredAt: '2024-01-01' },
+      ]) {
+        await expect(edit(data)).rejects.toBeInstanceOf(ValidationError)
+      }
+      const season = {
+        ratingScope: 'season',
+        episodeNumber: null,
+        episodeTitle: null,
+        occurredAt: '2024-01-01T00:00:00.000Z',
+        datePrecision: 'year',
+      }
+      expect(await edit(season)).toMatchObject(season)
+      await expect(edit({ seasonNumber: null })).rejects.toBeInstanceOf(ValidationError)
+    })
+
+    it('links writing to a work and one encounter without exposing private selections or changing its fingerprint', async () => {
+      const owner = { user: asUser, overrideAccess: false, depth: 0 } as const
+      const source = await create('sources', { title: tag, type: 'book' }, asUser)
+      const encounter = await create('encounters', { source: source.id, activity: 'read' }, asUser)
+      const subjects = [{ relationTo: 'sources', value: source.id }]
+      const entry = await create(
+        'entries',
+        { title: tag, kind: 'note', body: richBody(tag), subjects },
+        asUser,
+      )
+      const processing = { extractionVersion: '1', lastExtractedAt: '2026-01-01T00:00:00.000Z' }
+      const encounters = [encounter.id]
+      await payload.update({
+        collection: 'entries',
+        id: entry.id,
+        data: { encounters, processing },
+        ...owner,
+      })
+      const material = { entries: [entry.id], sources: [source.id] }
+      const inquiry = await create('inquiries', { question: tag, ...material, encounters }, asUser)
+      const project = await create(
+        'projects',
+        { title: tag, ...material, inquiries: [inquiry.id] },
+        asUser,
+      )
+      const get = { collection: 'entries', id: entry.id, ...owner } as const
+      const saved = await payload.findByID(get)
+      expect(saved).toMatchObject({
+        subjects,
+        encounters,
+        bodyText: tag,
+        processing: { ...processing, contentFingerprint: entry.processing?.contentFingerprint },
+      })
+      expect(joinIds(saved.inquiries)).toEqual([inquiry.id])
+      expect(joinIds(saved.projects)).toEqual([project.id])
+      const agentRead = await payload.findByID({ ...get, user: asAgent, depth: 2 })
+      for (const name of ['encounters', 'inquiries', 'projects', 'body'])
+        expect(agentRead).not.toHaveProperty(name)
     })
   })
 
@@ -512,7 +708,20 @@ describe('archive', () => {
       })
       const mentioned = await mention(entry.id, claim.id)
 
+      const visible = (user: typeof asAgent | typeof asUser) =>
+        payload
+          .find({
+            collection: 'mentions',
+            where: { id: { equals: mentioned.id } },
+            user,
+            depth: 0,
+            overrideAccess: false,
+          })
+          .then((result) => result.totalDocs)
+      expect(await visible(asAgent)).toBe(1)
       await trash('entries', entry.id)
+      expect(await visible(asAgent)).toBe(0)
+      expect(await visible(asUser)).toBe(1)
       expect(await count('mentions', [mentioned.id])).toBe(1)
 
       await payload.delete({

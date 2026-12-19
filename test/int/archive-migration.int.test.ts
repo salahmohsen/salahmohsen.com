@@ -8,8 +8,15 @@ import config from '@/payload.config'
 
 type Migration = (typeof migrations)[number]
 
-const target = migrations.at(-1) as Migration
-const earlier = migrations.slice(0, -1)
+const registered = (name: string) => {
+  const migration = migrations.find((item) => item.name === name)
+  if (!migration) throw new Error(`Missing migration ${name}`)
+  return migration
+}
+
+const target = registered('20261217_151044_archive_correspondence_threads')
+const earlier = migrations.slice(0, migrations.indexOf(target))
+const works = registered('20261218_150516_archive_works_and_encounters')
 const owner = 'Owner Name'
 const lexical = JSON.stringify({ root: { type: 'root', children: [], version: 1 } })
 const writtenAt = '1902-03-04T08:30:00.000Z'
@@ -444,5 +451,49 @@ describe('archive correspondence threads migration', () => {
     await run('up', target)
 
     await expectMigrated()
+  })
+
+  it('preserves writing, threads and versions across the works migration and its rollback', async () => {
+    await query(`INSERT INTO sources (title, type) VALUES ('Legacy', 'book');
+      INSERT INTO creative_seeds (working_question, seed_type, status) VALUES ('Legacy?', 'arc', 'compost');
+      INSERT INTO _creative_seeds_v (version_working_question, version_seed_type, version_status) VALUES ('Earlier?', 'arc', 'published')`)
+    const previous = async () =>
+      (
+        await query(`
+      SELECT body, body_text, processing_content_fingerprint, processing_import_ref FROM entries
+      UNION ALL SELECT version_body, version_body_text, version_processing_content_fingerprint, version_processing_import_ref FROM _entries_v
+      ORDER BY 4, 2`)
+      ).rows
+    const writing = await previous()
+    const checkPrevious = async () => {
+      expect(await previous()).toEqual(writing)
+      await expectMigrated()
+      expect((await query('SELECT working_question, status FROM creative_seeds')).rows).toEqual([
+        { working_question: 'Legacy?', status: 'compost' },
+      ])
+      expect((await query('SELECT version_status FROM _creative_seeds_v')).rows).toEqual([
+        { version_status: 'published' },
+      ])
+    }
+    await run('up', works)
+    await checkPrevious()
+    expect((await query('SELECT identifiers_google_books_id FROM sources')).rows).toEqual([
+      { identifiers_google_books_id: null },
+    ])
+    await query("UPDATE _entries_v SET version_processing_extraction_version = 'v1'")
+    expect(await failure(run('down', works))).toContain(
+      'cannot roll back archive_works_and_encounters',
+    )
+    await query('UPDATE _entries_v SET version_processing_extraction_version = NULL')
+    await query("INSERT INTO encounters (source_id, activity) SELECT id, 'read' FROM sources")
+    expect(await failure(run('down', works))).toContain(
+      'cannot roll back archive_works_and_encounters',
+    )
+    await query('DELETE FROM encounters')
+    await run('down', works)
+    await checkPrevious()
+    expect(await columns('encounters')).toEqual([])
+    await run('up', works)
+    await checkPrevious()
   })
 })

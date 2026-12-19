@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-import { adminOnlyField, archiveCreateForAgents } from '@/core/server/access'
+import { adminOnlyField, archiveReadOnlyForAgents } from '@/core/server/access'
 
 import {
   keepMessageSenders,
@@ -12,14 +12,14 @@ import { aliasesField, bidi } from './fields'
 
 export const People = {
   slug: 'people',
-  access: archiveCreateForAgents,
+  access: archiveReadOnlyForAgents,
   admin: {
     group: 'Brain',
     useAsTitle: 'name',
     defaultColumns: ['name', 'roleLabel', 'reviewStatus', 'isRolePlaceholder'],
   },
   llmInstructions:
-    'People and role placeholders named in the archive. Agents can find, count and create people; check names and aliases first and set isRolePlaceholder when only a role is known.',
+    'People and role placeholders named in the archive. Read only. Never create or profile people or infer personal events.',
   hooks: {
     afterChange: [refreshSenderText],
     afterDelete: [unlinkFromEntries('people')],

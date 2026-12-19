@@ -7,6 +7,8 @@ import * as migration_20261217_020744_archive_lexical_and_schema_polish from './
 import * as migration_20261217_042647_archive_mcp_tools from './20261217_042647_archive_mcp_tools'
 import * as migration_20261217_064723_archive_import_refs from './20261217_064723_archive_import_refs'
 import * as migration_20261217_151044_archive_correspondence_threads from './20261217_151044_archive_correspondence_threads'
+import * as migration_20261218_150516_archive_works_and_encounters from './20261218_150516_archive_works_and_encounters'
+import * as migration_20261219_042019_discoveries from './20261219_042019_discoveries'
 
 export const migrations = [
   {
@@ -53,5 +55,15 @@ export const migrations = [
     up: migration_20261217_151044_archive_correspondence_threads.up,
     down: migration_20261217_151044_archive_correspondence_threads.down,
     name: '20261217_151044_archive_correspondence_threads',
+  },
+  {
+    up: migration_20261218_150516_archive_works_and_encounters.up,
+    down: migration_20261218_150516_archive_works_and_encounters.down,
+    name: '20261218_150516_archive_works_and_encounters',
+  },
+  {
+    up: migration_20261219_042019_discoveries.up,
+    down: migration_20261219_042019_discoveries.down,
+    name: '20261219_042019_discoveries',
   },
 ]

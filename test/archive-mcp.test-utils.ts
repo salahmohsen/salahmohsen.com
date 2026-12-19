@@ -29,7 +29,7 @@ const titleKey = {
 } as const
 
 /** Starts one agent with an API key against the real database and exposes `callTool` for `/api/mcp`; deletes everything tagged with `tag` afterwards. */
-export const archiveMcp = () => {
+export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
   const harness = {
     tag: randomUUID(),
     payload: undefined as unknown as Payload,
@@ -152,7 +152,7 @@ export const archiveMcp = () => {
     harness.payload = await getPayload({ config })
     const agent = await harness.payload.create({
       collection: 'agents',
-      data: { name: `agent-${harness.tag}`, apiKey: harness.agentKey },
+      data: { name: `agent-${harness.tag}`, apiKey: harness.agentKey, ...options },
       overrideAccess: true,
     })
     harness.agentId = agent.id
@@ -180,5 +180,14 @@ export const archiveMcp = () => {
     await payload.delete({ collection: 'agents', id: harness.agentId, overrideAccess: true })
   })
 
-  return Object.assign(harness, { callTool, callBatch, make, entry, setEmbedding, trash, count })
+  return Object.assign(harness, {
+    post,
+    callTool,
+    callBatch,
+    make,
+    entry,
+    setEmbedding,
+    trash,
+    count,
+  })
 }

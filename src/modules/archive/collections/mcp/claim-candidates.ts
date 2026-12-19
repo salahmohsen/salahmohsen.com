@@ -3,7 +3,7 @@ import type { SQL } from '@payloadcms/db-postgres/drizzle'
 import type { PayloadRequest } from 'payload'
 
 import { normalizeArabicSearch, searchTokens } from '../../model/arabic-search'
-import { isoUtc, readRows, vectorParam } from './db'
+import { isoUtc, readRows, txRows, vectorParam } from './db'
 
 export type LaneName = 'semantic' | 'polarity' | 'lexical' | 'sources'
 
@@ -17,13 +17,14 @@ export type LaneResults = {
   lexical: LexicalHit[]
 }
 
-type SearchParams = {
+type Scope = { entryIds?: number[]; excludeEntryId?: number }
+
+type SearchParams = Scope & {
   queryText: string
   englishPivot?: string
   arabicQuery?: string
   queryVector: readonly number[]
   oppositeVector?: readonly number[]
-  excludeEntryId?: number
   limit: number
 }
 
@@ -31,7 +32,7 @@ type ClaimRow = {
   id: number
   kind: string
   language: string
-  statement: string
+  statement: string | null
   english_pivot: string | null
 }
 
@@ -52,33 +53,58 @@ export type MentionRow = {
   person_role_label: string | null
 }
 
-const outside = (excludeEntryId?: number) =>
-  excludeEntryId === undefined ? sql`TRUE` : sql`m.entry_id <> ${excludeEntryId}`
+export const inScope = ({ entryIds, excludeEntryId }: Scope) => sql`
+  e.deleted_at IS NULL
+  AND ${entryIds ? sql`m.entry_id IN ${entryIds}` : sql`TRUE`}
+  AND ${excludeEntryId === undefined ? sql`TRUE` : sql`m.entry_id <> ${excludeEntryId}`}
+  AND (m.engine_input_fingerprint IS NULL OR m.engine_input_fingerprint = e.processing_content_fingerprint)`
 
-const eligible = (excludeEntryId?: number) => sql`
+const lostGrounds = 'archive:lost-grounds:'
+
+/** Preserve a claim ID flag after permanent deletion so scope checks still protect its derived text. */
+export const markLostGrounds = async (req: PayloadRequest, id: number | string) => {
+  await txRows(
+    req,
+    sql`INSERT INTO payload_kv(key,data)
+ SELECT DISTINCT ${lostGrounds}::text || claim_id::text,'true'::jsonb FROM mentions WHERE entry_id=${id}
+ ON CONFLICT (key) DO NOTHING`,
+  )
+}
+
+export const fullyInScope = (scope: Scope, claims: SQL) => sql`NOT EXISTS (
+  SELECT 1 FROM mentions m JOIN entries e ON e.id=m.entry_id
+  WHERE m.claim_id IN (${claims}) AND (${inScope(scope)}) IS NOT TRUE)
+ AND NOT EXISTS (SELECT 1 FROM claims anchor
+ WHERE anchor.id IN (${claims}) AND (
+ EXISTS(SELECT 1 FROM payload_kv k WHERE k.key=${lostGrounds}::text || anchor.id::text)
+ OR (anchor.engine_input_fingerprint IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM mentions m JOIN entries e ON e.id=m.entry_id
+ WHERE m.claim_id=anchor.id AND e.processing_content_fingerprint=anchor.engine_input_fingerprint AND ${inScope(scope)}))))`
+
+const eligible = (scope: Scope) => sql`
   SELECT DISTINCT m.claim_id FROM mentions m JOIN entries e ON e.id = m.entry_id
-  WHERE e.deleted_at IS NULL AND ${outside(excludeEntryId)}`
+  WHERE ${inScope(scope)} AND ${fullyInScope(scope, sql`c.id`)}`
 
 const nearest = (
   req: PayloadRequest,
   vector: readonly number[],
   limit: number,
-  scope: { excludeEntryId?: number; restriction?: SQL },
+  scope: Scope & { restriction?: SQL },
 ) =>
   readRows<VectorHit>(
     req,
     sql`SELECT c.id, (c.embedding <=> ${vectorParam(vector)}::vector) AS distance
       FROM claims c
-      WHERE c.embedding IS NOT NULL AND c.id IN (${eligible(scope.excludeEntryId)}) ${scope.restriction ?? sql``}
+      WHERE c.embedding IS NOT NULL AND c.id IN (${eligible(scope)}) ${scope.restriction ?? sql``}
       ORDER BY distance, c.id LIMIT ${limit}`,
   )
 
-const sourceVoiced = (excludeEntryId?: number) => sql`AND c.id IN (
+const sourceVoiced = (scope: Scope) => sql`AND c.id IN (
   SELECT m.claim_id FROM mentions m JOIN entries e ON e.id = m.entry_id
-  WHERE e.deleted_at IS NULL AND m.voice_type = 'source' AND ${outside(excludeEntryId)})`
+  WHERE m.voice_type = 'source' AND ${inScope(scope)})`
 
 const lexicalLane = async (req: PayloadRequest, params: SearchParams) => {
-  const { queryText, arabicQuery, englishPivot, excludeEntryId, limit } = params
+  const { queryText, arabicQuery, englishPivot, limit } = params
   const tokens = searchTokens([arabicQuery ?? queryText, englishPivot ?? ''].join(' '))
   if (tokens.length === 0) return []
   const hits = tokens.map((token) => {
@@ -95,7 +121,7 @@ const lexicalLane = async (req: PayloadRequest, params: SearchParams) => {
     req,
     sql`SELECT c.id, ((${score})::float8 / ${tokens.length}::float8) AS score
       FROM claims c
-      WHERE c.id IN (${eligible(excludeEntryId)}) AND (${sql.join(hits, sql` OR `)})
+      WHERE c.id IN (${eligible(params)}) AND (${sql.join(hits, sql` OR `)})
       ORDER BY score DESC,
         greatest(
           word_similarity(${arabic}, coalesce(c.search_index_normalized_arabic, '')),
@@ -108,24 +134,26 @@ const lexicalLane = async (req: PayloadRequest, params: SearchParams) => {
 
 /** Runs the semantic, polarity, lexical and source lanes over claims that have a live mention outside `excludeEntryId`. */
 export const searchLanes = async (req: PayloadRequest, params: SearchParams) => {
-  const { queryVector, oppositeVector, excludeEntryId, limit } = params
+  const { queryVector, oppositeVector, limit } = params
   const [semantic, polarity, sources, lexical] = await Promise.all([
-    nearest(req, queryVector, limit, { excludeEntryId }),
-    oppositeVector ? nearest(req, oppositeVector, limit, { excludeEntryId }) : [],
-    nearest(req, queryVector, limit, { excludeEntryId, restriction: sourceVoiced(excludeEntryId) }),
+    nearest(req, queryVector, limit, params),
+    oppositeVector ? nearest(req, oppositeVector, limit, params) : [],
+    nearest(req, queryVector, limit, { ...params, restriction: sourceVoiced(params) }),
     lexicalLane(req, params),
   ])
   return { semantic, polarity, sources, lexical } satisfies LaneResults
 }
 
 /** Claim rows for `ids`, in no particular order. */
-export const claimRows = async (req: PayloadRequest, ids: readonly number[]) =>
+export const claimRows = async (req: PayloadRequest, ids: readonly number[], scope: Scope) =>
   ids.length === 0
     ? []
     : readRows<ClaimRow>(
         req,
-        sql`SELECT id, kind, language, statement, search_index_english_pivot AS english_pivot
-          FROM claims WHERE id IN ${ids}`,
+        sql`SELECT id, kind, language,
+          CASE WHEN ${fullyInScope(scope, sql`c.id`)} THEN statement END AS statement,
+          CASE WHEN ${fullyInScope(scope, sql`c.id`)} THEN search_index_english_pivot END AS english_pivot
+          FROM claims c WHERE id IN ${ids}`,
       )
 
 /** Groups mention rows by their claim id. */
@@ -143,7 +171,7 @@ export const groupByClaim = (rows: readonly MentionRow[]) => {
 export const liveMentions = async (
   req: PayloadRequest,
   claimIds: readonly number[],
-  excludeEntryId?: number,
+  scope: Scope = {},
 ) =>
   claimIds.length === 0
     ? []
@@ -153,8 +181,8 @@ export const liveMentions = async (
             ${isoUtc(sql`coalesce(m.occurred_at, e.occurred_at, e.written_at)`)} AS occurred_at,
             s.id AS source_id, s.title AS source_title, s.type AS source_type,
             p.id AS person_id, p.name AS person_name, p.role_label AS person_role_label
-          FROM mentions m JOIN entries e ON e.id = m.entry_id AND e.deleted_at IS NULL
+          FROM mentions m JOIN entries e ON e.id = m.entry_id
           LEFT JOIN sources s ON s.id = m.source_id LEFT JOIN people p ON p.id = m.person_id
-          WHERE m.claim_id IN ${claimIds} AND ${outside(excludeEntryId)}
+          WHERE m.claim_id IN ${claimIds} AND ${inScope(scope)}
           ORDER BY m.claim_id, occurred_at ASC NULLS LAST, m.id`,
       )

@@ -1,14 +1,21 @@
 import type { CollectionConfig } from 'payload'
 
-import { archiveReadOnlyForAgents } from '@/core/server/access'
+import { archiveReadOnlyForAgents, isArchiveAgent } from '@/core/server/access'
 
 import { languages, stances, voiceTypes } from '../model/archive-options'
 import { requireLiveEntries } from './entry-links'
-import { bidi, validateCalendarDate } from './fields'
+import { archiveContext, bidi, engineField, ownerBacklink, validateCalendarDate } from './fields'
 
 export const Mentions = {
   slug: 'mentions',
-  access: archiveReadOnlyForAgents,
+  access: {
+    ...archiveReadOnlyForAgents,
+    read: ({ req }) => {
+      if (req.user?.collection === 'users') return true
+      if (!isArchiveAgent(req)) return false
+      return { entry: { exists: true }, 'entry.deletedAt': { exists: false } }
+    },
+  },
   labels: { singular: 'Evidence', plural: 'Evidence' },
   admin: {
     group: 'Engine',
@@ -17,7 +24,10 @@ export const Mentions = {
   },
   versions: false,
   fields: [
+    archiveContext(),
     { name: 'verbatimExcerpt', type: 'textarea', required: true, admin: bidi },
+    engineField(),
+    ownerBacklink('inquiries', 'mentions'),
     {
       type: 'row',
       fields: [

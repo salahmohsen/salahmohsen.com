@@ -32,6 +32,7 @@
 # uploads
 /media
 /private-media
+/.discovery-permits
 
 # misc
 .DS_Store

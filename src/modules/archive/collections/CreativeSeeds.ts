@@ -3,14 +3,13 @@ import type { CollectionConfig } from 'payload'
 import { archiveTrashHiddenFromAgents } from '@/core/server/access'
 
 import { seedStatuses, seedTypes } from '../model/archive-options'
-import { requireLiveEntries } from './entry-links'
-import { bidi } from './fields'
+import { archiveContext, bidi, engineField, ownerBacklink, selection } from './fields'
 
 export const CreativeSeeds = {
   slug: 'creative-seeds',
   access: archiveTrashHiddenFromAgents,
   admin: {
-    group: 'Brain',
+    group: 'Engine',
     useAsTitle: 'workingQuestion',
     defaultColumns: ['workingQuestion', 'seedType', 'status', 'medium', 'score'],
   },
@@ -18,6 +17,7 @@ export const CreativeSeeds = {
   trash: true,
   versions: { maxPerDoc: 50 },
   fields: [
+    archiveContext(),
     {
       type: 'tabs',
       tabs: [
@@ -25,36 +25,31 @@ export const CreativeSeeds = {
           label: 'Studio',
           fields: [
             { name: 'workingQuestion', type: 'textarea', required: true, admin: bidi },
+            { name: 'premise', type: 'text', maxLength: 320, admin: bidi },
             {
               name: 'structuralQuestions',
               type: 'array',
               maxRows: 3,
               fields: [{ name: 'question', type: 'text', required: true, admin: bidi }],
             },
-            {
-              name: 'riffs',
-              type: 'relationship',
-              relationTo: 'entries',
-              hasMany: true,
-              hooks: { beforeChange: [requireLiveEntries] },
-            },
+            selection('entries', 'riffs'),
           ],
         },
         {
           label: 'Graph Evidence',
           fields: [
-            { name: 'sources', type: 'relationship', relationTo: 'sources', hasMany: true },
-            { name: 'claims', type: 'relationship', relationTo: 'claims', hasMany: true },
-            {
-              name: 'connections',
-              type: 'relationship',
-              relationTo: 'connections',
-              hasMany: true,
-            },
+            selection('sources'),
+            selection('claims'),
+            selection('connections'),
+            selection('mentions', 'supportingMentions'),
+            selection('mentions', 'counterevidenceMentions'),
           ],
         },
       ],
     },
+    engineField(),
+    ownerBacklink('projects', 'seeds'),
+    ownerBacklink('inquiries', 'seeds'),
     {
       name: 'status',
       type: 'select',
