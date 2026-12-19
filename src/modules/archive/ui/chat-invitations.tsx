@@ -14,20 +14,54 @@ const format = (locale: string) =>
   })
 const expiry = { en: format('en-GB'), ar: format('ar-EG') }
 
-function Invitation({
-  item,
-  decide,
-}: {
+type Review = {
   item: ChatInvitation
   decide: (input: ChatDecision) => void
-}) {
-  const { t, n, ar } = useCopy()
+}
+
+function Approval({ item, decide }: Review) {
+  const { t } = useCopy()
   const [allowSuggestion, consent] = useState(false)
+  const { review, agentId, mode } = item
+  const discover = mode === 'discover'
+  return (
+    <>
+      {discover && (
+        <Checkbox
+          checked={allowSuggestion}
+          onCheckedChange={(value) => consent(value === true)}
+          label={t(
+            'Also allow one Suggested discovery for my review',
+            'اسمح كمان باقتراح احتمال واحد أراجعه بنفسي',
+          )}
+        />
+      )}
+      <Button
+        size="sm"
+        disabled={discover && !allowSuggestion}
+        onClick={() => decide({ action: 'approve', review, agentId, allowSuggestion })}
+      >
+        {discover
+          ? t('Approve reading and suggestion', 'وافق على القراءة والاقتراح')
+          : t('Approve reading', 'وافق على القراءة')}
+      </Button>
+    </>
+  )
+}
+
+function Invitation({ item, decide }: Review) {
+  const { t, n, ar } = useCopy()
   const { review, agentId, status } = item
-  const discover = item.mode === 'discover'
+  const pending = status === 'pending'
   const labels = {
     pending: t('Awaiting approval', 'في انتظار موافقتك'),
-    active: t('Approved', 'تمت الموافقة'),
+    active: {
+      read: t('Approved for reading', 'تمت الموافقة على القراءة'),
+      discover: t(
+        'Approved for reading and one suggestion',
+        'تمت الموافقة على القراءة واقتراح واحد',
+      ),
+    }[item.mode],
     ended: t('Ended', 'انتهت الدعوة'),
   }
   return (
@@ -44,47 +78,44 @@ function Invitation({
         {n(item.entryIds.length)})
       </p>
       <p>{item.entryIds.map(n).join(t(', ', '، '))}</p>
-      {discover && status === 'pending' && (
-        <Checkbox
-          checked={allowSuggestion}
-          onCheckedChange={(value) => consent(value === true)}
-          label={t(
-            'Also allow one Suggested discovery for my review',
-            'اسمح كمان باقتراح احتمال واحد أراجعه بنفسي',
-          )}
-        />
-      )}
-      {discover && status === 'active' && (
-        <p>{t('May suggest one discovery for review.', 'مسموح باقتراح احتمال واحد للمراجعة.')}</p>
-      )}
       <div className="archive-row">
-        {status === 'pending' && (
-          <Button
-            size="sm"
-            disabled={discover && !allowSuggestion}
-            onClick={() => decide({ action: 'approve', review, agentId, allowSuggestion })}
-          >
-            {discover
-              ? t('Approve reading and suggestion', 'وافق على القراءة والاقتراح')
-              : t('Approve reading', 'وافق على القراءة')}
-          </Button>
-        )}
+        {pending && <Approval item={item} decide={decide} />}
         <Button
           size="sm"
           variant="secondary"
           onClick={() => decide({ action: 'withdraw', review, agentId })}
         >
-          {status === 'pending' ? t('Decline', 'ارفض') : t('Close invitation', 'اقفل الدعوة')}
+          {pending ? t('Decline', 'ارفض') : t('Close invitation', 'اقفل الدعوة')}
         </Button>
       </div>
     </section>
   )
 }
 
+function Connections({ empty }: { empty: boolean }) {
+  const { t } = useCopy()
+  return (
+    <>
+      {empty && (
+        <p role="status">
+          {t('No verified Telegram chat is connected.', 'مفيش محادثة تيليجرام موثّقة متصلة.')}
+        </p>
+      )}
+      <small>
+        {t(
+          'Hermes Desktop and T3 Code are disconnected. They cannot verify the current chat.',
+          'هيرمس لسطح المكتب وT3 Code مش متصلين. التحقق من المحادثة الحالية غير متاح.',
+        )}
+      </small>
+    </>
+  )
+}
+
 export function ChatInvitations() {
   const { t } = useCopy()
-  const [items, set] = useState<ChatInvitation[]>()
+  const [loaded, set] = useState<ChatInvitation[]>()
   const operation = useOperation()
+  const items = operation.failed ? undefined : loaded
   const decide = (input: ChatDecision) =>
     operation.run(async () => {
       set(await post<ChatInvitation[]>(invitationPath, input))
@@ -104,22 +135,12 @@ export function ChatInvitations() {
         </Button>
         <Feedback {...operation} />
       </div>
-      {!operation.failed && items && (
+      {items && (
         <fieldset disabled={operation.pending} className="archive-stack">
           {items.map((item) => (
             <Invitation key={item.review} item={item} decide={decide} />
           ))}
-          {items.length === 0 && (
-            <p role="status">
-              {t('No verified Telegram chat is connected.', 'مفيش محادثة تيليجرام موثّقة متصلة.')}
-            </p>
-          )}
-          <small>
-            {t(
-              'Hermes Desktop and T3 Code are disconnected. They cannot verify the current chat.',
-              'هيرمس لسطح المكتب وT3 Code مش متصلين. التحقق من المحادثة الحالية غير متاح.',
-            )}
-          </small>
+          <Connections empty={items.length === 0} />
         </fieldset>
       )}
     </div>

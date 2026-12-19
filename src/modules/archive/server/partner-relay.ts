@@ -188,6 +188,10 @@ export class PartnerRelay {
     if (receipt.status !== 'active') fail(stops.safeParse(receipt.status).data ?? 'unavailable')
     const grant = parse(active, receipt)
     if (grant.expires !== this.#ticket.expires || grant.expires <= Date.now()) fail('expired')
+    return this.#activate(grant)
+  }
+
+  async #activate(grant: z.infer<typeof active>) {
     this.#run = grant.run
     const tools = publicTools(await rpc(this.#host.reader, 'tools/list', {}), this.#intent)
     this.#verify()
