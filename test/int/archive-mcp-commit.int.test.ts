@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { sql } from '@payloadcms/db-postgres'
 
 import { archiveMcp } from '../archive-mcp.test-utils'
+import { invitationFixture } from '../invitation.test-utils'
 import { basis, voyageNetwork } from '../voyage.test-utils'
 
 vi.hoisted(() => {
@@ -70,6 +71,106 @@ const versionCount = async (entryId: number) => {
   )
   return rows[0]?.n
 }
+
+describe('invited extraction results', () => {
+  const reader = invitationFixture()
+  it('returns eligible committed claims and connections through the relay without another embedding', async () => {
+    const lines = [
+      'I chose early.',
+      'I waited for the reply.',
+      'The delivery was late.',
+      'I had already decided.',
+      'I needed a response.',
+      'I postponed dispatch.',
+    ]
+    const entry = await archive.entry(lines.join('\n'))
+    const claims = lines.map((line, i) => newClaim('c' + i, { statement: line + ' ' + tag }))
+    const connections = lines.map((_, i) => ({
+      source: { tempKey: 'c' + i },
+      target: { tempKey: 'c' + ((i + 1) % lines.length) },
+      type: 'supports',
+      rationale: 'Related parts of one sequence ' + i,
+      qualification: 'Only this account',
+    }))
+    const { data } = await commit({
+      entryId: entry.id,
+      expectedContentFingerprint: entry.fingerprint,
+      claimsToCreate: claims,
+      connectionsToCreate: connections,
+      mentionsToCreate: lines.map((line, i) =>
+        mention({ tempKey: 'c' + i }, line, { stance: 'assert' }),
+      ),
+    })
+    expect(data.status).toBe('committed')
+    expect(voyage.requests).toHaveLength(1)
+    expect(data.created.mentions).toHaveLength(lines.length)
+    expect(data.created.connections).toHaveLength(lines.length)
+    const relay = await reader.connect({
+      mode: 'read',
+      entryIds: [entry.id],
+      knowledge: ['claims', 'connections'],
+    })
+    const args = { entryId: entry.id }
+    expect((await relay.call('reread_original', args)).structuredContent.passage).toBe(
+      lines.join('\n'),
+    )
+    const derived = async (category: string) =>
+      (await relay.call('invited_knowledge', { ...args, category })).structuredContent.items
+    const check = async (claimIndices: number[], edgeIndices: number[]) => {
+      expect(await derived('claims')).toEqual(
+        claimIndices.map((i) => expect.objectContaining({ statement: claims[i]!.statement })),
+      )
+      expect(await derived('connections')).toEqual(
+        edgeIndices.map((i) =>
+          expect.objectContaining({
+            rationale: connections[i]!.rationale,
+            status: 'proposed',
+            qualification: connections[i]!.qualification,
+            source: expect.objectContaining({ statement: claims[i]!.statement }),
+            target: expect.objectContaining({
+              statement: claims[(i + 1) % claims.length]!.statement,
+            }),
+          }),
+        ),
+      )
+    }
+    const all = lines.map((_, i) => i)
+    await check(all, all)
+    const { mentions, connections: edges } = data.created
+    await archive.payload.update({
+      collection: 'connections',
+      id: edges[0]!,
+      data: { rationale: 'Changed by owner' },
+      overrideAccess: true,
+    })
+    await check(all, [1, 2, 3, 4, 5])
+    await archive.payload.update({
+      collection: 'mentions',
+      id: mentions[3]!,
+      data: { stance: 'hunch' },
+      overrideAccess: true,
+    })
+    await check([0, 1, 2, 4, 5], [1, 4, 5])
+    await archive.payload.update({
+      collection: 'mentions',
+      id: mentions[3]!,
+      data: { stance: 'assert' },
+      overrideAccess: true,
+    })
+    await check([0, 1, 2, 4, 5], [1, 4, 5])
+    const db = archive.payload.db.drizzle
+    await db.execute(
+      sql`UPDATE connections SET updated_at=created_at+interval '1 millisecond' WHERE id=${edges[1]}`,
+    )
+    await check([0, 1, 2, 4, 5], [4, 5])
+    await db.execute(
+      sql`UPDATE mentions SET updated_at=created_at+interval '1 millisecond' WHERE id=${mentions[5]}`,
+    )
+    await check([0, 1, 2, 4], [])
+    expect((await relay.call('close_invitation')).structuredContent.status).toBe('closed')
+    expect(voyage.requests).toHaveLength(1)
+  })
+})
 
 describe('commit_entry_extraction', () => {
   it('writes claims, embeddings, mentions, connections and a life event in one commit', async () => {

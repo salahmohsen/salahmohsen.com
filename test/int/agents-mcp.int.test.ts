@@ -54,10 +54,6 @@ const synthesisTools = [
   'commit_entry_extraction',
   'score_creative_seeds',
   'propose_seed_questions',
-  'invited_scope',
-  'search_originals',
-  'reread_original',
-  'finish_discovery',
 ] as const
 const unexposed = [
   'users',
@@ -185,11 +181,35 @@ describe('agents and MCP', () => {
       expect((await mcp('tools/list', `JWT ${userToken}`)).status).toBe(403)
     })
 
-    it.each(synthesisTools)('refuses %s to anonymous callers and signed-in users', async (name) => {
+    it.each([
+      ...synthesisTools,
+      'invited_scope',
+      'search_originals',
+      'reread_original',
+      'finish_discovery',
+      'close_invitation',
+      'invited_knowledge',
+    ])('refuses %s to anonymous callers and signed-in users', async (name) => {
       const params = { name, arguments: {} }
 
       expect((await mcp('tools/call', undefined, params)).status).toBe(403)
       expect((await mcp('tools/call', `JWT ${userToken}`, params)).status).toBe(403)
+    })
+
+    it('sends boundaries at initialization and denies the invitation path to broad agents', async () => {
+      const init = await mcp('initialize', asAgent(), {
+        protocolVersion: '2025-11-25',
+        capabilities: {},
+        clientInfo: { name: 'fixture', version: '1' },
+      })
+      expect((await init.json()).result.instructions).toContain('Independent readings')
+      const denied = await mcp('tools/call', asAgent(), { name: 'invited_scope', arguments: {} })
+      expect((await denied.json()).error.message).toBe('Tool invited_scope not found')
+    })
+
+    it('rejects the plugin development bypass before authentication', async () => {
+      const denied = await request('/api/mcp?overrideAccess=true', { method: 'POST' })
+      expect(denied.status).toBe(403)
     })
 
     it('does not serve OAuth', async () => {
@@ -252,14 +272,7 @@ describe('agents and MCP', () => {
     })
 
     it('serves versioned workflows only to authenticated agents', async () => {
-      const names = [
-        'archive_extraction',
-        'archive_evaluator',
-        'archive_synthesis',
-        'archive_discovery',
-        'archive_thinking_partner',
-        'archive_blind_auditor',
-      ]
+      const names = ['archive_extraction', 'archive_evaluator']
       const list = await mcp('prompts/list', asAgent())
       expect(
         (await list.json()).result.prompts.map((item: { name: string }) => item.name).sort(),
@@ -271,7 +284,7 @@ describe('agents and MCP', () => {
         const text = (await response.json()).result.messages[0].content.text
         expect(text).toContain('archive-v2')
         expect(text).toContain('Never write or edit an Entry')
-        if (name === 'archive_blind_auditor') expect(text).not.toContain('explore_evidence')
+        expect(text).toContain('no prior account')
       }
     })
 

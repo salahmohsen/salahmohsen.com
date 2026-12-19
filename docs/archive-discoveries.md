@@ -1,6 +1,6 @@
 # Private Discoveries
 
-An owner can invite a reader to inspect selected originals and optionally offer one comparison. A Discovery stays tentative even when kept. It never feeds claims, connections, CreativeSeeds, embeddings, background jobs or the next reader. No conversation capture or provider call runs here. A remote MCP client can still send retrieved material to its model. Choose an approved processing destination before granting access.
+An owner can invite a reader to inspect selected originals and optionally offer one comparison. A Discovery stays tentative even when kept. It never feeds claims, connections, CreativeSeeds, embeddings or background jobs. A kept comparison can resurface only under separate, explicit [Engine permission](thinking-partner.md). No conversation capture or provider call runs here. A remote MCP client can still send retrieved material to its model. Choose an approved processing destination before granting access.
 
 ## Set up
 
@@ -8,7 +8,9 @@ Apply `20261219_042019_discoveries` after `20261218_150516_archive_works_and_enc
 
 In Agents, create a new API key with **Scoped reader** checked at creation. Verify the saved setting. Existing keys retain broad authority. Give the isolated client only the scoped key for `/api/mcp` via the normal Agents API key header. Never attach an unrestricted key, shell, history, owner cookies or other retrieval tools to that session.
 
-## Invite and read
+## Legacy dedicated reader
+
+For interactive work use the [bound handoff](thinking-partner.md). The following direct calls describe the legacy isolated service only.
 
 From an authenticated owner session send same-origin JSON POSTs. With synthetic IDs, the body for `/api/archive/invitation` is `{"action":"invite","agentId":7,"mode":"discover","entryIds":[51,36]}`. Use `read` for read-only work. Select whole diary, reflection, note or poem Entries only. Exclude third-party material. The service rejects dreams, correspondence, missing, duplicated and retired IDs. A replacement invitation invalidates the previous run. To stop or before deleting the key, send `{"action":"revoke","agentId":7}`. Close the client context on correction, withdrawal or expiry.
 
@@ -16,7 +18,7 @@ From an authenticated owner session send same-origin JSON POSTs. With synthetic 
 2. Call `invited_scope({})`. Use its opaque `run` for all subsequent calls. Grants last 30 minutes or 200 successful calls. The service locks and checks invited revisions on each call. Stop on `unavailable`.
 3. Call `search_originals({run,term})` freely within the invitation. Search is literal, case-insensitive and Unicode-aware. Try spelling variants separately. Each term is trimmed and limited to 200 UTF-16 units. Counts cover the full body. The first 20 offsets per original include up to 300 code points of preceding context.
 4. Call `reread_original({run,entryId,offset})`. Follow `nextOffset` for 4,000-code-point windows. Open each decisive span in one window. Use original zero-based Unicode code points, end exclusive.
-5. Call `finish_discovery({run})` to close empty. Only discover mode may include an `offer` with title, reading, whyNow, alternative, question, objection, gap, overturn, chronology, model and evidence. Each of 2–12 grounds supplies entryId, start, end, exact excerpt, role (support or counter) and stance (assert, lean, hunch or reject). Use complete, unique unquoted owner sentences. Include two independent supporting Entries and an asserted observation. A hunch can motivate a contrast. Change needs increasing exact occurrence dates and no supporting hunch. Speaker, stance, occasion independence and semantic judgments still need human inspection.
+5. Call `close_invitation({run})` to close without saving. Legacy `finish_discovery({run})` remains compatible. Only discover mode may include an `offer` with title, reading, whyNow, alternative, question, objection, gap, overturn, chronology, model and evidence. Each of 2–12 grounds supplies entryId, start, end, exact excerpt, role (support or counter) and stance (assert, lean, hunch or reject). Use complete, unique unquoted owner sentences. Include two independent supporting Entries and an asserted observation. A hunch can motivate a contrast. Change needs increasing exact occurrence dates and no supporting hunch. Speaker, stance, occasion independence and semantic judgments still need human inspection.
 
 A successful finish consumes the run. A replay is denied. Rewording the same set of supporting Entry IDs leaves the existing record unchanged, including after dismissal. This conservative rule can suppress different interpretations of the same set. It cannot identify equivalent ideas grounded in different sets.
 

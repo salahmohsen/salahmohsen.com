@@ -11,7 +11,7 @@ export const entryIds = z.array(id).min(1).max(100)
 export const readOriginalContext = archiveTool(
   {
     description:
-      'Read one explicitly invited original in bounded windows. Follow nextOffset to finish. No graph, private fields or generated interpretation.',
+      'Unrestricted operator only. Reads a live entry by ID without checking an invitation. Follow nextOffset to finish. No graph, private fields or generated interpretation.',
     input: z.strictObject({
       entryId: id,
       offset: z.number().int().min(0).max(2147479647).default(0),
@@ -55,7 +55,7 @@ type Ground = { claimId: number; mentionId: number; counter: boolean }
 export const exploreEvidence = archiveTool(
   {
     description:
-      'Read both sides of one connection, seed or selected claims within invited entryIds only. Returns exact passages in context, attribution and exceptions. Excludes dismissed connections and stale or trashed evidence. No scoring or writes.',
+      'Unrestricted operator only. Inspect evidence for a connection, seed or claims within caller-selected entryIds. No invitation check. Returns exact passages in context, attribution and exceptions. Excludes dismissed connections and stale or trashed evidence. No scoring or writes.',
     input: z.strictObject({ focus, entryIds, excludeEntryId: id.optional() }),
     annotations: { title: 'Explore evidence', readOnlyHint: true },
   },
