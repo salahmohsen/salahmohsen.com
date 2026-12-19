@@ -94,6 +94,27 @@ export const invitationEndpoint: Endpoint = {
   handler: ownerRequest(request, invite, () => reply({ error: 'Unavailable' }, 409)),
 }
 
+function activeGrant(value: unknown, run: string | undefined) {
+  const parsed = invitation.safeParse(value)
+  if (!parsed.success) return unavailable()
+  const grant = parsed.data
+  if (run !== undefined && grant.run !== run) return unavailable()
+  return grant
+}
+
+const usable = (grant: Invitation) =>
+  grant.remaining > 0 && permitted(grant.run) && grant.expires > Date.now()
+
+async function invitedOriginals(req: PayloadRequest, grant: Invitation) {
+  if (!usable(grant)) return unavailable()
+  const rows = await originals(
+    req,
+    grant.dependencies.map((item) => item.id),
+  )
+  if (!current(rows, grant.dependencies)) return unavailable()
+  return rows
+}
+
 export const invited = (
   req: PayloadRequest,
   run: string | undefined,
@@ -106,21 +127,8 @@ export const invited = (
   serialized(req, async () => {
     const agentId = req.user!.id
     const agent = await lock(req, agentId)
-    const parsed = invitation.safeParse(agent.invitation)
-    if (!parsed.success) return unavailable()
-    const grant = parsed.data
-    if (
-      (run !== undefined && grant.run !== run) ||
-      grant.remaining <= 0 ||
-      !permitted(grant.run) ||
-      grant.expires <= Date.now()
-    )
-      return unavailable()
-    const rows = await originals(
-      req,
-      grant.dependencies.map((item) => item.id),
-    )
-    if (!current(rows, grant.dependencies)) return unavailable()
+    const grant = activeGrant(agent.invitation, run)
+    const rows = await invitedOriginals(req, grant)
     grant.remaining--
     const result = await work(grant, rows)
     if (grant.expires <= Date.now()) return unavailable()
