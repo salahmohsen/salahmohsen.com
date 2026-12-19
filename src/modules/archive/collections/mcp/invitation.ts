@@ -193,6 +193,10 @@ function activeGrant(value: unknown, run: string | undefined) {
 const usable = (grant: Invitation) =>
   grant.remaining > 0 && permitted(grant.run) && grant.expires > Date.now()
 
+const checkExpiry = (grant: Invitation) => {
+  if (grant.expires <= Date.now()) throw new ArchiveToolError('expired', { retry: false })
+}
+
 async function invitedOriginals(req: PayloadRequest, grant: Invitation) {
   if (!usable(grant))
     throw new ArchiveToolError(grant.expires <= Date.now() ? 'expired' : 'grant_ended', {
@@ -203,6 +207,7 @@ async function invitedOriginals(req: PayloadRequest, grant: Invitation) {
     grant.dependencies.map((item) => item.id),
   )
   if (!current(rows, grant.dependencies)) throw new ArchiveToolError('stale', { retry: false })
+  checkExpiry(grant)
   return rows
 }
 
@@ -230,7 +235,7 @@ export const invited = (
     const rows = await invitedOriginals(req, grant)
     grant.remaining--
     const result = await work(grant, rows)
-    if (grant.expires <= Date.now()) throw new ArchiveToolError('expired', { retry: false })
+    checkExpiry(grant)
     if (finish || !grant.remaining) await closeInvitations(req, agentId)
     else await save(req, agentId, grant)
     return result
