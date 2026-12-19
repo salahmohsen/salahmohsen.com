@@ -1,11 +1,11 @@
 'use client'
 import { ArrowRight, ChevronRight } from 'lucide-react'
-import type { Writing } from '../model/browse'
+import { chosenCover, type Preview, type Writing } from '../model/browse'
 import { useCopy } from './desk'
 import './reveal.css'
 import './writing.css'
 
-export type Reading = { read: (item: Writing) => void; cover?: { id: number; url: string } }
+export type Reading = { read: (item: Writing) => void; cover?: Preview }
 export function EmptyWriting({ hasLead }: { hasLead: boolean }) {
   const { t } = useCopy()
   return (
@@ -28,8 +28,22 @@ export function WritingRows({ items, reading }: { items: Writing[]; reading: Rea
     </div>
   )
 }
-export function previewFor(item: Writing, cover: Reading['cover']) {
-  return cover?.id === item.id ? cover.url : undefined
+function firstPhoto(photos: string[] = [], chosen?: string) {
+  return chosen && photos.includes(chosen) ? chosen : photos[0]
+}
+function previewFor(item: Writing, cover: Reading['cover'], pinned = false) {
+  if (item.kind === 'correspondence') return
+  const chosen = chosenCover(cover, item)
+  return pinned || item.kind === 'diary' ? firstPhoto(item.photos, chosen) : chosen
+}
+const hasCover = (url?: string) => (url ? true : undefined)
+
+function Cover({ url, pinned = false }: { url: string; pinned?: boolean }) {
+  return (
+    <span className="pub-reveal-cover" aria-hidden>
+      <img alt="" src={url} decoding="async" loading={pinned ? 'eager' : 'lazy'} />
+    </span>
+  )
 }
 function WritingRow({ item, reading }: { item: Writing; reading: Reading }) {
   const { t, term, day } = useCopy()
@@ -39,14 +53,10 @@ function WritingRow({ item, reading }: { item: Writing; reading: Reading }) {
     <button
       type="button"
       className="pub-reveal-row"
-      data-cover={url ? true : undefined}
+      data-cover={hasCover(url)}
       onClick={() => reading.read(item)}
     >
-      {url && (
-        <span className="pub-reveal-cover" aria-hidden>
-          <img alt="" src={url} loading="lazy" />
-        </span>
-      )}
+      {url && <Cover url={url} />}
       <time className="pub-reveal-meta">{day(item.date, item.precision)}</time>
       <span className="pub-reveal-main">
         <strong className="pub-reveal-link">
@@ -68,10 +78,23 @@ function WritingRow({ item, reading }: { item: Writing; reading: Reading }) {
     </button>
   )
 }
-export function Lead({ item, reading, label }: { item: Writing; reading: Reading; label: string }) {
+export function Lead({
+  item,
+  reading,
+  pinned,
+}: {
+  item: Writing
+  reading: Reading
+  pinned: boolean
+}) {
   const { day, t } = useCopy()
+  const label = pinned
+    ? t('Pinned in this tab', 'مثبّت في التبويب ده')
+    : t('Latest writing', 'أحدث نص')
+  const url = previewFor(item, reading.cover, pinned)
   return (
-    <section className="desk-lead">
+    <section className="desk-lead" data-pinned={pinned || undefined} data-cover={hasCover(url)}>
+      {url && <Cover key={url} url={url} pinned={pinned} />}
       <small>
         {day(item.date, item.precision)} · {label}
       </small>

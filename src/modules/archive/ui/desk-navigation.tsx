@@ -3,6 +3,7 @@ import {
   Activity as ActivityIcon,
   BookOpen,
   Clock3,
+  Compass,
   FolderKanban,
   House,
   Layers,
@@ -24,6 +25,7 @@ export type View =
   | 'review'
   | 'inquiries'
   | 'projects'
+  | 'discoveries'
 type Nav = { view: View; go: (view: View) => void }
 const timeZone = 'Africa/Cairo'
 const cairoHour = new Intl.DateTimeFormat('en', {
@@ -63,6 +65,7 @@ function Greeting() {
 export function Heading({ view, go }: Nav) {
   const { t } = useCopy()
   const items = [
+    ['discoveries', Compass, t('Discoveries', 'احتمالات')],
     ['inquiries', MessageCircleQuestion, t('Inquiries', 'الأسئلة')],
     ['projects', FolderKanban, t('Projects', 'المشروعات')],
     ['review', Layers, t('Review', 'المراجعة')],

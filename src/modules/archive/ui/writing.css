@@ -56,12 +56,6 @@
   .pub-reveal-cta .ico {
     height: 14px;
   }
-  .pub-reveal-row .pub-reveal-cover:after {
-    background: linear-gradient(to right, #000d, #000a 54%, #0009);
-  }
-  .pub-reveal-row:dir(rtl) .pub-reveal-cover:after {
-    background: linear-gradient(to left, #000d, #000a 54%, #0009);
-  }
   .pub-reveal-row:focus-visible .pub-reveal-excerpt {
     height: auto;
     max-height: 6em;
@@ -86,12 +80,20 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .pub-reveal-rows * {
+    .pub-reveal-rows *,
+    .desk-lead[data-cover],
+    .desk-lead .pub-reveal-cover,
+    .desk-lead .pub-reveal-cover img {
       transition: none !important;
     }
   }
+  @media (prefers-reduced-motion: reduce) {
+    .pub-reveal-cover img {
+      scale: 1;
+    }
+  }
   @media (forced-colors: active) {
-    .pub-reveal-row .pub-reveal-cover {
+    .pub-reveal-cover {
       visibility: hidden;
     }
     .pub-reveal-row:focus-visible {

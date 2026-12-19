@@ -1,16 +1,17 @@
 'use client'
 import { usePayloadAPI } from '@payloadcms/ui'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Heading, Sections, type View } from './desk-navigation'
-import { browsePath, type Writing } from '../model/browse'
+import { browsePath, chosenCover, type Writing, type Shelf } from '../model/browse'
 import { readingPath, type BookMark, type Original } from '../model/reading'
 import { post } from './requests'
 import { CaptureForm, type Target } from './capture'
-import { Desk, Feedback, useCopy, useOperation, useOwnerSession } from './desk'
+import { Desk, Feedback, useOperation, useOwnerSession } from './desk'
 import { Library, Activity, useBrowse, BrowseWriting } from './library'
+import { Discoveries } from './discoveries'
 import { Review, Paths } from './paths'
 import { Reader } from './reader'
-import { Lead, EmptyWriting, WritingRows, previewFor, type Reading } from './writing'
+import { Lead, EmptyWriting, WritingRows, type Reading } from './writing'
 
 function focusWithoutScroll(target?: Element | null) {
   if (target instanceof HTMLElement) target.focus({ preventScroll: true })
@@ -39,6 +40,13 @@ function useReader() {
   }
   return {
     point,
+    refreshPin: () => {
+      if (!point) return
+      operation.run(async () => {
+        const { items } = await post<Shelf>(browsePath, { pin: point.id })
+        hold((current) => (current === point ? items[0] : current))
+      })
+    },
     reading: { read, cover },
     operation,
     book,
@@ -48,9 +56,10 @@ function useReader() {
           book={book}
           actions={{
             pinned: point?.id === book.item.id,
-            preview: previewFor(book.item, cover),
+            preview: chosenCover(cover, book.item),
             back: () => open(undefined),
-            hold,
+            hold: (item) =>
+              hold({ ...item, photos: book.original.images.map((image) => image.src) }),
             cover: (url) => select({ id: book.item.id, url }),
           }}
         />
@@ -59,11 +68,12 @@ function useReader() {
   }
 }
 
-function useWorkspace() {
+function useWorkspace(refreshPin: () => void) {
   const [view, set] = useState<View>('home')
   const [capturing, showCapture] = useState(false)
   const [target, pick] = useState<Target | null>(null)
   const [revision, bump] = useState(0)
+  const version = useRef(0)
   const browse = useBrowse()
   const [{ data, isLoading, isError }, { setParams }] = usePayloadAPI('/api' + browsePath)
   const items: Writing[] = data?.items ?? []
@@ -83,11 +93,21 @@ function useWorkspace() {
       document.querySelector<HTMLTextAreaElement>('#archive-capture textarea')?.focus(),
     )
   }
-  const refresh = () => {
-    bump((n) => n + 1)
-    setParams({ revision: revision + 1 })
+  const refreshWriting = () => {
+    setParams({ revision: ++version.current })
+    refreshPin()
     if (['diary', 'all', 'browse'].includes(view)) browse.search(browse.filter)
   }
+  const refresh = () => {
+    bump((n) => n + 1)
+    refreshWriting()
+  }
+  const onReturn = useEffectEvent(refreshWriting)
+  useEffect(() => {
+    const focus = () => onReturn()
+    window.addEventListener('focus', focus)
+    return () => window.removeEventListener('focus', focus)
+  }, [])
   return {
     showWriting: view === 'home' || capturing,
     nav: { view, go },
@@ -101,10 +121,6 @@ function useWorkspace() {
 }
 
 type WorkspaceState = ReturnType<typeof useWorkspace>
-function useLeadLabel(point?: Writing) {
-  const { t } = useCopy()
-  return point ? t('Pinned in this tab', 'مثبّت في التبويب ده') : t('Latest writing', 'أحدث نص')
-}
 function CurrentWriting({
   state,
   reading,
@@ -116,12 +132,11 @@ function CurrentWriting({
 }) {
   const { showWriting, nav, capture, items, isError, isLoading } = state
   const lead = nav.view === 'home' ? (point ?? items[0]) : undefined
-  const label = useLeadLabel(point)
   return (
     <div hidden={!showWriting} className="archive-workspace">
       <CaptureForm {...capture} />
       {lead ? (
-        <Lead item={lead} reading={reading} label={label} />
+        <Lead item={lead} reading={reading} pinned={Boolean(point)} />
       ) : (
         <Feedback pending={isLoading} failed={isError} />
       )}
@@ -138,7 +153,7 @@ function RecentWriting({
   point?: Writing
 }) {
   const lead = point ?? items[0]
-  const recent = items.filter((item) => item.id !== lead.id)
+  const recent = items.filter((item) => item.id !== lead?.id)
   return recent.length ? (
     <WritingRows reading={reading} items={recent} />
   ) : (
@@ -174,6 +189,7 @@ function Content({
         <Activity key={revision} choose={capture.choose} refresh={capture.refresh} />
       </>
     ),
+    discoveries: <Discoveries />,
     review: <Review />,
     projects: <Paths section="projects" />,
     inquiries: <Paths section="inquiries" />,
@@ -181,15 +197,15 @@ function Content({
   return sections[view]
 }
 function Workspace() {
-  const { point, reading, operation, book, reader } = useReader()
-  const state = useWorkspace()
+  const { point, refreshPin, reading, operation, book, reader } = useReader()
+  const state = useWorkspace(refreshPin)
   const { nav } = state
   return (
     <>
       <div hidden={Boolean(book)} className="archive-stack desk-frame">
         <Heading {...nav} />
         <CurrentWriting state={state} reading={reading} point={point} />
-        <Sections {...nav} />
+        {nav.view !== 'discoveries' && <Sections {...nav} />}
         <Feedback {...operation} />
         <div id="desk-content" className="archive-stack">
           <Content state={state} reading={reading} point={point} />

@@ -1,4 +1,5 @@
 'use client'
+import { KeptReadings } from './discoveries'
 import { useState } from 'react'
 import { ArrowLeft, BookOpen, Columns2 } from 'lucide-react'
 import { Button } from '@/components/arc/button/button'
@@ -109,10 +110,12 @@ type Actions = {
   cover: (url: string) => void
 }
 function Pictures({
+  diary,
   images,
   choose,
   selected,
 }: {
+  diary: boolean
   selected?: string
   images: Original['images']
   choose: (url: string) => void
@@ -135,14 +138,24 @@ function Pictures({
             }}
           >
             {selected === image.src
-              ? t('Remove preview', 'شيل المعاينة')
+              ? diary
+                ? t('Use first image', 'استخدم أول صورة')
+                : t('Remove preview', 'شيل المعاينة')
               : t('Use as row preview', 'استخدمها للمعاينة')}{' '}
             · {n(i + 1)}
           </Button>
         </figure>
       ))}
       <small>
-        {t('One preview in this tab until you reload.', 'صورة واحدة في التبويب لحد إعادة التحميل.')}
+        {diary
+          ? t(
+              'The first photo appears by default. Your choice lasts until you reload this tab.',
+              'أول صورة بتظهر تلقائيًا. اختيارك بيفضل لحد ما تحمّل التبويب ده من جديد.',
+            )
+          : t(
+              'One preview in this tab until you reload.',
+              'صورة واحدة في التبويب لحد إعادة التحميل.',
+            )}
       </small>
     </details>
   )
@@ -223,6 +236,7 @@ export function Reader({ book, actions }: { book: BookMark; actions: Actions }) 
             <>
               <PinToDesk pinned={actions.pinned} pin={() => actions.hold(item)} />
               <Pictures
+                diary={item.kind === 'diary'}
                 images={original.images}
                 choose={actions.cover}
                 selected={actions.preview}
@@ -232,6 +246,7 @@ export function Reader({ book, actions }: { book: BookMark; actions: Actions }) 
         </aside>
       </div>
       {original.linked && <Compare id={item.id} />}
+      <KeptReadings entryId={item.id} kind={item.kind} />
     </div>
   )
 }

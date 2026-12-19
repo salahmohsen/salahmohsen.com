@@ -1,0 +1,62 @@
+.archive-desk .discovery {
+  padding-block-end: var(--desk-inset);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+.archive-desk .discovery :is(h2, h3, summary) {
+  font-size: var(--text-base);
+  font-weight: 500;
+  line-height: 1.5;
+}
+.archive-desk .discovery h2 {
+  font-size: var(--text-lg);
+}
+.discovery-intro,
+.discovery > .archive-row,
+.discovery fieldset > p,
+.discovery details > :not(.comparison),
+.discovery .comparison > :not(.discovery-pair) {
+  padding-inline: var(--desk-inset);
+}
+.discovery .discovery-intro {
+  gap: var(--space-2);
+}
+.discovery .discovery-intro p {
+  max-inline-size: 68ch;
+}
+.discovery details > .archive-row {
+  padding-block-start: var(--space-4);
+}
+.discovery .comparison > div:first-child {
+  padding-block-end: var(--space-4);
+}
+.discovery .comparison > small {
+  display: block;
+  border-block-start: var(--rule);
+  padding-block-start: var(--space-4);
+}
+.discovery .discovery-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.discovery .discovery-pair > * {
+  padding: var(--space-5) var(--desk-inset);
+  border-block-start: var(--rule);
+}
+.discovery .discovery-pair section {
+  align-content: start;
+  gap: var(--space-3);
+}
+.discovery .discovery-pair blockquote {
+  font-size: var(--text-base);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+@container (min-width: 44rem) {
+  .discovery .discovery-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .discovery .discovery-pair > :nth-child(even) {
+    border-inline-start: var(--rule);
+  }
+}

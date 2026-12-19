@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { getPayload } from 'payload'
 import config from '../../src/payload.config.js'
+import { plainTextToLexical } from '../../src/modules/archive/model/entry-text.js'
+import { diaryReveal } from './desk-photo.test-utils'
 import { graph, body, quote, when, chapter } from './desk-graph.test-utils'
 import { cleanupTestUser, seedTestUser } from './seed-user.test-utils'
 
@@ -58,6 +60,11 @@ test.afterAll(async () => {
     where: { id: { in: [book, film] } },
   })
   await chapter(tag, false)
+  await payload.delete({
+    overrideAccess: true,
+    collection: 'private-media',
+    where: { filename: { in: [tag + '-paste.png', tag + '-drop.png'] } },
+  })
   await cleanupTestUser(user)
 })
 
@@ -230,6 +237,53 @@ test('keeps book lookup local, logs repeat reads and only creates prose when sup
   expect(actions).toEqual(['local', 'status'])
 })
 
+test('continues an inquiry and its linked project in the native editor', async ({ page }) => {
+  const payload = await getPayload({ config })
+  const question = 'إزاي اتغيّر المشهد؟ ' + tag
+  const projectTitle = 'Stage directions ' + tag
+  const inquiry = await payload.create({
+    overrideAccess: true,
+    collection: 'inquiries',
+    data: { question, status: 'open', sources: [book] },
+  })
+  const project = await payload.create({
+    overrideAccess: true,
+    collection: 'projects',
+    data: { title: projectTitle, status: 'active', inquiries: [inquiry.id], sources: [book] },
+  })
+  try {
+    const desk = await dashboard(page)
+    const nav = desk.getByRole('navigation', { name: 'Workspace' })
+    await nav.getByRole('button', { name: 'Inquiries' }).click()
+    const path = desk.locator('.desk-flow').filter({ hasText: tag })
+    await expect(path.getByRole('heading')).toHaveText(question)
+    await expect(path.getByRole('link', { name: bookTitle })).toHaveAttribute(
+      'href',
+      '/admin/collections/sources/' + book,
+    )
+    await expect(path.getByRole('link', { name: /Continue in editor/ })).toHaveAttribute(
+      'href',
+      '/admin/collections/inquiries/' + inquiry.id,
+    )
+    await nav.getByRole('button', { name: 'Projects' }).click()
+    await expect(path.getByRole('heading')).toHaveText(projectTitle)
+    await expect(path.getByRole('link', { name: question })).toHaveAttribute(
+      'href',
+      '/admin/collections/inquiries/' + inquiry.id,
+    )
+    const opened = page.context().waitForEvent('page')
+    await path.getByRole('link', { name: /Continue in editor/ }).click()
+    const editor = await opened
+    await expect(editor.locator('#field-title')).toHaveValue(projectTitle)
+    await expect(editor.locator('#action-save')).toBeVisible()
+    await editor.close()
+    await expect(path.getByRole('heading')).toHaveText(projectTitle)
+  } finally {
+    await payload.delete({ overrideAccess: true, collection: 'projects', id: project.id })
+    await payload.delete({ overrideAccess: true, collection: 'inquiries', id: inquiry.id })
+  }
+})
+
 test('follows both sides, distinguishes counterevidence and reverses dismissal', async ({
   page,
 }) => {
@@ -342,6 +396,28 @@ test('reflects in Arabic on one Trakt watch without logging it again', async ({ 
   expect(totalDocs).toBe(1)
 })
 
+test('refreshes saved private diary photos on return and honors a chosen preview', async ({
+  page,
+  request,
+}) => {
+  const payload = await getPayload({ config })
+  const name = 'Synthetic photo · ' + tag
+  const { id } = await payload.create({
+    collection: 'entries',
+    overrideAccess: true,
+    data: {
+      kind: 'diary',
+      title: name,
+      occurredAt: '2099-12-18',
+      body: plainTextToLexical(body) as never,
+    },
+  })
+  await dashboard(page)
+  await diaryReveal(page, id, name, tag)
+  const denied = await request.get(origin + '/api/private-media/file/' + tag + '-paste.png')
+  expect([401, 403, 404]).toContain(denied.status())
+})
+
 test('keeps searches and drafts private, restores keyboard position and respects Arabic arrows', async ({
   page,
 }) => {
@@ -373,6 +449,7 @@ test('keeps searches and drafts private, restores keyboard position and respects
   const row = desk.locator('.pub-reveal-row').filter({ hasText: thread })
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('عاين المراسلات')
+  await expect(row.locator('img')).toHaveCount(0)
   await expect(row).not.toContainText(needle)
   await row.focus()
   const y = await page.evaluate(() => window.scrollY)

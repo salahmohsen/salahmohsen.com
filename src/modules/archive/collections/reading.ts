@@ -1,6 +1,6 @@
 import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest, Endpoint } from 'payload'
-import { privateUploads, privateUploadId } from '../model/entry-links'
+import { imagesFor, uploadIds } from './entry-images'
 import { readingPath, readRequest, type Original, type Comparison } from '../model/reading'
 import { ownerRequest, reply } from './owner-request'
 import { fullyInScope, inScope } from './mcp/claim-candidates'
@@ -26,30 +26,6 @@ const eligible = (id: number) => sql`WITH live AS (
  AND ${fullyInScope({}, sql`c.source_claim_id,c.target_claim_id`)}
  ORDER BY c.id,a.id,b.id)`
 
-const imagesFor = async (req: PayloadRequest, ids: number[]) => {
-  if (!ids.length) return []
-  const { docs } = await req.payload.find({
-    collection: 'private-media',
-    where: { id: { in: ids } },
-    req,
-    overrideAccess: false,
-    depth: 0,
-    pagination: false,
-    select: { filename: true, description: true, mimeType: true },
-  })
-  return docs.flatMap((item) =>
-    item.filename && item.mimeType?.startsWith('image/')
-      ? [
-          {
-            id: item.id,
-            src: '/api/private-media/file/' + encodeURIComponent(item.filename),
-            description: item.description ?? '',
-          },
-        ]
-      : [],
-  )
-}
-
 const read = async (
   req: PayloadRequest,
   { entry, compare }: ReturnType<typeof readRequest.parse>,
@@ -69,11 +45,8 @@ const read = async (
     select: { bodyText: true, body: true, kind: true, deletedAt: true },
   })
   if (item.deletedAt) throw new Error('Unavailable')
-  const ids = item.body
-    ? privateUploads(item.body.root).flatMap((node) => privateUploadId(node) ?? [])
-    : []
   const [images, links] = await Promise.all([
-    imagesFor(req, ids),
+    imagesFor(req, item.kind === 'correspondence' ? [] : uploadIds(item.body)),
     readRows(req, sql`${eligible(entry)} SELECT id FROM pairs LIMIT 1`),
   ])
   return { text: item.bodyText ?? '', images, linked: Boolean(links.length) } satisfies Original

@@ -1,6 +1,7 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 import { normalizeArabicSearch } from '../model/arabic-search'
 import { browsePath, filters, type Shelf, type Writing } from '../model/browse'
+import { entryPhotos } from './entry-images'
 import { denied, ownerRequest, reply } from './owner-request'
 import type { Entry } from '@/payload-types'
 
@@ -24,6 +25,13 @@ const summary: (item: Text) => Writing = (item) => ({
   precision: item.datePrecision ?? null,
   ...opening(item),
 })
+async function summaries(req: PayloadRequest, items: Text[], pin?: number) {
+  const ids = items
+    .filter((item) => item.kind === 'diary' || item.id === pin)
+    .map((item) => item.id)
+  const photos = await entryPhotos(req, ids)
+  return items.map((item) => ({ ...summary(item), photos: photos.get(item.id) }))
+}
 const searchable = (item: Text) =>
   item.kind === 'correspondence' ? item.title : [item.title, item.bodyText].join(' ')
 const writing = async (req: PayloadRequest) => {
@@ -57,10 +65,11 @@ function facets(items: Text[], { date, kind }: ReturnType<typeof filters.parse>)
   return { years, kinds }
 }
 const browse = async (req: PayloadRequest, filter: ReturnType<typeof filters.parse>) => {
-  const { query, date, kind, oldest, page } = filter
+  const { query, date, kind, oldest, page, pin } = filter
   const all = await writing(req)
   const words = normalizeArabicSearch(query)
-  const matching = all.filter(
+  const scope = pin ? all.filter((item) => item.id === pin && item.kind !== 'correspondence') : all
+  const matching = scope.filter(
     (item) => !words || normalizeArabicSearch(searchable(item)).includes(words),
   )
   const selected = matching
@@ -69,7 +78,7 @@ const browse = async (req: PayloadRequest, filter: ReturnType<typeof filters.par
   const sorted = oldest ? selected.toReversed() : selected
   const limit = 20
   return {
-    items: sorted.slice((page - 1) * limit, page * limit).map(summary),
+    items: await summaries(req, sorted.slice((page - 1) * limit, page * limit), pin),
     page,
     total: selected.length,
     pages: Math.ceil(selected.length / limit),
@@ -90,7 +99,7 @@ export const browseEndpoints: Endpoint[] = [
       const recent = (await writing(req))
         .filter((item) => item.kind !== 'correspondence')
         .slice(0, 6)
-      return reply({ items: recent.map(summary) })
+      return reply({ items: await summaries(req, recent) })
     },
   },
 ]
