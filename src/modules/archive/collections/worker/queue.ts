@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { txRows } from '../mcp/db'
 import { serialized, unavailable } from '../mcp/originals'
 import { digest } from '../mcp/engine'
+import { lockSeedScoring } from '../mcp/score-creative-seeds'
 import { packet, commit } from './reading'
 
 const slot = 'archive:worker'
@@ -148,8 +149,10 @@ export const next = (req: PayloadRequest, time: number) =>
     if (time <= state.last) return unavailable()
     state.last = time
     if (state.lease && state.lease.expires <= Date.now()) delete state.lease
-    if (day() !== state.day) {
-      state.day = day()
+    const today = day()
+    if (today !== state.day) {
+      delete state.lease
+      state.day = today
       state.used = 0
     }
     const result = state.lease || state.used >= 8 ? { idle: true } : await issue(req, state)
@@ -157,13 +160,18 @@ export const next = (req: PayloadRequest, time: number) =>
     return result
   })
 
+const currentLease = (state: State, ticket: string) => {
+  const lease = state.lease
+  if (!lease || lease.ticket !== ticket || lease.expires <= Date.now() || state.day !== day())
+    return unavailable()
+  return lease
+}
+
 const reserve = (req: PayloadRequest, ticket: string) =>
   serialized(req, async () => {
     const state = await active(req)
     if (!state) return
-    const lease = state.lease
-    if (!lease || lease.ticket !== ticket || lease.expires <= Date.now() || state.day !== day())
-      return unavailable()
+    const lease = currentLease(state, ticket)
     lease.ticket = randomUUID()
     await save(req, state)
     return lease
@@ -174,9 +182,10 @@ export const finish = async (req: PayloadRequest, ticket: string, output: unknow
   if (!lease) return
   try {
     return await serialized(req, async () => {
-      const state = await active(req)
-      if (state?.lease?.ticket !== lease.ticket || lease.expires <= Date.now()) return unavailable()
-      const fingerprint = await commit(req, lease, output)
+      const score = await lockSeedScoring(req)
+      const state = (await active(req)) ?? unavailable()
+      const reserved = currentLease(state, lease.ticket)
+      const fingerprint = await commit(req, reserved, output, score)
       state.done[lease.focus] = [...(state.done[lease.focus] ?? []), fingerprint]
       delete state.attempts[digest([lease.focus, fingerprint])]
       delete state.lease

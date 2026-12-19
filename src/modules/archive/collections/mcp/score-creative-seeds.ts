@@ -162,8 +162,7 @@ const evidenceFor = (
       voiceType: row.voice_type,
     }))
 
-export const scoreGraph = async (req: PayloadRequest, scope?: Scope) => {
-  await txRows(req, sql`SELECT pg_advisory_xact_lock(${seedScoringLockKey}::bigint)`)
+const scoreGraph = async (req: PayloadRequest, scope?: Scope) => {
   await txRows(req, sql`SELECT id FROM creative_seeds FOR NO KEY UPDATE`)
   const [graph, existing] = await inOrder([
     () => loadGraph(req, scope),
@@ -181,6 +180,12 @@ export const scoreGraph = async (req: PayloadRequest, scope?: Scope) => {
   return { ...(await applyPlan(req, plan, existing)), plan }
 }
 
+/** Acquire before locking graph rows. Use the returned scorer on this transaction only. */
+export const lockSeedScoring = async (req: PayloadRequest) => {
+  await txRows(req, sql`SELECT pg_advisory_xact_lock(${seedScoringLockKey}::bigint)`)
+  return (scope?: Scope) => scoreGraph(req, scope)
+}
+
 export const scoreCreativeSeeds = archiveTool(
   {
     description:
@@ -190,7 +195,8 @@ export const scoreCreativeSeeds = archiveTool(
   },
   async ({ limit }, req) => {
     const run = await inTransaction(req, async () => {
-      return { ...(await scoreGraph(req)), seeds: await topSeeds(req, limit) }
+      const score = await lockSeedScoring(req)
+      return { ...(await score()), seeds: await topSeeds(req, limit) }
     })
     const mentions = await liveMentions(
       req,

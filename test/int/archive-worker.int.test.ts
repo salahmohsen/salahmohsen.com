@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { afterEach, expect, it, vi } from 'vitest'
+import { archiveMcp } from '../archive-mcp.test-utils'
 import { invitationFixture } from '../invitation.test-utils'
 import { voyageNetwork } from '../voyage.test-utils'
 
@@ -11,6 +12,7 @@ vi.hoisted(() => {
 })
 
 const voyage = voyageNetwork()
+const operator = archiveMcp()
 const { archive, post } = invitationFixture()
 const control = (action: string, extra = {}) => post({ action, ...extra }, '/archive/worker')
 const permissions = { astra: true, voyage: true }
@@ -227,6 +229,49 @@ it('rejects invalid or copied evidence and holds exhausted work without starving
   expect(voyage.requests).toHaveLength(0)
 })
 
+const priorDay = sql`UPDATE payload_kv SET data=jsonb_set(data,'{day}','"2000-01-01"') WHERE key=${slot}`
+
+it.each([false, true])(
+  'waits for manual scoring before taking row locks and rechecks the day (rollover %s)',
+  async (rollover) => {
+    await control('activate', permissions)
+    const text = 'A light switches on.'
+    const { id } = await archive.entry(text)
+    const job = await next()
+    const operations: Promise<unknown>[] = []
+    try {
+      await archive.payload.db.drizzle.transaction(async (gate) => {
+        await gate.execute(sql`LOCK TABLE creative_seeds IN EXCLUSIVE MODE`)
+        operations.push(operator.callTool('score_creative_seeds'))
+        const waiting = async (blocker?: number) => {
+          const { rows } = await gate.execute<{ pid: number }>(
+            sql`SELECT pid FROM pg_locks WHERE NOT granted
+          AND coalesce(${blocker ?? null}::int, pg_backend_pid()) = ANY(pg_blocking_pids(pid))`,
+          )
+          return rows[0]?.pid
+        }
+        await expect.poll(() => waiting()).toBeDefined()
+        const scorer = await waiting()
+        operations.push(finish(job.ticket, claim(text, 'Illumination ')))
+        await expect.poll(() => waiting(scorer)).toBeDefined()
+        const available = await gate.execute(
+          sql`SELECT id FROM entries WHERE id=${id} FOR UPDATE SKIP LOCKED`,
+        )
+        expect(available.rows).toHaveLength(1)
+        expect(voyage.requests).toHaveLength(0)
+        if (rollover) await gate.execute(priorDay)
+      })
+    } finally {
+      await Promise.all(operations)
+    }
+    expect(await Promise.all(operations)).toMatchObject([
+      { isError: false },
+      { status: rollover ? 409 : 200 },
+    ])
+    expect(voyage.requests).toHaveLength(rollover ? 0 : 1)
+  },
+)
+
 it('reserves a bounded daily budget across pause and resume, retaining pending edits', async () => {
   const baseline = await archive.entry('Yesterday.')
   await control('activate', permissions)
@@ -237,10 +282,14 @@ it('reserves a bounded daily budget across pause and resume, retaining pending e
   await control('pause')
   await control('resume', permissions)
   expect(await next()).toEqual({ idle: true })
-  await archive.payload.db.drizzle.execute(
-    sql`UPDATE payload_kv SET data=jsonb_set(data,'{day}','"2000-01-01"') WHERE key=${slot}`,
-  )
+  await archive.payload.db.drizzle.execute(priorDay)
+  const old = await next()
+  expect(await next()).toEqual({ idle: true })
+  await archive.payload.db.drizzle.execute(priorDay)
+  expect((await finish(old.ticket, empty)).status).toBe(409)
   const job = await next()
+  expect((await finish(old.ticket, empty)).status).toBe(409)
+  expect(await next()).toEqual({ idle: true })
   expect(job.focus.body).toBe('Today.')
   expect((await finish(job.ticket, empty)).status).toBe(200)
   await archive.rewrite(baseline.id, 'Yesterday.')

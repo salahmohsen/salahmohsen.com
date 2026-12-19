@@ -12,7 +12,7 @@ import { claimIdentity, digest } from '../mcp/engine'
 import { writeExtraction } from '../mcp/extraction-writes'
 import { groundedClaims } from '../mcp/invited-knowledge'
 import { originals, snapshot, unavailable, type Original } from '../mcp/originals'
-import { scoreGraph } from '../mcp/score-creative-seeds'
+import type { Scope } from '../mcp/seed-graph'
 import { voyageEmbedder } from '../mcp/voyage'
 
 const model = 'gpt-6.3-astra'
@@ -148,6 +148,7 @@ export const commit = async (
   req: PayloadRequest,
   lease: { focus: number; ids: number[]; revision: string },
   output: unknown,
+  score: (scope: Scope) => Promise<unknown>,
 ) => {
   await shareSenderNames(req)
   await txRows(req, sql`SELECT id FROM entries WHERE id=${lease.focus} FOR UPDATE`)
@@ -176,7 +177,7 @@ export const commit = async (
   })
   if (created.mentions.length) {
     const claims = [...created.claims.map((c) => c.id), ...plan.references.claimIds]
-    await scoreGraph(req, { claims, mentions: created.mentions, connections: created.connections })
+    await score({ claims, mentions: created.mentions, connections: created.connections })
   }
   if (proposal) {
     const rows = await originals(req, work.ids)
