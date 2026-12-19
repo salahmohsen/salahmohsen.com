@@ -122,10 +122,24 @@ it('denies generic and privileged tools, uninvited originals, invalid origins an
       expect(response.error?.message).toBe('Tool ' + name + ' not found')
     }
   }
-  expect((await archive.callTool('read_original_context', { entryId: outside.id })).isError).toBe(
-    true,
-  )
-  expect((await archive.callTool('score_creative_seeds')).isError).toBe(true)
+  for (const name of [
+    'read_original_context',
+    'score_creative_seeds',
+    'explore_evidence',
+    'retrieve_claim_candidates',
+    'commit_entry_extraction',
+    'propose_seed_questions',
+  ]) {
+    const response = await archive.post({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: { entryId: outside.id } },
+    })
+    expect(response.error?.message).toBe('Tool ' + name + ' not found')
+  }
+  const config = await archive.callTool('getConfigInfo')
+  expect(config.text).toBe('Collections: none\nGlobals: none')
   const dream = await archive.entry('A dream.', { kind: 'dream' })
   expect((await invitation({ action: 'invite', mode: 'read', entryIds: [dream.id] })).status).toBe(
     409,

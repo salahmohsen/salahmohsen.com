@@ -48,18 +48,21 @@ export const archiveTool = <TSchema extends z.ZodObject>(
   definition: { description: string; input: TSchema; annotations?: ToolAnnotations },
   run: (input: z.output<TSchema>, req: PayloadRequest) => Promise<Record<string, unknown>>,
   authority: 'archive' | 'invited' = 'archive',
-) =>
-  defineTool(definition).handler(async ({ input, req }) => {
-    try {
-      const allowed =
-        authority === 'archive'
-          ? isArchiveAgent(req)
-          : req.user?.collection === 'agents' && req.user.scopedReader
-      if (!allowed) throw new ArchiveToolError('unavailable')
-      return respond(
-        await run(input as z.output<TSchema>, isolateObjectProperty(req, 'transactionID')),
-      )
-    } catch (error) {
-      return respond(failureOf(error, req), true)
-    }
-  })
+) => {
+  const allowed = (req: PayloadRequest) =>
+    authority === 'archive'
+      ? isArchiveAgent(req)
+      : req.user?.collection === 'agents' && req.user.scopedReader === true
+  return defineTool({ ...definition, access: ({ req }) => allowed(req) }).handler(
+    async ({ input, req }) => {
+      try {
+        if (!allowed(req)) throw new ArchiveToolError('unavailable')
+        return respond(
+          await run(input as z.output<TSchema>, isolateObjectProperty(req, 'transactionID')),
+        )
+      } catch (error) {
+        return respond(failureOf(error, req), true)
+      }
+    },
+  )
+}

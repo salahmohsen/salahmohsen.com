@@ -12,7 +12,7 @@ const run = z.uuid()
 const scope = archiveTool(
   {
     description:
-      'Show the current owner invitation, expires in epoch milliseconds and remaining calls. No generic tools are permitted for this key.',
+      'Check an existing owner invitation. Returns mode, IDs, run, expiry (epoch ms) and calls left. Costs one call. Never creates access. No generic fallback.',
     input: z.strictObject({}),
   },
   (_, req) =>
@@ -29,7 +29,7 @@ const scope = archiveTool(
 const search = archiveTool(
   {
     description:
-      'Literal original-body search in invitation order. Full counts and up to 20 reread offsets starting 300 code points before each hit. Try variants and opposites independently.',
+      'Find one literal spelling in invited originals. Zero matches cannot rule out variants or translations. Costs one call. Full counts and up to 20 reread offsets starting 300 code points before each hit. Try variants and opposites independently.',
     input: z.strictObject({ run, term: z.string().trim().min(1).max(200) }),
   },
   (input, req) =>
@@ -46,7 +46,7 @@ const search = archiveTool(
 const read = archiveTool(
   {
     description:
-      'Open 4000 Unicode code points from offset on the invited original revision. Follow nextOffset until null.',
+      'Check speaker and qualifications in up to 4000 Unicode code points of the invited revision. Follow nextOffset as needed. Records the window and costs one call.',
     input: z.strictObject({
       run,
       entryId: z.int().positive(),
@@ -80,7 +80,7 @@ const read = archiveTool(
 const finish = archiveTool(
   {
     description:
-      'Close this invitation. Omit offer to finish empty. Discover mode accepts one tentative reading grounded in opened, complete, unique owner sentences. Supply exact excerpts with Unicode [start,end) offsets. No graph or provider writes.',
+      'Discovery researcher only. Close empty or, with explicit discover permission, persist for owner review one tentative reading grounded in opened, complete, unique owner sentences. Supply exact excerpts with Unicode [start,end) offsets. No graph or provider writes.',
     input: z.strictObject({ run, offer: offer.optional() }),
   },
   (input, req) =>

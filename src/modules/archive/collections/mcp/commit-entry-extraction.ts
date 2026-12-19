@@ -146,7 +146,7 @@ export const commitEntryExtraction = (embed: Embedder) =>
   archiveTool(
     {
       description:
-        'Commits one entry’s extraction in a single transaction: new claims (embedded as statement plus English pivot), mentions, connections and proposed life events. Excerpts must appear verbatim in the entry body text. Connection `origin` is derived server-side: `intra-entry` when both claims get a mention in this batch, otherwise `cross-entry`. Nothing is written when any check fails. An entry already extracted at this content fingerprint answers `already-extracted` even if forced. Use archive_extraction and archive_evaluator first. Only on explicit permission, including Voyage for new claims. Each relation needs rationale and qualification. Events require an exact dateProvenance.anchorPhrase in a self mention.',
+        'Operator only. With separate approval for writes and Voyage, commits one entry’s extraction in a single transaction: new claims (embedded as statement plus English pivot), mentions, connections and proposed life events. Excerpts must appear verbatim in the entry body text. Connection `origin` is derived server-side: `intra-entry` when both claims get a mention in this batch, otherwise `cross-entry`. Nothing is written when any check fails. An entry already extracted at this content fingerprint answers `already-extracted` even if forced. Review proposals from prompts/get archive_extraction and archive_evaluator first. Voyage may receive claims before the transaction. Each relation needs rationale and qualification. Events require an exact dateProvenance.anchorPhrase in a self mention.',
       input,
       annotations: { title: 'Commit entry extraction', destructiveHint: false },
     },
