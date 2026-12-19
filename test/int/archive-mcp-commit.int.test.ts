@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { sql } from '@payloadcms/db-postgres'
 
 import { archiveMcp } from '../archive-mcp.test-utils'
+import { invitationFixture } from '../invitation.test-utils'
 import { basis, voyageNetwork } from '../voyage.test-utils'
 
 vi.hoisted(() => {
@@ -70,6 +71,43 @@ const versionCount = async (entryId: number) => {
   )
   return rows[0]?.n
 }
+
+describe('invited extraction results', () => {
+  const reader = invitationFixture()
+  it('returns eligible committed claims across the operator and reader boundary without another embedding', async () => {
+    const lines = ['I chose early.', 'I waited for the reply.', 'The delivery was late.']
+    const entry = await archive.entry(lines.join('\n'))
+    const claims = lines.map((line, i) => newClaim('c' + i, { statement: line + ' ' + tag }))
+    const { data } = await commit({
+      entryId: entry.id,
+      expectedContentFingerprint: entry.fingerprint,
+      claimsToCreate: claims,
+      mentionsToCreate: lines.map((line, i) =>
+        mention({ tempKey: 'c' + i }, line, { stance: 'assert' }),
+      ),
+    })
+    expect(data.status).toBe('committed')
+    expect(voyage.requests).toHaveLength(1)
+    const { rows } = await archive.payload.db.drizzle.execute<{ statement: string }>(sql`
+      SELECT c.statement FROM claims c JOIN mentions m ON m.claim_id=c.id
+      WHERE m.entry_id=${entry.id} AND m.created_at=m.updated_at ORDER BY c.id`)
+    expect(rows.length).toBeGreaterThan(0)
+    const run = await reader.begin([entry.id], ['claims'])
+    const args = { run, entryId: entry.id }
+    expect((await reader.archive.callTool('reread_original', args)).data.passage).toBe(
+      lines.join('\n'),
+    )
+    const result = await reader.archive.callTool<{ items: { statement: string }[] }>(
+      'invited_knowledge',
+      { ...args, category: 'claims' },
+    )
+    expect(result.data.items.map((item) => item.statement)).toEqual(
+      rows.map((row) => row.statement),
+    )
+    expect((await reader.archive.callTool('close_invitation', { run })).data.status).toBe('closed')
+    expect(voyage.requests).toHaveLength(1)
+  })
+})
 
 describe('commit_entry_extraction', () => {
   it('writes claims, embeddings, mentions, connections and a life event in one commit', async () => {
