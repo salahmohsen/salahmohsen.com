@@ -45,16 +45,27 @@ const writing = async (req: PayloadRequest) => {
   })
   return docs.toSorted(order)
 }
-const browse = async (
-  req: PayloadRequest,
-  { query, date, kind, oldest, page }: ReturnType<typeof filters.parse>,
-) => {
+function facets(items: Text[], { date, kind }: ReturnType<typeof filters.parse>) {
+  const years: Shelf['years'] = {}
+  const kinds: Shelf['kinds'] = {}
+  for (const item of items) {
+    const stamp = day(item)
+    const year = stamp?.slice(0, 4)
+    if (year && (!kind || item.kind === kind)) years[year] = (years[year] ?? 0) + 1
+    if (!date || stamp?.startsWith(date)) kinds[item.kind] = (kinds[item.kind] ?? 0) + 1
+  }
+  return { years, kinds }
+}
+const browse = async (req: PayloadRequest, filter: ReturnType<typeof filters.parse>) => {
+  const { query, date, kind, oldest, page } = filter
   const all = await writing(req)
   const words = normalizeArabicSearch(query)
-  const selected = all
+  const matching = all.filter(
+    (item) => !words || normalizeArabicSearch(searchable(item)).includes(words),
+  )
+  const selected = matching
     .filter((item) => !kind || item.kind === kind)
     .filter((item) => !date || day(item)?.startsWith(date))
-    .filter((item) => !words || normalizeArabicSearch(searchable(item)).includes(words))
   const sorted = oldest ? selected.toReversed() : selected
   const limit = 20
   return {
@@ -62,7 +73,7 @@ const browse = async (
     page,
     total: selected.length,
     pages: Math.ceil(selected.length / limit),
-    years: [...new Set(all.flatMap((item) => day(item)?.slice(0, 4) ?? []))],
+    ...facets(matching, filter),
   } satisfies Shelf
 }
 export const browseEndpoints: Endpoint[] = [

@@ -1,0 +1,94 @@
+.desk-search-head,
+.desk-search,
+.desk-filters,
+.desk-filter-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.desk-search-head {
+  justify-content: space-between;
+}
+.desk-search-head > div {
+  flex: 1 1 20rem;
+}
+.desk-search {
+  --control-height-md: var(--control-height-sm);
+  --radius-control: 2px;
+  flex: 1 1 18rem;
+  max-inline-size: 32rem;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+}
+.desk-search > :first-child {
+  flex: 1;
+}
+.desk-search label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.archive-desk .desk-filters {
+  --radius-pill: 2px;
+  --radius-control: 2px;
+  min-block-size: 3rem;
+  padding-block: var(--space-2);
+  gap: var(--space-2) var(--space-6);
+  border-block: 1px solid color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+.desk-facets {
+  flex: 1 1 18rem;
+  container-type: inline-size;
+}
+.desk-facets > [role='group'] {
+  min-height: 0;
+  align-items: center;
+  flex-direction: row;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.desk-facets > [role='group'] > div:first-child {
+  flex: 1;
+}
+.desk-facets:dir(rtl) > [role='group'] > div:first-child > div > span:not(:has(button)) {
+  inset-inline: 0 auto;
+}
+.desk-facets span:has(> [data-chip-remove]) > span {
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.desk-filter-end {
+  margin-inline-start: auto;
+  gap: var(--space-2);
+}
+.desk-filter-end small {
+  font-family: var(--font-plex-mono), var(--font-plex-arabic), monospace;
+  white-space: nowrap;
+}
+@container (width < 25rem) {
+  .desk-facets > [role='group']:has([data-chip-remove]) {
+    align-items: stretch;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .desk-facets > [role='group']:has([data-chip-remove]) > div:first-child {
+    flex: none;
+  }
+  .desk-facets > [role='group'] > div:last-of-type {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+@media (pointer: coarse) {
+  .desk-search {
+    --control-height-md: 44px;
+  }
+  .desk-facets [data-chip-remove] {
+    min-inline-size: 44px;
+  }
+}

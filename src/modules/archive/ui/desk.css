@@ -108,15 +108,11 @@
 .archive-stack {
   align-content: start;
 }
-.desk-bar,
-.desk-search,
-.desk-filters {
+.desk-bar {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   flex-wrap: wrap;
-}
-.desk-bar {
   justify-content: space-between;
 }
 .desk-bar > div > small {
@@ -125,19 +121,6 @@
     var(--font-plex-arabic),
     monospace;
   text-transform: uppercase;
-}
-.desk-search {
-  max-inline-size: 48rem;
-}
-.desk-search > :first-child {
-  flex: 1;
-  min-inline-size: 10rem;
-}
-.desk-filters {
-  align-items: end;
-}
-.desk-filters > * {
-  max-inline-size: 100%;
 }
 .archive-workspace,
 .desk-reader {

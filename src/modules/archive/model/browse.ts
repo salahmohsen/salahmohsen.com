@@ -26,5 +26,6 @@ export type Shelf = {
   total: number
   pages: number
   page: number
-  years: string[]
+  years: Record<string, number>
+  kinds: Partial<Record<Writing['kind'], number>>
 }
