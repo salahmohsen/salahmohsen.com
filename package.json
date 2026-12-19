@@ -23,7 +23,7 @@
     "start": "cross-env NODE_OPTIONS=--no-deprecation NODE_ENV=production varlock run -- srvx --prod --dir=. --static=dist/client --entry=dist/server/server.js",
     "test": "pnpm run test:unit && pnpm run test:int && pnpm run test:e2e",
     "test:e2e": "cross-env NODE_OPTIONS=\"--no-deprecation --import=tsx/esm\" playwright test --config=playwright.config.ts",
-    "test:int": "cross-env NODE_OPTIONS=--no-deprecation vitest run --project node .int.test",
+    "test:int": "cross-env NODE_OPTIONS=--no-deprecation vitest run --project node --project node-worker .int.test",
     "test:unit": "vitest run --project dom --project browser --project touch && vitest run --project node .unit.test && node --test src/components/arc/poster-layout.test.mjs",
     "agents:doctor": "node scripts/agent-hooks/doctor.mjs",
     "lint:file": "oxlint --quiet",

@@ -26,7 +26,7 @@ export type EntryRow = Original & {
 }
 
 type Write = {
-  entry: EntryRow
+  entry: Pick<EntryRow, 'id' | 'default_occurred_at'>
   plan: ExtractionPlan
   vectors: readonly (readonly number[])[]
   model: string

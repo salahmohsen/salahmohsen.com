@@ -1,4 +1,8 @@
+import { sql } from '@payloadcms/db-postgres'
+import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
+import { txRows } from './db'
+import { permit } from './permits'
 import { interpretation, reference, type Discovery } from '../../model/discovery'
 import { exactPassage, quoted } from '../../model/extraction-plan'
 import { digest } from './engine'
@@ -77,7 +81,7 @@ const verify = (
 
 export const prepareProposal = (
   input: z.infer<typeof offer>,
-  grant: Invitation,
+  grant: Pick<Invitation, 'dependencies' | 'windows'>,
   rows: Map<number, Original>,
 ) => {
   const { evidence: spans, ...reading } = input
@@ -93,4 +97,19 @@ export const prepareProposal = (
   const references = spans.map(({ excerpt: _excerpt, ...ref }) => ref)
   const data = { ...reading, references, dependencies: grant.dependencies }
   return { data, identity: verify(grounds, rows, data.chronology) }
+}
+
+export const suggest = async (
+  req: PayloadRequest,
+  { data, identity }: ReturnType<typeof prepareProposal>,
+) => {
+  const existing = await txRows(req, sql`SELECT id FROM discoveries WHERE identity=${identity}`)
+  if (!existing.rows.length) {
+    const revision = await permit()
+    await txRows(
+      req,
+      sql`INSERT INTO discoveries (revision,identity,status,proposal)
+                VALUES (${revision},${identity},'suggested',${JSON.stringify(data)}::jsonb)`,
+    )
+  }
 }

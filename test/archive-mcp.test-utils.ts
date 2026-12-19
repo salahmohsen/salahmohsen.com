@@ -4,6 +4,7 @@ import { getPayload, handleEndpoints, type Payload, type SanitizedConfig } from 
 import { afterAll, beforeAll } from 'vitest'
 
 import config from '@/payload.config'
+import type { Entry } from '@/payload-types'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 type CollectionSlug = Parameters<Payload['delete']>[0]['collection']
@@ -183,6 +184,13 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
   })
 
   return Object.assign(harness, {
+    rewrite: (id: number, text: string) =>
+      harness.payload.update({
+        collection: 'entries',
+        id,
+        data: { body: plainTextToLexical(text) as Entry['body'] },
+        overrideAccess: true,
+      }),
     reader,
     post,
     callTool,

@@ -4,6 +4,7 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { playwright } from '@vitest/browser-playwright'
 
 const ignored = ['**/node_modules/**', 'dist/**', 'test/e2e/**']
+const worker = 'test/int/archive-worker.int.test.ts'
 const browserTests = ['**/*.browser.test.{ts,tsx}']
 // WARNING: touch emulation sets `(pointer: coarse)` and `(hover: none)` for the whole page, so touch tests get their own browser.
 const touchTests = ['**/*.touch.browser.test.{ts,tsx}']
@@ -22,7 +23,16 @@ export default defineConfig({
           setupFiles: ['./vitest.setup.ts'],
           environment: 'node',
           include: ['**/*.{int,unit}.test.{ts,tsx}'],
-          exclude: ignored,
+          exclude: [...ignored, worker],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'node-worker',
+          setupFiles: ['./vitest.setup.ts'],
+          include: [worker],
+          sequence: { groupOrder: 1 },
         },
       },
       {
