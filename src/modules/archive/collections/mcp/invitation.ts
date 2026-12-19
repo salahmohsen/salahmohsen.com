@@ -1,7 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
-import type { Endpoint, PayloadRequest } from 'payload'
+import { createPayloadRequest, type Endpoint, type Payload, type PayloadRequest } from 'payload'
+import { ENV } from 'varlock/env'
 import { z } from 'zod'
+import {
+  category,
+  destination,
+  mode,
+  request,
+  chatDecision,
+  invitationPath,
+  type ChatDecision,
+  type ChatInvitation,
+} from '../../model/invitation'
 import { ownerRequest, reply } from '../owner-request'
 import { readRows, txRows } from './db'
 import { digest } from './engine'
@@ -18,31 +29,6 @@ import {
 import { permit, permitted, revoke } from './permits'
 
 const id = z.int().positive()
-const mode = z.enum(['read', 'discover'])
-const entries = z.array(id).min(1).max(500)
-const binding = { agentId: id, binding: z.uuid() }
-export const category = z.enum(['claims', 'connections', 'discoveries', 'sources'])
-const request = z.union([
-  z.strictObject({
-    action: z.literal('prepare'),
-    ...binding,
-    mode,
-    entryIds: entries,
-    knowledge: z.array(category).max(category.options.length).default([]),
-  }),
-  z.strictObject({
-    action: z.enum(['begin', 'status', 'cancel']),
-    ...binding,
-    operation: z.uuid(),
-  }),
-  z.strictObject({
-    action: z.literal('invite'),
-    agentId: id,
-    mode,
-    entryIds: entries,
-  }),
-  z.strictObject({ action: z.literal('revoke'), agentId: id }),
-])
 const invitation = z.strictObject({
   run: z.uuid(),
   handoff: z
@@ -50,6 +36,7 @@ const invitation = z.strictObject({
       operation: z.uuid(),
       proof: z.string(),
       pending: z.boolean(),
+      destination: destination.optional(),
       knowledge: z.array(category),
     })
     .optional(),
@@ -112,10 +99,16 @@ const resume = async (
   req: PayloadRequest,
   input: Extract<Request, { operation: string }>,
   value: unknown,
+  review?: string,
 ) => {
   const grant = invitation.parse(value)
   const handoff = grant.handoff
-  if (!handoff || handoff.operation !== input.operation || handoff.proof !== digest(input.binding))
+  if (
+    !handoff ||
+    handoff.destination?.review !== review ||
+    handoff.operation !== input.operation ||
+    handoff.proof !== digest(input.binding)
+  )
     return unavailable()
   if (input.action === 'cancel') {
     await closeInvitations(req, input.agentId)
@@ -128,21 +121,25 @@ const resume = async (
     throw error
   }
   if (handoff.pending) {
-    if (input.action === 'status') return { status: 'pending' }
+    if (handoff.destination || input.action === 'status') return { status: 'pending' }
     handoff.pending = false
     await save(req, input.agentId, grant)
   }
   return { status: 'active', run: grant.run, expires: grant.expires, remaining: grant.remaining }
 }
 
-const invite = async (req: PayloadRequest, input: Request) =>
+async function revokeCurrent(req: PayloadRequest, agentId: number, value: unknown) {
+  const chat = invitation.safeParse(value).data?.handoff?.destination
+  if (chat && chat.ownerId !== req.user?.id) return unavailable()
+  await closeInvitations(req, agentId)
+  return { ok: true }
+}
+
+const invite = async (req: PayloadRequest, input: Request, target?: z.infer<typeof destination>) =>
   serialized(req, async () => {
     const agent = await lock(req, input.agentId)
-    if ('operation' in input) return resume(req, input, agent.invitation)
-    if (input.action === 'revoke') {
-      await closeInvitations(req, input.agentId)
-      return { ok: true }
-    }
+    if ('operation' in input) return resume(req, input, agent.invitation, target?.review)
+    if (input.action === 'revoke') return revokeCurrent(req, input.agentId, agent.invitation)
     if (agent.invitation) {
       const previous = invitation.parse(agent.invitation)
       if ((previous.handoff || input.action === 'prepare') && usable(previous)) return unavailable()
@@ -153,6 +150,7 @@ const invite = async (req: PayloadRequest, input: Request) =>
       input.action === 'prepare'
         ? {
             operation: randomUUID(),
+            destination: target,
             proof: digest(input.binding),
             pending: true,
             knowledge: input.knowledge,
@@ -173,10 +171,78 @@ const invite = async (req: PayloadRequest, input: Request) =>
     return handoff ? { operation: handoff.operation, expires } : { run, expires }
   })
 
+const chatModeAllowed = (value: Invitation['mode']) =>
+  value === 'read' || ENV.NODE_ENV === 'test' || ENV.NODE_ENV === 'development'
+
+export function chatChannel(payload: Payload, ownerId: number, chat: string) {
+  const target = destination.parse({ ownerId, chat, review: randomUUID() })
+  return async (body: object) => {
+    const input = request.parse(body)
+    if (input.action === 'invite' || input.action === 'revoke') return unavailable()
+    if (input.action === 'prepare' && (input.knowledge.length || !chatModeAllowed(input.mode)))
+      return unavailable()
+    const req = await createPayloadRequest({ payload })
+    return reply(await invite(req, input, target))
+  }
+}
+
+const chatList = async (req: PayloadRequest) => {
+  const { rows } = await txRows<{ id: number; invitation: unknown }>(
+    req,
+    sql`
+    SELECT id, invitation FROM agents WHERE scoped_reader
+    AND invitation->'handoff'->'destination'->>'ownerId'=${String(req.user!.id)} ORDER BY id`,
+  )
+  return rows.map((row) => {
+    const grant = invitation.parse(row.invitation)
+    const handoff = grant.handoff ?? unavailable()
+    const { chat, review } = handoff.destination ?? unavailable()
+    return {
+      review,
+      chat,
+      agentId: row.id,
+      mode: grant.mode,
+      expires: grant.expires,
+      entryIds: grant.dependencies.map((d) => d.id),
+      status: !usable(grant) ? 'ended' : handoff.pending ? 'pending' : 'active',
+    } satisfies ChatInvitation
+  })
+}
+
+const decide = async (req: PayloadRequest, input: ChatDecision) => {
+  if (req.headers.has('authorization') || !req.headers.has('cookie')) return unavailable()
+  return serialized(req, async () => {
+    if (input.action === 'chats') return chatList(req)
+    const grant = invitation.parse((await lock(req, input.agentId)).invitation)
+    const handoff = grant.handoff
+    if (
+      handoff?.destination?.ownerId !== req.user!.id ||
+      handoff.destination.review !== input.review
+    )
+      return unavailable()
+    if (input.action === 'withdraw') await closeInvitations(req, input.agentId)
+    else {
+      if (!handoff.pending || input.allowSuggestion !== (grant.mode === 'discover'))
+        return unavailable()
+      await invitedOriginals(req, grant)
+      handoff.pending = false
+      await save(req, input.agentId, grant)
+    }
+    return chatList(req)
+  })
+}
+
 export const invitationEndpoint: Endpoint = {
-  path: '/archive/invitation',
+  path: invitationPath,
   method: 'post',
-  handler: ownerRequest(request, invite, () => reply({ error: 'Unavailable' }, 409)),
+  handler: ownerRequest(
+    z.union([request, chatDecision]),
+    (req, input) =>
+      'binding' in input || input.action === 'invite' || input.action === 'revoke'
+        ? invite(req, input)
+        : decide(req, input),
+    () => reply({ error: 'Unavailable' }, 409),
+  ),
 }
 
 function activeGrant(value: unknown, run: string | undefined) {
@@ -191,7 +257,10 @@ function activeGrant(value: unknown, run: string | undefined) {
 }
 
 const usable = (grant: Invitation) =>
-  grant.remaining > 0 && permitted(grant.run) && grant.expires > Date.now()
+  grant.remaining > 0 &&
+  permitted(grant.run) &&
+  grant.expires > Date.now() &&
+  (!grant.handoff?.destination || chatModeAllowed(grant.mode))
 
 const checkExpiry = (grant: Invitation) => {
   if (grant.expires <= Date.now()) throw new ArchiveToolError('expired', { retry: false })

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { category } from '../collections/mcp/invitation'
+import type { category } from '../model/invitation'
 
 type Channel = (body: object) => Promise<Response>
 type Host = {
@@ -8,6 +8,7 @@ type Host = {
   owner: Channel
   reader: Channel
   agentId: number
+  dashboard?: boolean
 }
 
 type Approval = {
@@ -48,6 +49,16 @@ const stops = z.enum([
 
 function fail(code: string): never {
   throw new Error(code)
+}
+
+function verified(host: Host) {
+  try {
+    const chat = host.verifiedChat()
+    if (typeof chat === 'symbol') return chat
+  } catch {
+    fail('unverified_chat')
+  }
+  return fail('unverified_chat')
 }
 
 async function post(channel: Channel, body: object, lost: string) {
@@ -124,15 +135,13 @@ export class PartnerRelay {
 
   constructor(host: Host, approval: Approval) {
     this.#host = { ...host }
-    const chat = this.#host.verifiedChat()
-    if (typeof chat !== 'symbol') fail('unverified_chat')
-    this.#chat = chat
+    this.#chat = verified(this.#host)
     this.#intent = structuredClone(approval)
   }
 
   #verify() {
     if (this.#withdrawn) fail('grant_ended')
-    if (this.#host.verifiedChat() !== this.#chat) fail('unverified_chat')
+    if (verified(this.#host) !== this.#chat) fail('unverified_chat')
   }
 
   async #owner(action: 'prepare' | 'begin' | 'status' | 'cancel') {
@@ -183,6 +192,7 @@ export class PartnerRelay {
     const tools = publicTools(await rpc(this.#host.reader, 'tools/list', {}), this.#intent)
     this.#verify()
     const scope = await this.#invoke('invited_scope', {})
+    this.#verify()
     if (scope.structuredContent.remaining !== grant.remaining - 1) fail('unavailable')
     this.#tools = tools
     this.#state = 'active'
@@ -201,12 +211,23 @@ export class PartnerRelay {
     return structuredClone(this.#tools)
   }
 
+  async #confirm(name: string, run: string, expires: number) {
+    this.#verify()
+    if (this.#host.dashboard && name !== 'close_invitation' && name !== 'finish_discovery') {
+      const receipt = await this.#owner('status')
+      this.#verify()
+      if (receipt.status !== 'active' || receipt.run !== run || receipt.expires !== expires)
+        fail('grant_ended')
+    }
+    if (Date.now() >= expires) fail('expired')
+  }
+
   async #invoke(name: string, args: object) {
     const run = this.#run ?? fail('unavailable')
     const { operation, expires } = this.#ticket ?? fail('unavailable')
     const result = await rpc(this.#host.reader, 'tools/call', { name, arguments: { ...args, run } })
+    await this.#confirm(name, run, expires)
     this.#verify()
-    if (Date.now() >= expires) fail('expired')
     if (name === 'invited_scope') {
       const { structuredContent: data, isError } = parse(callResult, result)
       const expected = { ...this.#intent, run, expires }

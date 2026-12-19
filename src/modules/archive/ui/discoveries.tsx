@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogTrigger, DialogClose } from '@/components/
 import { discoveryPath, type Discovery, type DiscoveryInput } from '../model/discovery'
 import { Feedback, useCopy, useOperation } from './desk'
 import { Comparison } from './discovery-comparison'
+import { ChatInvitations } from './chat-invitations'
 import { post } from './requests'
 import './discoveries.css'
 
@@ -269,6 +270,7 @@ export function Discoveries() {
             'دي قراءات محتملة. احتفظ بالاحتمال للسياق أو استبعده عشان يختفي لحد ما تسترجعه. نصوصك بتفضل زي ما هي.',
           )}
         </p>
+        <ChatInvitations />
         <LoadStatus
           message={last && messages[last]}
           initial={items === undefined}

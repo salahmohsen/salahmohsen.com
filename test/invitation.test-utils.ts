@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { handleEndpoints } from 'payload'
-import { beforeAll, afterAll, afterEach, expect } from 'vitest'
+import { beforeAll, beforeEach, afterAll, afterEach, expect } from 'vitest'
 import { discoveryPath } from '@/modules/archive/model/discovery'
 import { PartnerRelay } from '@/modules/archive/server/partner-relay'
 import { archiveMcp } from './archive-mcp.test-utils'
@@ -50,6 +50,18 @@ export const invitationFixture = () => {
     return (await result.json()).run as string
   }
 
+  beforeEach(async () => {
+    const connection = await archive.payload.db.pool.connect()
+    try {
+      await connection.query(
+        "SELECT pg_advisory_lock(hashtext('test.discovery-deletion-revokes-all-invitations'))",
+      )
+    } catch (error) {
+      connection.release(true)
+      throw error
+    }
+    return () => connection.release(true)
+  })
   afterEach(async () => {
     expect((await invitation({ action: 'revoke' })).status).toBe(200)
   })
