@@ -1,0 +1,71 @@
+import { sql } from '@payloadcms/db-postgres'
+import type { PayloadRequest } from 'payload'
+import { z } from 'zod'
+import { inTransaction, isoUtc, txRows } from './db'
+import { digest } from './engine'
+import { ArchiveToolError } from './tool-response'
+
+export const unavailable = (): never => {
+  throw new ArchiveToolError('unavailable')
+}
+
+export const serialized = <T>(req: PayloadRequest, work: () => Promise<T>) =>
+  inTransaction(req, async () => {
+    await txRows(req, sql`SELECT pg_advisory_xact_lock(hashtext('archive.discoveries'))`)
+    return work()
+  })
+
+export type Original = {
+  id: number
+  body: string
+  kind: string
+  language: string
+  title: string
+  writtenAt: string | null
+  occurredAt: string | null
+  datePrecision: string | null
+  sourceUrl: string | null
+  fingerprint: string
+  updatedAt: string
+  transaction: string
+  relation: string
+}
+
+export const manifest = z
+  .array(z.strictObject({ id: z.int().positive(), version: z.string() }))
+  .min(1)
+  .max(500)
+
+export const originals = async (req: PayloadRequest, ids: number[]) => {
+  const { rows } = await txRows<Original>(
+    req,
+    sql`
+    SELECT id,xmin::text AS transaction,tableoid::text AS relation,body_text AS body,title,language,kind,date_precision AS "datePrecision",
+      source_url AS "sourceUrl", processing_content_fingerprint AS fingerprint,
+      ${isoUtc(sql`written_at`)} AS "writtenAt", ${isoUtc(sql`occurred_at`)} AS "occurredAt",
+      ${isoUtc(sql`updated_at`)} AS "updatedAt"
+    FROM entries WHERE id IN ${ids} AND deleted_at IS NULL
+      AND kind IN ('diary','reflection','note','poem') AND body_text IS NOT NULL
+    ORDER BY id FOR SHARE`,
+  )
+  return new Map(rows.map((row) => [row.id, row]))
+}
+
+export const snapshot = (row: Original) => ({ id: row.id, version: digest(row) })
+
+export const current = (rows: Map<number, Original>, dependencies: z.infer<typeof manifest>) =>
+  dependencies.every(({ id, version }) => {
+    const original = rows.get(id)
+    return original && snapshot(original).version === version
+  })
+
+export const literalMatches = (body: string, term: string) => {
+  const literal = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+  let count = 0
+  const offsets: number[] = []
+  for (const hit of body.matchAll(literal)) {
+    count++
+    if (count <= 20) offsets.push(Math.max(0, Array.from(body.slice(0, hit.index)).length - 300))
+  }
+  return { count, offsets }
+}

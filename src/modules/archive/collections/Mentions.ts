@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
-import { archiveReadOnlyForAgents } from '@/core/server/access'
+import { archiveReadOnlyForAgents, isArchiveAgent } from '@/core/server/access'
 
 import { languages, stances, voiceTypes } from '../model/archive-options'
 import { requireLiveEntries } from './entry-links'
@@ -12,7 +12,7 @@ export const Mentions = {
     ...archiveReadOnlyForAgents,
     read: ({ req }) => {
       if (req.user?.collection === 'users') return true
-      if (req.user?.collection !== 'agents') return false
+      if (!isArchiveAgent(req)) return false
       return { entry: { exists: true }, 'entry.deletedAt': { exists: false } }
     },
   },

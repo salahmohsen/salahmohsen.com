@@ -177,7 +177,7 @@ export type Original = {
   messages: Array<{ direction: string; body: string; senderId: number | null }>
 }
 
-const quoted = (body: string, excerpt: string) => {
+export const quoted = (body: string, excerpt: string) => {
   const before = body.slice(0, body.indexOf(excerpt))
   if (/(?:^|\n)\s*>|["“”«»]/u.test(excerpt)) return true
   if (/(?:^|\n)\s*>[^\n]*$/u.test(before)) return true
@@ -240,7 +240,7 @@ const groundingProblems = (input: ExtractionInput, original: Original, body: str
   return [...passages, ...events]
 }
 
-const exactPassage = (text: string, excerpt: string) => {
+export const exactPassage = (text: string, excerpt: string) => {
   const start = text.indexOf(excerpt)
   if (start < 0 || start !== text.lastIndexOf(excerpt) || !excerpt.trim()) return false
   const end = start + excerpt.length

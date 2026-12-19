@@ -13,7 +13,7 @@ import config from '@/payload.config'
 import { plainTextToLexical } from '@/modules/archive/model/entry-text'
 
 const missingId = 2_147_483_647
-const ownerArchive = ['encounters', 'inquiries', 'projects'] as const
+const ownerArchive = ['encounters', 'inquiries', 'projects', 'discoveries'] as const
 const readable = [
   'users',
   'agents',
@@ -54,6 +54,10 @@ const synthesisTools = [
   'commit_entry_extraction',
   'score_creative_seeds',
   'propose_seed_questions',
+  'invited_scope',
+  'search_originals',
+  'reread_original',
+  'finish_discovery',
 ] as const
 const unexposed = [
   'users',
@@ -247,11 +251,12 @@ describe('agents and MCP', () => {
       })
     })
 
-    it('serves five versioned workflows only to authenticated agents', async () => {
+    it('serves versioned workflows only to authenticated agents', async () => {
       const names = [
         'archive_extraction',
         'archive_evaluator',
         'archive_synthesis',
+        'archive_discovery',
         'archive_thinking_partner',
         'archive_blind_auditor',
       ]

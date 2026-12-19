@@ -4,6 +4,7 @@ import { ArchiveProfile } from './ArchiveProfile'
 import { Claims } from './Claims'
 import { Connections } from './Connections'
 import { CreativeSeeds } from './CreativeSeeds'
+import { Discoveries } from './Discoveries'
 import { Encounters } from './Encounters'
 import { Entries } from './Entries'
 import { Inquiries } from './Inquiries'
@@ -15,6 +16,8 @@ import { Sources } from './Sources'
 
 export { addClaimSearchIndexes } from './claims-search-indexes'
 export { archivePrompts } from './mcp/prompts'
+export { invitationEndpoint } from './mcp/invitation'
+export { discoveryEndpoint } from './mcp/review'
 export { archiveSynthesisTools } from './mcp/tools'
 export { readingEndpoint } from './reading'
 export { browseEndpoints } from './browse'
@@ -33,6 +36,7 @@ export const collections = [
   Mentions,
   Connections,
   CreativeSeeds,
+  Discoveries,
 ]
 
 export const globals = [ArchiveProfile]

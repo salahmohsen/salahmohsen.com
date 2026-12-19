@@ -1,6 +1,7 @@
 import { defineTool } from '@payloadcms/plugin-mcp'
 import { isolateObjectProperty, ValidationError, type PayloadRequest } from 'payload'
 import type { z } from 'zod'
+import { isArchiveAgent } from '@/core/server/access'
 
 import { VoyageError } from './voyage'
 
@@ -46,9 +47,15 @@ const respond = (data: Record<string, unknown>, isError?: true) => ({
 export const archiveTool = <TSchema extends z.ZodObject>(
   definition: { description: string; input: TSchema; annotations?: ToolAnnotations },
   run: (input: z.output<TSchema>, req: PayloadRequest) => Promise<Record<string, unknown>>,
+  authority: 'archive' | 'invited' = 'archive',
 ) =>
   defineTool(definition).handler(async ({ input, req }) => {
     try {
+      const allowed =
+        authority === 'archive'
+          ? isArchiveAgent(req)
+          : req.user?.collection === 'agents' && req.user.scopedReader
+      if (!allowed) throw new ArchiveToolError('unavailable')
       return respond(
         await run(input as z.output<TSchema>, isolateObjectProperty(req, 'transactionID')),
       )

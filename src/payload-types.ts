@@ -190,6 +190,7 @@ export interface Config {
     mentions: Mention;
     connections: Connection;
     'creative-seeds': CreativeSeed;
+    discoveries: Discovery;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -264,6 +265,7 @@ export interface Config {
     mentions: MentionsSelect<false> | MentionsSelect<true>;
     connections: ConnectionsSelect<false> | ConnectionsSelect<true>;
     'creative-seeds': CreativeSeedsSelect<false> | CreativeSeedsSelect<true>;
+    discoveries: DiscoveriesSelect<false> | DiscoveriesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -390,6 +392,19 @@ export interface Agent {
   id: number;
   name: string;
   notes?: string | null;
+  /**
+   * Restrict this key to invited originals. This choice is permanent.
+   */
+  scopedReader?: boolean | null;
+  invitation?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -1287,6 +1302,45 @@ export interface Connection {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "discoveries".
+ */
+export interface Discovery {
+  id: number;
+  revision: string;
+  identity: string;
+  status: 'suggested' | 'kept' | 'dismissed';
+  proposal:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'agents';
+        value: number | Agent;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -1547,6 +1601,8 @@ export interface UsersSelect<T extends boolean = true> {
 export interface AgentsSelect<T extends boolean = true> {
   name?: T;
   notes?: T;
+  scopedReader?: T;
+  invitation?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -2066,6 +2122,20 @@ export interface CreativeSeedsSelect<T extends boolean = true> {
   updatedAt?: T;
   createdAt?: T;
   deletedAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "discoveries_select".
+ */
+export interface DiscoveriesSelect<T extends boolean = true> {
+  revision?: T;
+  identity?: T;
+  status?: T;
+  proposal?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
