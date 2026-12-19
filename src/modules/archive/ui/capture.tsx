@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState, type SubmitEvent } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { Button } from '@/components/arc/button/button'
 import { Input } from '@/components/arc/input/input'
 import { Select } from '@/components/arc/select/select'
@@ -9,6 +10,7 @@ import { capturePath, type Receipt } from '../model/capture'
 import { emptyDraft, rememberPlace, saveCapture, type Destination, type Draft } from './draft'
 import { Language } from './capture-writing'
 import { Feedback, useCopy, useOperation } from './desk'
+import { CreateButton } from './create-button'
 import { recordUrl } from './requests'
 import { SideNote } from './side-note'
 
@@ -57,8 +59,11 @@ function WritingOptions({ linked, draft, change }: WritingProps) {
   return (
     <details>
       <summary>
-        {!linked && <>{kindLabel} · </>}
-        {dateLabel} · {t('Details', 'التفاصيل')}
+        <span>
+          {!linked && <>{kindLabel} · </>}
+          {dateLabel} · {t('Details', 'التفاصيل')}
+        </span>
+        <ChevronDown size={16} aria-hidden />
       </summary>
       <div className="archive-writing-options">
         <Input
@@ -122,13 +127,11 @@ function CaptureActions({
   const { t } = useCopy()
   return (
     <>
-      <div className="archive-row">
+      <div className="archive-row archive-capture-actions">
         <Button size="sm" type="submit" loading={pending} disabled={!log && empty}>
           {log ? t('Log encounter', 'سجّل اللقاء') : t('Save writing', 'احفظ النص')}
         </Button>
-        <a href={recordUrl('entries', 'create')} target="_blank" rel="noopener">
-          {t('Full editor in a new tab', 'المحرّر الكامل في تبويب جديد')}
-        </a>
+        <CreateButton collection="entries">{t('Full editor', 'المحرّر الكامل')}</CreateButton>
       </div>
       <small>
         {log &&
@@ -137,8 +140,8 @@ function CaptureActions({
             'كل تسجيل يضيف لقاءً خاصًا. التأمل وحده يضيف نصًا. ',
           )}
         {t(
-          'Archive agents can read entries. Unsaved drafts stay here until you leave.',
-          'يمكن لوكلاء الأرشيف قراءة النصوص. تبقى المسودات هنا حتى تغادر الصفحة.',
+          'Archive agents can read saved entries. Reloading or leaving the desk clears unsaved drafts.',
+          'وكلاء الأرشيف يقدروا يقروا النصوص المحفوظة. لو حدّثت الصفحة أو خرجت من المكتب، المسودات اللي ما حفظتهاش هتضيع.',
         )}
       </small>
     </>
@@ -211,18 +214,20 @@ export function CaptureForm(props: CaptureProps) {
             </Button>
           </div>
         )}
-        <Textarea
-          name="body"
-          dir="auto"
-          rows={5}
-          placeholder={t('What’s on your mind?', 'إيه اللي في بالك؟')}
-          ref={body}
-          value={draft.body}
-          onChange={(event) => change({ body: event.target.value })}
-          required={!log}
-          label={log ? t('Reflection (optional)', 'تأمل (اختياري)') : t('Write', 'اكتب')}
-        />
-        <WritingOptions linked={!!target} draft={draft} change={change} />
+        <div className="archive-compose">
+          <Textarea
+            name="body"
+            dir="auto"
+            rows={5}
+            placeholder={t('What’s on your mind?', 'إيه اللي في بالك؟')}
+            ref={body}
+            value={draft.body}
+            onChange={(event) => change({ body: event.target.value })}
+            required={!log}
+            label={log ? t('Reflection (optional)', 'تأمل (اختياري)') : t('Write', 'اكتب')}
+          />
+          <WritingOptions linked={!!target} draft={draft} change={change} />
+        </div>
         <CaptureActions log={log} pending={operation.pending} empty={!draft.body.trim()} />
       </fieldset>
       <Feedback {...operation} />

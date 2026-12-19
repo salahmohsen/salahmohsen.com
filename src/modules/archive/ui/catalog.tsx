@@ -241,23 +241,24 @@ export function Catalog({ choose }: { choose: Choose }) {
   const [type, setType] = useState('book')
   const [result, set] = useState<{ query: Query; local: Local[] }>()
   return (
-    <section className="archive-stack">
-      <small id={typeLabel}>{t('Work type', 'نوع العمل')}</small>
-      <ToggleStrip
-        look="segmented"
-        labelledBy={typeLabel}
-        value={type}
+    <section className="archive-stack desk-catalog">
+      <div>
+        <small id={typeLabel}>{t('Work type', 'نوع العمل')}</small>
+        <ToggleStrip
+          labelledBy={typeLabel}
+          value={type}
 
-        onValueChange={(value) => {
-          setType(value)
-          set(undefined)
-        }}
-        items={[
-          { value: 'book', content: t('Books', 'كتب') },
-          { value: 'film', content: t('Films', 'أفلام') },
-          { value: 'series', content: t('Series', 'مسلسلات') },
-        ]}
-      />
+          onValueChange={(value) => {
+            setType(value)
+            set(undefined)
+          }}
+          items={[
+            { value: 'book', content: t('Books', 'كتب') },
+            { value: 'film', content: t('Films', 'أفلام') },
+            { value: 'series', content: t('Series', 'مسلسلات') },
+          ]}
+        />
+      </div>
       <form
         action={(data) => {
           const query: Query = {
@@ -272,7 +273,7 @@ export function Catalog({ choose }: { choose: Choose }) {
           })
         }}
       >
-        <fieldset className="archive-row" disabled={operation.pending}>
+        <fieldset className="desk-search" disabled={operation.pending}>
           <Input
             label={t('Title, creator or ISBN', 'العنوان أو المؤلف أو ISBN')}
             name="query"

@@ -6,9 +6,10 @@ import { useEffect, useSyncExternalStore, useState, useTransition, type ReactNod
 import type { CollectionSlug, DataFromCollectionSlug, Where } from 'payload'
 import { Button } from '@/components/arc/button/button'
 import '@/shared/ui/theme/fonts.css'
-import '@/components/arc/foundation.css'
 import './desk.css'
+import './desk-layout.css'
 import './reading.css'
+import './desk-fields.css'
 
 const subscribe = () => () => undefined
 export function useOwnerSession() {

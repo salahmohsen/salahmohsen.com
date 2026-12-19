@@ -102,6 +102,7 @@ function Compare({ id }: { id: number }) {
   )
 }
 type Actions = {
+  pinned: boolean
   preview?: string
   back: () => void
   hold: (item: Writing) => void
@@ -146,29 +147,26 @@ function Pictures({
     </details>
   )
 }
-function ReturnHere({ hold }: { hold: () => void }) {
+function PinToDesk({ pinned, pin }: { pinned: boolean; pin: () => void }) {
   const { t } = useCopy()
-  const [held, remember] = useState(false)
   return (
-    <>
-      <Button
-        size="sm"
-        variant="secondary"
-        onClick={() => {
-          hold()
-          remember(true)
-        }}
-      >
+    <div className="desk-pin">
+      <Button size="sm" variant="secondary" disabled={pinned} onClick={pin}>
         <BookOpen size={16} />
-        {held ? t('Return point set', 'تم التحديد') : t('Return here', 'ارجع هنا')}
+        {pinned ? t('Pinned to desk', 'مثبّت على المكتب') : t('Pin to desk', 'ثبّت على المكتب')}
       </Button>
-      <small>
-        {t(
-          'Replaces the return point for this tab until reload.',
-          'يغيّر نقطة الرجوع في التبويب لحد إعادة التحميل.',
-        )}
+      <small role="status">
+        {pinned
+          ? t(
+              'Open it from Recent writing in this tab. Leaving the desk or reloading clears the pin.',
+              'هتلاقيه في أحدث النصوص في التبويب ده. التثبيت بيروح لو سبت المكتب أو حمّلت الصفحة من جديد.',
+            )
+          : t(
+              'Pin one entry above Recent writing in this tab. A new pin, leaving the desk or reloading clears it.',
+              'التثبيت فوق أحدث النصوص في التبويب ده بس. بيروح لو ثبّت نص تاني أو سبت المكتب أو حمّلت الصفحة من جديد.',
+            )}
       </small>
-    </>
+    </div>
   )
 }
 export function Reader({ book, actions }: { book: BookMark; actions: Actions }) {
@@ -176,7 +174,7 @@ export function Reader({ book, actions }: { book: BookMark; actions: Actions }) 
   const { item, original } = book
   const [size, set] = useState(1)
   return (
-    <div className="archive-stack">
+    <div className="archive-stack desk-frame desk-reading">
       <div className="desk-bar">
         <Button size="sm" variant="ghost" onClick={actions.back}>
           <ArrowLeft size={16} />
@@ -203,15 +201,16 @@ export function Reader({ book, actions }: { book: BookMark; actions: Actions }) 
           </Button>
         </div>
       </div>
+      <header>
+        <small>
+          {term(item.kind)} · {day(item.date, item.precision)} · {term(item.precision ?? 'undated')}
+        </small>
+        <h1 className="desk-editorial" dir="auto">
+          {item.title}
+        </h1>
+      </header>
       <div className="desk-reader">
         <article>
-          <small>
-            {term(item.kind)} · {day(item.date, item.precision)} ·{' '}
-            {term(item.precision ?? 'undated')}
-          </small>
-          <h1 className="desk-editorial" dir="auto">
-            {item.title}
-          </h1>
           <div className="desk-body" data-scale={size} dir="auto">
             {original.text}
           </div>
@@ -222,7 +221,7 @@ export function Reader({ book, actions }: { book: BookMark; actions: Actions }) 
           </a>
           {item.kind !== 'correspondence' && (
             <>
-              <ReturnHere hold={() => actions.hold(item)} />
+              <PinToDesk pinned={actions.pinned} pin={() => actions.hold(item)} />
               <Pictures
                 images={original.images}
                 choose={actions.cover}

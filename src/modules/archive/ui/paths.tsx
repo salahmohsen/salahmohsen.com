@@ -4,17 +4,10 @@ import type { CollectionSlug } from 'payload'
 import { Button } from '@/components/arc/button/button'
 import { recordUrl } from './requests'
 import { Records, useCopy } from './desk'
+import { CreateButton } from './create-button'
 import type { Inquiry, Project } from '@/payload-types'
 
-function Link({
-  to,
-  id,
-  children,
-}: {
-  to: CollectionSlug
-  id: number | 'create'
-  children: ReactNode
-}) {
+function Link({ to, id, children }: { to: CollectionSlug; id: number; children: ReactNode }) {
   return (
     <a href={recordUrl(to, id)} target="_blank" rel="noreferrer">
       <bdi>{children}</bdi> ↗
@@ -107,9 +100,9 @@ export function Paths({ section }: { section: 'inquiries' | 'projects' }) {
     <section className="archive-stack">
       <div className="desk-bar">
         <h2>{inquiry ? t('Inquiries', 'الأسئلة') : t('Projects', 'المشروعات')}</h2>
-        <Link to={section} id="create">
+        <CreateButton collection={section}>
           {inquiry ? t('Start inquiry', 'ابدأ سؤالًا') : t('Start project', 'ابدأ مشروعًا')}
-        </Link>
+        </CreateButton>
       </div>
       <small>
         {t(
@@ -149,7 +142,7 @@ export function Review() {
   const { t, term } = useCopy()
   const [hidden, toggle] = useState(false)
   return (
-    <section className="archive-stack">
+    <section className="archive-stack desk-review">
       <div className="desk-bar">
         <h2>{t('Review proposals', 'راجع المقترحات')}</h2>
         <Button variant="ghost" size="sm" aria-pressed={hidden} onClick={() => toggle(!hidden)}>
@@ -158,7 +151,7 @@ export function Review() {
       </div>
       <small>
         {t(
-          'Check the evidence in a new tab. Save the record there to apply your decision. Dismissed records can be restored.',
+          'Open a record in a new tab to check the evidence and save your decision. You can restore dismissed records.',
           'راجع الشواهد في تبويب جديد. احفظ السجل هناك لتأكيد قرارك. تقدر تستعيد المستبعد.',
         )}
       </small>
@@ -205,7 +198,7 @@ function OwnerReview() {
   return (
     <div className="archive-columns">
       <section>
-        <h3>{t('Entries Needing Review', 'نصوص للمراجعة')}</h3>
+        <h3>{t('Entries to review', 'نصوص للمراجعة')}</h3>
         <Records
           collection="entries"
           fields={['title']}
@@ -220,7 +213,7 @@ function OwnerReview() {
         </Records>
       </section>
       <section>
-        <h3>{t('Proposed Life Events', 'أحداث مقترحة')}</h3>
+        <h3>{t('Proposed life events', 'أحداث مقترحة')}</h3>
         <Records
           collection="life-events"
           fields={['title']}

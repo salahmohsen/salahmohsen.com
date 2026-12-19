@@ -1,9 +1,7 @@
 'use client'
 import { usePayloadAPI } from '@payloadcms/ui'
-import { Layers, Search } from 'lucide-react'
-import './sections.css'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Button } from '@/components/arc/button/button'
+import { Heading, Sections, type View } from './desk-navigation'
 import { browsePath, type Writing } from '../model/browse'
 import { readingPath, type BookMark, type Original } from '../model/reading'
 import { post } from './requests'
@@ -12,81 +10,8 @@ import { Desk, Feedback, useCopy, useOperation, useOwnerSession } from './desk'
 import { Library, Activity, useBrowse, BrowseWriting } from './library'
 import { Review, Paths } from './paths'
 import { Reader } from './reader'
-import { Lead, WritingRows, type Reading } from './writing'
+import { Lead, EmptyWriting, WritingRows, previewFor, type Reading } from './writing'
 
-type View = 'home' | 'browse' | 'diary' | 'all' | 'library' | 'review' | 'inquiries' | 'projects'
-type Nav = { view: View; go: (view: View) => void }
-function Heading({ view, go }: Nav) {
-  const { ar, t } = useCopy()
-  const date = new Date().toLocaleDateString(ar ? 'ar-EG' : 'en-GB', {
-    dateStyle: 'full',
-    timeZone: 'Africa/Cairo',
-  })
-  return (
-    <header className="desk-bar">
-      <div>
-        <small>
-          {date} · {t('Cairo', 'القاهرة')}
-        </small>
-        <h1>{t('Your desk', 'مكتبك')}</h1>
-      </div>
-      <nav className="archive-row" aria-label={t('Workspace', 'مساحة العمل')}>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={view === 'inquiries'}
-          onClick={() => go('inquiries')}
-        >
-          {t('Inquiries', 'الأسئلة')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={view === 'projects'}
-          onClick={() => go('projects')}
-        >
-          {t('Projects', 'المشروعات')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={view === 'review'}
-          onClick={() => go('review')}
-        >
-          <Layers size={16} />
-          {t('Review', 'المراجعة')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={view === 'browse'}
-          onClick={() => go('browse')}
-        >
-          <Search size={16} />
-          {t('Browse archive', 'تصفّح الأرشيف')}
-        </Button>
-      </nav>
-    </header>
-  )
-}
-function Sections({ view, go }: Nav) {
-  const { t } = useCopy()
-  const items = [
-    ['home', t('Recent writing', 'أحدث النصوص')],
-    ['diary', t('Diary only', 'اليوميات فقط')],
-    ['all', t('All activity', 'كل الأنشطة')],
-    ['library', t('Library', 'المكتبة')],
-  ] as const
-  return (
-    <nav className="pub-article-tabs" aria-label={t('Browse', 'تصفّح')}>
-      {items.map(([id, label]) => (
-        <button type="button" key={id} aria-pressed={view === id} onClick={() => go(id)}>
-          <bdi>{label}</bdi>
-        </button>
-      ))}
-    </nav>
-  )
-}
 function focusWithoutScroll(target?: Element | null) {
   if (target instanceof HTMLElement) target.focus({ preventScroll: true })
 }
@@ -122,7 +47,8 @@ function useReader() {
         <Reader
           book={book}
           actions={{
-            preview: cover?.id === book.item.id ? cover.url : undefined,
+            pinned: point?.id === book.item.id,
+            preview: previewFor(book.item, cover),
             back: () => open(undefined),
             hold,
             cover: (url) => select({ id: book.item.id, url }),
@@ -177,9 +103,7 @@ function useWorkspace() {
 type WorkspaceState = ReturnType<typeof useWorkspace>
 function useLeadLabel(point?: Writing) {
   const { t } = useCopy()
-  return point
-    ? t('Return point · this tab', 'نقطة الرجوع · التبويب ده')
-    : t('Latest writing', 'أحدث نص')
+  return point ? t('Pinned in this tab', 'مثبّت في التبويب ده') : t('Latest writing', 'أحدث نص')
 }
 function CurrentWriting({
   state,
@@ -204,6 +128,23 @@ function CurrentWriting({
     </div>
   )
 }
+function RecentWriting({
+  items,
+  reading,
+  point,
+}: {
+  items: Writing[]
+  reading: Reading
+  point?: Writing
+}) {
+  const lead = point ?? items[0]
+  const recent = items.filter((item) => item.id !== lead.id)
+  return recent.length ? (
+    <WritingRows reading={reading} items={recent} />
+  ) : (
+    <EmptyWriting hasLead={Boolean(lead)} />
+  )
+}
 function Content({
   state,
   reading,
@@ -218,11 +159,12 @@ function Content({
     capture,
     revision,
     browse,
-    items,
   } = state
   const writing = <BrowseWriting key={view} browse={browse} reading={reading} />
   const sections = {
-    home: <WritingRows reading={reading} items={point ? items : items.slice(1)} />,
+    home: !state.isLoading && !state.isError && (
+      <RecentWriting items={state.items} reading={reading} point={point} />
+    ),
     library: <Library choose={capture.choose} />,
     diary: <BrowseWriting key="diary" browse={browse} reading={reading} diaryOnly />,
     browse: writing,
@@ -244,7 +186,7 @@ function Workspace() {
   const { nav } = state
   return (
     <>
-      <div hidden={Boolean(book)} className="archive-stack">
+      <div hidden={Boolean(book)} className="archive-stack desk-frame">
         <Heading {...nav} />
         <CurrentWriting state={state} reading={reading} point={point} />
         <Sections {...nav} />

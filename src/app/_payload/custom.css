@@ -1,3 +1,76 @@
+@import '../../components/arc/foundation.css';
+@import '../../shared/ui/theme/skin.css';
+
+:root[data-theme] {
+  --color-bg: var(--background);
+  --color-bg-elevated: var(--surface-raised);
+  --color-bg-menu: var(--surface-raised);
+  --color-bg-hover: var(--surface-hover);
+  --color-bg-secondary: var(--surface);
+  --color-bg-secondary-hover: var(--surface-hover);
+  --color-bg-tertiary: var(--surface-muted);
+  --color-border: var(--border);
+  --color-border-control: var(--field-border);
+  --color-border-control-strong: var(--border-strong);
+  --color-text: var(--foreground);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-muted);
+  --color-icon: var(--foreground);
+  --color-bg-brand: var(--foreground);
+  --color-text-onbrand: var(--background);
+  --color-icon-onbrand: var(--background);
+  --color-bg-brand-hover: var(--text-secondary);
+  --color-bg-selected: var(--surface-muted);
+  --color-text-selected: var(--foreground);
+  --accessibility-focus-color: var(--foreground);
+  --field-color-bg: var(--surface);
+  --field-color-border: var(--field-border);
+  --field-color-label: var(--text-secondary);
+  --field-border-radius: var(--radius-control);
+  --radius-small: var(--radius-control);
+  --radius-medium: var(--radius-control);
+  --radius-large: var(--radius-control);
+  --radius-chip: var(--radius-control);
+}
+
+.template-default :is(.nav, .app-header) {
+  background-color: var(--background);
+}
+
+.template-default :is(.collection-edit, .global-edit, .account, .account__form) {
+  --field-min-height-large: var(--control-height-lg);
+  --field-padding-inline: 14px;
+}
+.field-type :is(.field-label, .form-input, .rs__control, .react-datepicker__input-container input) {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.field-type .field-label {
+  font-weight: 500;
+  margin-block-end: var(--space-2);
+}
+.field-type textarea.form-input {
+  min-block-size: 120px;
+  padding: 10px 14px;
+}
+.field-type :is(.form-input, .react-datepicker__input-container input):focus-visible,
+.field-type .rs__control:has(:focus-visible) {
+  outline: 2px solid var(--foreground);
+  outline-offset: 0;
+}
+@media (pointer: coarse), (width < 40rem) {
+  .field-type :is(.form-input, .rs__control, .react-datepicker__input-container input) {
+    font-size: 1rem;
+  }
+}
+
+.collection-list .list-controls__left > .search-input {
+  min-inline-size: 0;
+}
+.field-type .tabs__tab-button--active::after {
+  background-color: var(--foreground);
+}
+
 .bidi-auto .form-input,
 .bidi-auto textarea {
   unicode-bidi: plaintext;

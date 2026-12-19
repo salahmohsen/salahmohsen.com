@@ -14,6 +14,7 @@
   flex: 1 1 20rem;
 }
 .desk-search {
+  --control-height-lg: var(--control-height-sm);
   --control-height-md: var(--control-height-sm);
   --radius-control: 2px;
   flex: 1 1 18rem;
@@ -86,6 +87,7 @@
 }
 @media (pointer: coarse) {
   .desk-search {
+    --control-height-lg: 44px;
     --control-height-md: 44px;
   }
   .desk-facets [data-chip-remove] {

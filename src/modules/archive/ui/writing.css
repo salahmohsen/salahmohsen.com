@@ -5,16 +5,15 @@
     --pub-secondary: var(--text-secondary);
     --pub-rule: var(--border);
     --pub-surface-hover: var(--surface-hover);
-    --pub-content-padding: 12px;
-    --pub-gutter: 18px;
-    --pub-text-sm: 15px;
+    --pub-content-padding: var(--desk-inset);
+    --pub-gutter: var(--desk-inset);
+    --pub-text-sm: var(--text-sm);
     interpolate-size: allow-keywords;
-    border-block: var(--rule);
   }
   .pub-reveal-rows .pub-reveal-row {
     width: 100%;
     border-radius: 0;
-    grid-template-columns: 8rem minmax(0, 1fr) 6rem 1.2rem;
+    grid-template-columns: 8rem minmax(0, 1fr) 8rem 1.2rem;
     text-align: start;
     justify-items: stretch;
     align-items: start;
@@ -32,19 +31,13 @@
   }
   .pub-reveal-meta {
     line-height: 24px;
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
   .pub-reveal-link {
-    font-size: 18px;
-    font-weight: 550;
+    font-size: var(--text-base);
+    font-weight: 500;
     line-height: 1.45;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
-  .pub-reveal-link:dir(rtl) {
-    font-size: 20px;
+    overflow-wrap: anywhere;
   }
   .pub-reveal-excerpt {
     justify-self: stretch;
@@ -77,13 +70,14 @@
   }
   @container (width<840px) {
     .pub-reveal-rows .pub-reveal-row {
-      grid-template-columns: 1fr auto;
+      grid-template-columns: minmax(0, 1fr) minmax(0, auto);
       gap: 8px;
-      padding: 14px 10px;
+      padding: var(--space-4) var(--desk-inset);
     }
     .pub-reveal-row .pub-reveal-main {
-      grid-column: 1;
+      grid-column: 1/-1;
       grid-row: 2;
+      padding-inline-end: var(--space-6);
     }
     .pub-reveal-row .pub-reveal-chevron {
       grid-column: 2;
@@ -107,7 +101,7 @@
   @media (hover: none), (pointer: coarse), (max-width: 767px) {
     .pub-reveal-excerpt {
       height: auto;
-      max-height: 3em;
+      max-height: 2lh;
       opacity: 1;
       margin-top: 6px;
       -webkit-line-clamp: 2;

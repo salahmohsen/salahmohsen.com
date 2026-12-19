@@ -1,5 +1,46 @@
-.desk-reader h1 {
-  margin-block: var(--space-5);
+.desk-reading > .desk-bar {
+  padding: var(--space-3) var(--desk-inset);
+}
+.desk-reading > header {
+  padding-block: var(--space-6);
+}
+.desk-reading > header:has(h1:dir(rtl)) {
+  text-align: right;
+}
+.desk-reading > header:has(h1:dir(ltr)) {
+  text-align: left;
+}
+.desk-reading > header h1.desk-editorial:dir(rtl),
+.desk-reading > header h1.desk-editorial {
+  margin-block-start: var(--space-2);
+  font-size: clamp(1.625rem, 4cqi, 2.75rem);
+  text-wrap: balance;
+}
+.desk-reading > section {
+  padding: var(--desk-inset);
+  border-block-start: var(--rule);
+}
+.desk-reading .desk-reader > aside {
+  border-style: dashed;
+  border-width: 0;
+  border-block-start-width: 1px;
+  border-color: var(--border-hairline);
+}
+@container (width>=760px) {
+  .desk-reading > header {
+    padding-inline-end: calc(100% / 3 + var(--desk-inset));
+  }
+  .desk-reading .desk-reader > aside {
+    border-block-start-width: 0;
+    border-inline-start-width: 1px;
+  }
+}
+.desk-pin {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  border-block-start: var(--rule);
+  padding-block-start: var(--space-4);
 }
 .desk-body {
   font-size: 19px;
@@ -7,6 +48,7 @@
   white-space: pre-wrap;
   unicode-bidi: plaintext;
   max-inline-size: 66ch;
+  margin-inline-end: auto;
 }
 .desk-body:dir(rtl) {
   font-size: 22px;
@@ -22,8 +64,8 @@
   font-size: 28px;
 }
 .desk-reason {
-  background: var(--surface-muted);
-  padding: var(--space-5);
+  border-block-start: var(--rule);
+  padding-block: var(--space-5);
 }
 .desk-flow {
   padding: var(--space-3) var(--space-2);

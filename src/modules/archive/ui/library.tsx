@@ -221,11 +221,16 @@ function BrowseActions({ browse }: { browse: Browse }) {
 }
 
 function BrowseResults({ browse, reading }: BrowseProps) {
+  const { t } = useCopy()
   const { shelf, filter, search, operation } = browse
-  if (!shelf || operation.pending || operation.failed) return null
+  if (!shelf || operation.pending) return null
   return (
     <>
-      <WritingRows items={shelf.items} reading={reading} />
+      {shelf.total ? (
+        <WritingRows items={shelf.items} reading={reading} />
+      ) : (
+        <p>{t('Try another search or clear the filters.', 'جرّب بحث تاني أو امسح الفلاتر.')}</p>
+      )}
       <Pagination
         page={shelf.page}
         totalPages={shelf.pages}
@@ -244,7 +249,7 @@ export function BrowseWriting({
   const { filter, search, operation } = browse
   const [words, change] = useState('')
   return (
-    <section className="archive-stack">
+    <section className="archive-stack desk-browse">
       <div className="desk-search-head">
         <div>
           <h2>{t('Browse archive', 'تصفّح الأرشيف')}</h2>
@@ -282,8 +287,11 @@ export function BrowseWriting({
         <FilterBar browse={browse} diaryOnly={diaryOnly} clear={() => change('')} />
         <BrowseActions browse={browse} />
       </fieldset>
-      {operation.failed && <Feedback {...operation} />}
-      <BrowseResults browse={browse} reading={reading} />
+      {operation.failed ? (
+        <Feedback {...operation} />
+      ) : (
+        <BrowseResults browse={browse} reading={reading} />
+      )}
     </section>
   )
 }

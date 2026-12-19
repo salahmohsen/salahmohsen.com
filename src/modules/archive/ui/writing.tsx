@@ -6,6 +6,19 @@ import './reveal.css'
 import './writing.css'
 
 export type Reading = { read: (item: Writing) => void; cover?: { id: number; url: string } }
+export function EmptyWriting({ hasLead }: { hasLead: boolean }) {
+  const { t } = useCopy()
+  return (
+    <p>
+      {hasLead
+        ? t('Your latest entry is above.', 'آخر نص ليك فوق.')
+        : t(
+            'Save your first entry in Quick capture to see it here.',
+            'احفظ أول نص من الكتابة السريعة عشان يظهر هنا.',
+          )}
+    </p>
+  )
+}
 export function WritingRows({ items, reading }: { items: Writing[]; reading: Reading }) {
   return (
     <div className="pub-reveal-rows">
@@ -15,7 +28,7 @@ export function WritingRows({ items, reading }: { items: Writing[]; reading: Rea
     </div>
   )
 }
-function previewFor(item: Writing, cover: Reading['cover']) {
+export function previewFor(item: Writing, cover: Reading['cover']) {
   return cover?.id === item.id ? cover.url : undefined
 }
 function WritingRow({ item, reading }: { item: Writing; reading: Reading }) {
@@ -36,8 +49,8 @@ function WritingRow({ item, reading }: { item: Writing; reading: Reading }) {
       )}
       <time className="pub-reveal-meta">{day(item.date, item.precision)}</time>
       <span className="pub-reveal-main">
-        <strong className="pub-reveal-link" dir="auto">
-          {item.title}
+        <strong className="pub-reveal-link">
+          <bdi>{item.title}</bdi>
         </strong>
         <span className="pub-reveal-excerpt" dir="auto">
           {item.excerpt}
@@ -62,10 +75,12 @@ export function Lead({ item, reading, label }: { item: Writing; reading: Reading
       <small>
         {day(item.date, item.precision)} · {label}
       </small>
-      <h2 className="desk-editorial" dir="auto">
-        {item.title}
+      <h2 className="desk-editorial">
+        <bdi>{item.title}</bdi>
       </h2>
-      <p dir="auto">{item.excerpt}</p>
+      <p>
+        <bdi>{item.excerpt}</bdi>
+      </p>
       <button type="button" className="desk-jump" onClick={() => reading.read(item)}>
         {t('Continue reading', 'كمّل القراءة')} <ArrowRight size={16} />
       </button>

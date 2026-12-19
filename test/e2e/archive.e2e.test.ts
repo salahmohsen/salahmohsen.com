@@ -111,9 +111,9 @@ test.describe('Archive admin', () => {
 
     const desk = page.locator('.archive-desk')
     await expect(desk.getByRole('heading', { name: 'Quick capture' })).toBeVisible()
-    await expect(desk.getByText('Entries Needing Review')).toHaveCount(0)
+    await expect(desk.getByText('Entries to review')).toHaveCount(0)
     await desk.getByRole('button', { name: 'Review', exact: true }).click()
-    for (const title of ['Entries Needing Review', 'Proposed Life Events', 'Creative seeds']) {
+    for (const title of ['Entries to review', 'Proposed life events', 'Creative seeds']) {
       await expect(desk.getByText(title, { exact: true })).toBeVisible()
     }
     await expect(
