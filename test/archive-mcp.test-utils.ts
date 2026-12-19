@@ -39,8 +39,8 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
     seedIds: [] as number[],
   }
 
-  const post = async (body: unknown, headers: Record<string, string> = {}) => {
-    const response = await handleEndpoints({
+  const reader = (body: unknown, headers: Record<string, string> = {}) =>
+    handleEndpoints({
       config: harness.sanitized,
       request: new Request('http://localhost/api/mcp', {
         method: 'POST',
@@ -53,8 +53,9 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
         body: JSON.stringify(body),
       }),
     })
-    return response.json()
-  }
+
+  const post = async (body: unknown, headers?: Record<string, string>) =>
+    (await reader(body, headers)).json()
 
   const outcomeOf = <Out extends object>(result: {
     isError?: boolean
@@ -182,6 +183,7 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
   })
 
   return Object.assign(harness, {
+    reader,
     post,
     callTool,
     callBatch,

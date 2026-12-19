@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { handleEndpoints } from 'payload'
 import { beforeAll, afterAll, afterEach, expect } from 'vitest'
 import { discoveryPath } from '@/modules/archive/model/discovery'
+import { PartnerRelay } from '@/modules/archive/server/partner-relay'
 import { archiveMcp } from './archive-mcp.test-utils'
 
 export const invitationFixture = () => {
@@ -55,8 +56,24 @@ export const invitationFixture = () => {
   afterAll(async () => {
     await archive.payload.delete({ collection: 'users', id: userId, overrideAccess: true })
   })
+  const host = () => {
+    const chat = Symbol()
+    return {
+      verifiedChat: () => chat,
+      owner: invitation,
+      reader: archive.reader,
+      agentId: archive.agentId,
+    }
+  }
   return {
     archive,
+    host,
+    async connect(approval: ConstructorParameters<typeof PartnerRelay>[1]) {
+      const relay = new PartnerRelay(host(), approval)
+      await relay.prepare()
+      await relay.start()
+      return relay.reader
+    },
     prepare,
     begin,
     post,

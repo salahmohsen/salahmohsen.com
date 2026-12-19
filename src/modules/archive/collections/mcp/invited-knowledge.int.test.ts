@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { invitationFixture } from '../../../../../test/invitation.test-utils'
 import { provenance } from './engine'
 
-const { archive, invitation, post, begin } = invitationFixture()
+const { archive, invitation, post, begin, connect } = invitationFixture()
 const close = (run: string) => archive.callTool('close_invitation', { run })
 const knowledge = (run: string, entryId: number, category: string) =>
   archive.callTool('invited_knowledge', { run, entryId, category })
@@ -189,15 +189,18 @@ it('only returns a kept reading with all original dependencies current and every
   await decide('keep')
   expect(await lookup(partial)).toEqual([])
   await close(partial)
-  const run = await begin(all, ['discoveries'])
-  await read(run, ids[0]!)
-  expect(await lookup(run)).toEqual([])
-  await read(run, ids[1]!)
-  expect(await lookup(run)).toMatchObject([
+  const relay = await connect({ mode: 'read', entryIds: all, knowledge: ['discoveries'] })
+  const kept = async () =>
+    (await relay.call('invited_knowledge', { entryId: ids[0], category: 'discoveries' }))
+      .structuredContent.items
+  await relay.call('reread_original', { entryId: ids[0] })
+  expect(await kept()).toEqual([])
+  await relay.call('reread_original', { entryId: ids[1] })
+  expect(await kept()).toMatchObject([
     { tentative: true, status: 'kept', objection: offer.objection, alternative: offer.alternative },
   ])
   await decide('dismiss')
-  expect(await lookup(run)).toEqual([])
+  expect(await kept()).toEqual([])
   await decide('delete')
-  expect((await archive.callTool('invited_scope', { run })).data.error).toBe('grant_ended')
+  await expect(relay.call('invited_scope')).rejects.toThrow('grant_ended')
 })
