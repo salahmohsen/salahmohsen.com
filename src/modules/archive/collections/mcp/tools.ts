@@ -1,6 +1,7 @@
 import { commitEntryExtraction } from './commit-entry-extraction'
 import { discoveryTools } from './discovery-tools'
 import { exploreEvidence, readOriginalContext } from './evidence'
+import { invitedKnowledge } from './invited-knowledge'
 import { proposeSeedQuestions } from './propose-seed-questions'
 import { retrieveClaimCandidates } from './retrieve-claim-candidates'
 import { scoreCreativeSeeds } from './score-creative-seeds'
@@ -17,5 +18,6 @@ export const archiveSynthesisTools = (voyage: VoyageConfig) => {
     score_creative_seeds: scoreCreativeSeeds,
     propose_seed_questions: proposeSeedQuestions,
     ...discoveryTools,
+    invited_knowledge: invitedKnowledge,
   }
 }

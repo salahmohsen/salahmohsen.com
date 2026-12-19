@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { handleEndpoints } from 'payload'
-import { beforeAll, afterAll } from 'vitest'
+import { beforeAll, afterAll, afterEach, expect } from 'vitest'
 import { discoveryPath } from '@/modules/archive/model/discovery'
 import { archiveMcp } from './archive-mcp.test-utils'
 
@@ -35,12 +35,30 @@ export const invitationFixture = () => {
   const invitation = (body: object) =>
     post({ agentId: archive.agentId, ...body }, '/archive/invitation')
 
+  const prepare = async (entryIds: number[], knowledge: string[] = [], mode = 'read') => {
+    const binding = randomUUID()
+    const response = await invitation({ action: 'prepare', entryIds, mode, binding, knowledge })
+    expect(response.status).toBe(200)
+    const { operation } = await response.json()
+    return { binding, operation }
+  }
+  const begin = async (entryIds: number[], knowledge: string[] = [], mode = 'read') => {
+    const ticket = await prepare(entryIds, knowledge, mode)
+    const result = await invitation({ action: 'begin', ...ticket })
+    expect(result.status).toBe(200)
+    return (await result.json()).run as string
+  }
+
+  afterEach(async () => {
+    expect((await invitation({ action: 'revoke' })).status).toBe(200)
+  })
   afterAll(async () => {
-    await invitation({ action: 'revoke' })
     await archive.payload.delete({ collection: 'users', id: userId, overrideAccess: true })
   })
   return {
     archive,
+    prepare,
+    begin,
     post,
     invitation,
     get owner() {

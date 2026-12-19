@@ -39,12 +39,13 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
     seedIds: [] as number[],
   }
 
-  const post = async (body: unknown) => {
+  const post = async (body: unknown, headers: Record<string, string> = {}) => {
     const response = await handleEndpoints({
       config: harness.sanitized,
       request: new Request('http://localhost/api/mcp', {
         method: 'POST',
         headers: {
+          ...headers,
           Accept: 'application/json, text/event-stream',
           'Content-Type': 'application/json',
           Authorization: `agents API-Key ${harness.agentKey}`,

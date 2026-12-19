@@ -12,7 +12,7 @@ const run = z.uuid()
 const scope = archiveTool(
   {
     description:
-      'Check an existing owner invitation. Returns mode, IDs, run, expiry (epoch ms) and calls left. Costs one call. Never creates access. No generic fallback.',
+      'Check an existing invitation. Host supplies run on bound grants. Returns mode, knowledge permissions, IDs, run, expiry (epoch ms) and calls left. Costs one call. Never creates access. No generic fallback.',
     input: z.strictObject({ run: run.optional() }),
   },
   (input, req) =>

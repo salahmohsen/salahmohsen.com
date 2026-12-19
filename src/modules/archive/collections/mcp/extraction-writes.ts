@@ -4,7 +4,15 @@ import type { PayloadRequest } from 'payload'
 import type { ClaimRef, ExtractionPlan, Original } from '../../model/extraction-plan'
 import { claimEmbeddingModel } from '../../model/claim-embedding'
 import { inOrder, txRows, vectorParam } from './db'
-import { digest, provenance, engineVersion } from './engine'
+import {
+  digest,
+  provenance,
+  engineVersion,
+  connectionIdentity,
+  symmetricConnection,
+  claimIdentity,
+  mentionIdentity,
+} from './engine'
 import { inScope } from './claim-candidates'
 import { ArchiveToolError } from './tool-response'
 
@@ -32,7 +40,11 @@ const own = (req: PayloadRequest) => ({ overrideAccess: true, req, depth: 0 }) a
 const createClaims = (req: PayloadRequest, { plan, vectors, model, fingerprint, entry }: Write) =>
   inOrder(
     plan.claims.map((claim, index) => async () => {
-      const engine = provenance(model, fingerprint, [entry.id, claim.kind, claim.statement])
+      const engine = provenance(
+        model,
+        fingerprint,
+        claimIdentity(entry.id, claim.kind, claim.statement),
+      )
       const {
         rows: [existing],
       } = await txRows<{ id: number; statement: string }>(
@@ -76,12 +88,11 @@ const createMentions = (
       const { id } = await req.payload.create({
         collection: 'mentions',
         data: {
-          engine: provenance(model, fingerprint, [
-            entry.id,
+          engine: provenance(
+            model,
             fingerprint,
-            resolve(mention.claim),
-            mention.verbatimExcerpt,
-          ]),
+            mentionIdentity(entry.id, fingerprint, resolve(mention.claim), mention.verbatimExcerpt),
+          ),
           verbatimExcerpt: mention.verbatimExcerpt,
           entry: entry.id,
           claim: resolve(mention.claim),
@@ -104,7 +115,7 @@ const checkConnection = async (
   entryId: number,
   { source, target, type }: { source: number; target: number; type: string },
 ) => {
-  const symmetric = type === 'tension' || type === 'recurs'
+  const symmetric = symmetricConnection(type)
   const {
     rows: [existing],
   } = await txRows(
@@ -137,7 +148,7 @@ const checkConnection = async (
     throw new ArchiveToolError('validation-failed', {
       reason: 'missing-independent-or-ordered-evidence',
     })
-  return [type, ...(symmetric ? [source, target].toSorted((a, b) => a - b) : [source, target])]
+  return connectionIdentity(type, source, target)
 }
 
 const createConnections = (

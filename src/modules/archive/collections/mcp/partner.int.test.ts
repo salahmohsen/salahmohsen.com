@@ -3,27 +3,13 @@ import { sql } from '@payloadcms/db-postgres'
 import { expect, it } from 'vitest'
 import { invitationFixture } from '../../../../../test/invitation.test-utils'
 
-const { archive, invitation } = invitationFixture()
-const prepare = async (entryIds: number[], knowledge: string[] = [], mode = 'read') => {
-  const binding = randomUUID()
-  const response = await invitation({ action: 'prepare', entryIds, mode, binding, knowledge })
-  expect(response.status).toBe(200)
-  const { operation } = await response.json()
-  return { binding, operation }
-}
+const { archive, invitation, prepare, begin, post } = invitationFixture()
 const scope = (run?: string) => archive.callTool('invited_scope', { run })
 const close = (run: string) => archive.callTool('close_invitation', { run })
 const tools = async () =>
   (
     await archive.post({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
   ).result.tools.map((tool: { name: string }) => tool.name)
-const begin = async (entryIds: number[], knowledge: string[] = [], mode = 'read') => {
-  const ticket = await prepare(entryIds, knowledge, mode)
-  const result = await invitation({ action: 'begin', ...ticket })
-  expect(result.status).toBe(200)
-  return (await result.json()).run as string
-}
-
 it('reconciles a lost begin response only for its trusted binding and never resets or replaces the grant', async () => {
   expect((await scope()).data.error).toBe('no_invitation')
   const { id } = await archive.entry('قال «استنى». I decided early. التنفيذ اتأخر.')
@@ -80,6 +66,31 @@ it('reconciles a lost begin response only for its trusted binding and never rese
   expect((await archive.callTool('finish_discovery', { run: next })).data.status).toBe('closed')
 })
 
+it('keeps approval off the reader, validates the frozen selection and refuses changed pending evidence', async () => {
+  const { id } = await archive.entry('A choice.')
+  const request = {
+    action: 'prepare',
+    mode: 'read',
+    binding: randomUUID(),
+    agentId: archive.agentId,
+    entryIds: [id],
+  }
+  const denied = await post(request, '/archive/invitation', 'agents API-Key ' + archive.agentKey)
+  expect(denied.status).toBe(403)
+  expect((await invitation({ ...request, entryIds: [id, id] })).status).toBe(409)
+  expect((await invitation({ ...request, entryIds: 'all' })).status).toBe(400)
+  const ticket = await prepare([id])
+  await archive.trash(id)
+  for (const action of ['begin', 'status']) {
+    expect(await (await invitation({ ...ticket, action })).json()).toEqual({ status: 'stale' })
+  }
+  expect((await scope()).isError).toBe(true)
+  expect(await (await invitation({ ...ticket, action: 'cancel' })).json()).toEqual({
+    status: 'closed',
+  })
+  expect((await invitation({ ...ticket, action: 'begin' })).status).toBe(409)
+})
+
 it('rejects a changed unread dependency, closes stale runs and enforces expiry, exhaustion and owner revoke', async () => {
   const { id } = await archive.entry('first')
   const second = await archive.entry('second')
@@ -104,6 +115,29 @@ it('rejects a changed unread dependency, closes stale runs and enforces expiry, 
   const revoked = await begin([id])
   await invitation({ action: 'revoke' })
   expect((await scope(revoked)).data.error).toBe('grant_ended')
+})
+
+it('advertises the same guidance and capabilities to modern clients', async () => {
+  const { result } = await archive.post(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'server/discover',
+      params: {
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientInfo': { name: 'fixture', version: '1' },
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
+    },
+    { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'server/discover' },
+  )
+  expect(result).toMatchObject({
+    supportedVersions: ['2026-07-28'],
+    capabilities: { tools: {}, prompts: {} },
+  })
+  expect(result.instructions).toContain('Independent readings')
 })
 
 it('serves six opt-in workflows without requiring a thesis or broad reader', async () => {

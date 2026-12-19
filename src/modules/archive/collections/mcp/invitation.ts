@@ -21,7 +21,7 @@ const id = z.int().positive()
 const mode = z.enum(['read', 'discover'])
 const entries = z.array(id).min(1).max(500)
 const binding = { agentId: id, binding: z.uuid() }
-export const category = z.enum(['claims', 'connections', 'discoveries'])
+export const category = z.enum(['claims', 'connections', 'discoveries', 'sources'])
 const request = z.union([
   z.strictObject({
     action: z.literal('prepare'),
@@ -121,7 +121,12 @@ const resume = async (
     await closeInvitations(req, input.agentId)
     return { status: 'closed' }
   }
-  await invitedOriginals(req, grant)
+  try {
+    await invitedOriginals(req, grant)
+  } catch (error) {
+    if (error instanceof ArchiveToolError) return { status: error.code }
+    throw error
+  }
   if (handoff.pending) {
     if (input.action === 'status') return { status: 'pending' }
     handoff.pending = false
@@ -180,8 +185,8 @@ function activeGrant(value: unknown, run: string | undefined) {
   const parsed = invitation.safeParse(value)
   if (!parsed.success) return unavailable()
   const grant = parsed.data
-  if (grant.handoff?.pending || ((grant.handoff || run !== undefined) && grant.run !== run))
-    return unavailable()
+  const legacyScope = !grant.handoff && run === undefined
+  if (grant.handoff?.pending || (!legacyScope && grant.run !== run)) return unavailable()
   return grant
 }
 
