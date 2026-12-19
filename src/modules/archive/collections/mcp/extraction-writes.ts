@@ -78,6 +78,11 @@ const createClaims = (req: PayloadRequest, { plan, vectors, model, fingerprint, 
     }),
   )
 
+const creationTimestamps = () => {
+  const createdAt = new Date().toISOString()
+  return { createdAt, updatedAt: createdAt }
+}
+
 const createMentions = (
   req: PayloadRequest,
   { entry, plan, model, fingerprint }: Write,
@@ -88,6 +93,7 @@ const createMentions = (
       const { id } = await req.payload.create({
         collection: 'mentions',
         data: {
+          ...creationTimestamps(),
           engine: provenance(
             model,
             fingerprint,
@@ -168,6 +174,7 @@ const createConnections = (
       const { id } = await req.payload.create({
         collection: 'connections',
         data: {
+          ...creationTimestamps(),
           sourceClaim: source,
           targetClaim: target,
           engine: provenance(model, fingerprint, identity),
