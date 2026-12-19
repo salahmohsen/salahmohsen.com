@@ -55,6 +55,7 @@ const attempt = async (url: string, apiKey: string, body: string) => {
   try {
     const response = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body,
       signal: AbortSignal.timeout(20_000),
@@ -109,13 +110,14 @@ const retryDelayMs = (retryAfter: number | undefined, tries: number) =>
 
 /** Returns `embed(texts, inputType)`: one finite 1024-d vector per text, in input order; retries 429, 5xx and network errors up to three attempts. */
 export const voyageEmbedder =
-  (config: VoyageConfig) => async (texts: string[], inputType: 'document' | 'query') => {
+  (config: VoyageConfig, attempts: 1 | typeof maxAttempts = maxAttempts) =>
+  async (texts: string[], inputType: 'document' | 'query') => {
     if (texts.length === 0) return []
     if (!config.apiKey) throw new VoyageError('not-configured', 'VOYAGE_API_KEY is not set')
     const url = `${baseUrlOf(config)}/embeddings`
     const body = requestBody(texts, inputType)
     let last: Exclude<Attempt, { json: unknown }> = { retry: true }
-    for (let tries = 0; tries < maxAttempts; tries++) {
+    for (let tries = 0; tries < attempts; tries++) {
       const result = await attempt(url, config.apiKey, body)
       if ('json' in result) return vectorsOf(result.json, texts.length)
       if (!result.retry) {
@@ -126,7 +128,7 @@ export const voyageEmbedder =
         )
       }
       last = result
-      if (tries < maxAttempts - 1) await sleep(retryDelayMs(result.retryAfter, tries))
+      if (tries < attempts - 1) await sleep(retryDelayMs(result.retryAfter, tries))
     }
     throw new VoyageError('request-failed', 'Voyage request failed after retries', last.status)
   }

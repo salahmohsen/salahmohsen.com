@@ -115,14 +115,9 @@ const grounded = (claim: Claim, read: Originals) => {
   }
 }
 
-const graph = async (
-  req: PayloadRequest,
-  entryId: number,
-  read: Originals,
-  connections: boolean,
-) => {
+const scopedClaims = (read: Originals) => {
   const ids = Array.from(read.keys())
-  const claims = sql`WITH scoped AS (
+  return sql`WITH scoped AS (
     SELECT c.id,c.statement,c.kind,c.engine_input_fingerprint AS fingerprint,c.engine_idempotency_key AS key,
     jsonb_agg(jsonb_build_object('entryId',m.entry_id,'excerpt',m.verbatim_excerpt,'stance',m.stance,
       'fingerprint',m.engine_input_fingerprint,'key',m.engine_idempotency_key,
@@ -133,6 +128,26 @@ const graph = async (
     WHERE c.engine_version=${engineVersion} AND ${fullyInScope({ entryIds: ids }, sql`c.id`)}
     GROUP BY c.id
   )`
+}
+
+export const groundedClaims = async (req: PayloadRequest, read: Originals) => {
+  const result = await txRows<Claim>(
+    req,
+    sql`${scopedClaims(read)} SELECT * FROM scoped ORDER BY id`,
+  )
+  return result.rows.flatMap((c) => {
+    const claim = grounded(c, read)
+    return claim ? [{ id: c.id, ...claim }] : []
+  })
+}
+
+const graph = async (
+  req: PayloadRequest,
+  entryId: number,
+  read: Originals,
+  connections: boolean,
+) => {
+  const claims = scopedClaims(read)
   const focus = JSON.stringify([{ entryId }])
   if (!connections) {
     const result = await txRows<Claim>(

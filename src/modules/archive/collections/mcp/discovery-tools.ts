@@ -1,10 +1,7 @@
-import { sql } from '@payloadcms/db-postgres'
 import { z } from 'zod'
-import { txRows } from './db'
-import { offer, prepareProposal } from './discovery-evidence'
+import { offer, prepareProposal, suggest } from './discovery-evidence'
 import { closeInvitation, invited, visibleGrant } from './invitation'
 import { literalMatches, unavailable } from './originals'
-import { permit } from './permits'
 import { archiveTool } from './tool-response'
 
 const run = z.uuid()
@@ -104,19 +101,7 @@ const finish = archiveTool(
         if (grant.handoff && grant.mode !== 'discover') return unavailable()
         if (!input.offer) return { status: 'closed' }
         if (grant.mode !== 'discover') return unavailable()
-        const { data, identity } = prepareProposal(input.offer, grant, rows)
-        const existing = await txRows(
-          req,
-          sql`SELECT id FROM discoveries WHERE identity=${identity}`,
-        )
-        if (!existing.rows.length) {
-          const revision = await permit()
-          await txRows(
-            req,
-            sql`INSERT INTO discoveries (revision,identity,status,proposal)
-                VALUES (${revision},${identity},'suggested',${JSON.stringify(data)}::jsonb)`,
-          )
-        }
+        await suggest(req, prepareProposal(input.offer, grant, rows))
         return { status: 'closed' }
       },
       true,

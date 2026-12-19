@@ -34,6 +34,7 @@ import {
   browseEndpoints,
   captureEndpoint,
   providerEndpoints,
+  workerEndpoints,
 } from './modules/archive/collections'
 import { migrations } from './migrations'
 
@@ -92,6 +93,7 @@ export default buildConfig({
     ...browseEndpoints,
     captureEndpoint,
     ...providerEndpoints,
+    ...workerEndpoints,
     invitationEndpoint,
     discoveryEndpoint,
   ],

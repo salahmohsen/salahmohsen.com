@@ -23,7 +23,7 @@ const tempKey = z.string().trim().min(1).max(64)
 const claimRef = z.union([z.strictObject({ claimId: id }), z.strictObject({ tempKey })])
 const line = (max: number) => z.string().trim().min(1).max(max)
 
-const input = z.strictObject({
+export const extractionInput = z.strictObject({
   entryId: id,
   expectedContentFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   forceReextract: z
@@ -97,7 +97,7 @@ const input = z.strictObject({
     .default([]),
 })
 
-type Input = z.output<typeof input>
+type Input = z.output<typeof extractionInput>
 
 const entryColumns = sql`id, kind, body_text, deleted_at,
   coalesce((SELECT jsonb_agg(jsonb_build_object('body',m.body,'direction',m.direction,'senderId',m.from_id))
@@ -147,7 +147,7 @@ export const commitEntryExtraction = (embed: Embedder) =>
     {
       description:
         'Operator only. With separate approval for writes and Voyage, commits one entry’s extraction in a single transaction: new claims (embedded as statement plus English pivot), mentions, connections and proposed life events. Excerpts must appear verbatim in the entry body text. Connection `origin` is derived server-side: `intra-entry` when both claims get a mention in this batch, otherwise `cross-entry`. Nothing is written when any check fails. An entry already extracted at this content fingerprint answers `already-extracted` even if forced. Review proposals from prompts/get archive_extraction and archive_evaluator first. Voyage may receive claims before the transaction. Each relation needs rationale and qualification. Events require an exact dateProvenance.anchorPhrase in a self mention.',
-      input,
+      input: extractionInput,
       annotations: { title: 'Commit entry extraction', destructiveHint: false },
     },
     async (args, req) => {
