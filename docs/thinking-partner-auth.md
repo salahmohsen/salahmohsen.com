@@ -1,6 +1,16 @@
 # Thinking partner authentication decision
 
-Keep OAuth disabled for this release. Keep the existing thread-bound handoff and dedicated scoped reader service. For future interactive login, use OAuth with a separate reader identity and session-bound authorization. Reserve restricted API keys for unattended services. Giving a conversation a shared service key would let it act as that service even after the owner leaves.
+**Keep OAuth disabled and live attachment closed.** A restricted service key authenticates a dedicated reader to Payload. Keep it behind the relay, separate from operator and owner credentials. A key can outlive a conversation. The invitation bounds a run, but does not expire the underlying key. Neither a key nor an owner OAuth login proves which chat is asking or which originals the owner chose to share.
+
+## Client and host decision
+
+[Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) supports stdio and Streamable HTTP, including HTTP OAuth. The [app server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md) can initiate login for directly configured MCP servers. Local package metadata showed Codex 0.178.0 and the desktop bundle 26.519.22136. The exact provider binary T3 ran was unverified. No model CLI or authorization flow ran.
+
+T3 Code Beta 0.1.15 exposed project-scoped stdio or URL registrations, headers and OAuth client configuration. Both test projects recorded a disabled override for the existing connector. Both fresh chats still reported its tools visible. This does not establish which layer supplied them or whether a call would succeed. No exposed control demonstrated an authenticated per-call chat identity, exclusive tool attachment, clean provider profile or credential isolation. The synthetic tests used separate projects only for context separation.
+
+For future interactive login, prefer owner OAuth to a broker that issues a distinct short-lived reader identity. Keep explicit per-chat approval, including independent category consent. Require verified host identity and isolated attachment before testing even that path with real material. Retain the restricted service key only server-side where needed. Never register an owner token or operator key with the chat.
+
+**Rollback.** Disable the attachment, cancel the exact pending or active operation through the owner channel, discard affected context and revoke its credentials and any refresh family. Remove only the dedicated registration and skill copy. Keep `oauth: false` and existing identities unchanged. Reverting the relay requires no migration. Reverting the insert change restores separate clock reads on future inserts and leaves stored rows alone.
 
 ## What the pinned server does
 
