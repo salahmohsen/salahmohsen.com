@@ -35,6 +35,8 @@ import {
   browseEndpoints,
   captureEndpoint,
   providerEndpoints,
+  conversationEndpoints,
+  privateBroker,
   workerEndpoints,
 } from './modules/archive/collections'
 import { migrations } from './migrations'
@@ -95,6 +97,11 @@ export default buildConfig({
     captureEndpoint,
     ...providerEndpoints,
     ...workerEndpoints,
+    ...conversationEndpoints(
+      Number(ENV.ARCHIVE_BRAIN_OWNER?.match(/^users:([1-9]\d*)$/u)?.[1]),
+      ENV.ARCHIVE_BRAIN_SOCKET ? privateBroker(ENV.ARCHIVE_BRAIN_SOCKET) : undefined,
+      ENV.ARCHIVE_TELEGRAM_PIN,
+    ),
     invitationEndpoint,
     telegramEndpoint(ENV.ARCHIVE_TELEGRAM_PIN),
     discoveryEndpoint,

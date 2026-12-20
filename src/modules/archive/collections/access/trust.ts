@@ -1,0 +1,111 @@
+import { sql } from '@payloadcms/db-postgres'
+import type { PayloadRequest } from 'payload'
+import { z } from 'zod'
+import { environment, scope, type Environment } from '../../model/conversation'
+import { txRows } from '../db'
+import { digest } from '../knowledge/engine'
+import { serialized, scopedOriginals, snapshot, unavailable } from './originals'
+import { permit, permitted, revoke } from './permits'
+
+const grant = z.strictObject({
+  owner: z.int().positive(),
+  environment,
+  destination: z.string(),
+  revision: z.uuid(),
+  scope,
+})
+type Grant = z.infer<typeof grant>
+export type Principal = {
+  owner: number
+  environment: Environment
+  destination: string
+  session: string
+  verify: () => Promise<void>
+}
+const slot = (owner: number, host: Environment) => 'archive:conversation:' + owner + ':' + host
+
+async function load(req: PayloadRequest, owner: number, host: Environment) {
+  const { rows } = await txRows<{ data: unknown }>(
+    req,
+    sql`SELECT data FROM payload_kv WHERE key=${slot(owner, host)} FOR UPDATE`,
+  )
+  if (!rows[0]) return null
+  const active = grant.parse(rows[0].data)
+  if (active.owner !== owner || active.environment !== host) return unavailable()
+  return active
+}
+
+async function verify(req: PayloadRequest, actor: Principal) {
+  await actor.verify()
+  if (actor.environment !== 'dashboard') return
+  const sid = req.user && '_sid' in req.user ? req.user._sid : undefined
+  if (typeof sid !== 'string') return unavailable()
+  const { rows } = await txRows<{ expires: string }>(
+    req,
+    sql`SELECT expires_at AS expires FROM users_sessions
+       WHERE _parent_id=${actor.owner} AND _uuid=${sid} FOR SHARE`,
+  )
+  if (!rows[0] || !(Date.parse(rows[0].expires) > Date.now())) return unavailable()
+}
+
+export const status = (req: PayloadRequest, actor: Principal, host: Environment) =>
+  serialized(req, async () => {
+    const active = await load(req, actor.owner, host)
+    await verify(req, actor)
+    return active && permitted(active.revision) ? active : null
+  })
+
+export const setTrust = (
+  req: PayloadRequest,
+  actor: Principal,
+  host: Environment,
+  choice?: Pick<Grant, 'scope' | 'destination'>,
+) =>
+  serialized(req, async () => {
+    if (actor.environment !== 'dashboard') return unavailable()
+    const prior = await load(req, actor.owner, host)
+    await verify(req, actor)
+    if (prior) await revoke(prior.revision)
+    const key = slot(actor.owner, host)
+    if (!choice) {
+      await txRows(req, sql`DELETE FROM payload_kv WHERE key=${key}`)
+      return
+    }
+    const next = grant.parse({
+      ...choice,
+      owner: actor.owner,
+      environment: host,
+      revision: await permit(),
+    })
+    await txRows(
+      req,
+      sql`INSERT INTO payload_kv(key,data) VALUES (${key},${JSON.stringify(next)}::jsonb)
+ ON CONFLICT (key) DO UPDATE SET data=excluded.data`,
+    )
+  })
+
+export function trustedRead(req: PayloadRequest, actor: Principal) {
+  return serialized(req, async () => {
+    const { owner, environment: host, destination, session } = actor
+    const permission = await load(req, owner, host)
+    if (!permission || permission.destination !== destination) return unavailable()
+    const { rows: accounts } = await txRows(
+      req,
+      sql`SELECT id FROM users WHERE id=${owner} FOR SHARE`,
+    )
+    if (!accounts.length) return unavailable()
+    const access = {
+      actor: { owner },
+      workspace: 'personal',
+      environment: host,
+      purpose: 'read',
+      scope: permission.scope,
+      revision: permission.revision,
+    } as const
+    const rows = await scopedOriginals(req, access)
+    await verify(req, actor)
+    if (!permitted(permission.revision)) return unavailable()
+    const version = digest([access, session, Array.from(rows.values(), snapshot)])
+    return { version, rows, scope: permission.scope }
+  })
+}

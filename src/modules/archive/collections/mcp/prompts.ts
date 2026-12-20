@@ -2,7 +2,6 @@ import { definePrompt } from '@payloadcms/plugin-mcp'
 import { z } from 'zod'
 
 import { engineVersion } from '../knowledge/engine'
-
 import { boundaries } from '../../model/partner-guide'
 
 const grounding = `Use only the trusted handoff for this chat. Check invited_scope. The host supplies the run to search_originals and reread_original. End with close_invitation unless finishing an approved discovery. Search freely for variants, opposites and exceptions. Open each decisive passage in context. If unavailable, stop. Never switch credentials, use generic tools, embed a query or expand scope. Distinguish occurrence, writing and recollection. Use invited_knowledge only if explicitly requested and approved, after reading the relevant originals fully. Keep tentative interpretations separate. Only the owner's words can establish their stance. Abstain when unclear.`

@@ -91,7 +91,7 @@ const syncStatus = async (req: PayloadRequest, prior?: Checkpoint) => {
 
 const traktAction = async (
   req: PayloadRequest,
-  input: Extract<Action, { action: 'begin' | 'poll' | 'status' | 'sync' }>,
+  input: Extract<Action, { action: 'begin' | 'poll' | 'status' | 'sync' | 'disconnect' }>,
   scheduled: boolean,
 ) => {
   const { rows } = await txRows(
@@ -102,15 +102,32 @@ const traktAction = async (
   const prior = (await req.payload.kv.get<Checkpoint>(checkpoint)) ?? undefined
   if (input.action === 'status') return syncStatus(req, prior)
   const { auth, clientId, storageKey } = configured(req)
+  if (input.action === 'disconnect') {
+    await auth.disconnect()
+    return syncStatus(req, prior)
+  }
   if (input.action === 'begin') return auth.begin()
   if (input.action === 'poll') return auth.poll()
   if (scheduled && !prior) throw new Error('Initial owner sync required')
   return sync(req, input, { clientId, storageKey, scheduled, token: await auth.access() }, prior)
 }
 
+const books = 'archive:books:disabled'
+async function bookStatus(req: PayloadRequest, enabled?: boolean) {
+  if (enabled !== undefined) await req.payload.kv.set(books, !enabled)
+  return {
+    configured: Boolean(ENV.GOOGLE_BOOKS_API_KEY),
+    enabled: !(await req.payload.kv.get(books)),
+  }
+}
 const execute = async (req: PayloadRequest, input: Action, scheduled = false) => {
-  if (input.action === 'branding') return branding(input.type)
+  if (input.action === 'books') {
+    return bookStatus(req, input.enabled)
+  }
   if (input.action === 'local') return localSearch(req, input)
+  if ('type' in input && input.type === 'book' && (await req.payload.kv.get(books)))
+    throw new Error('Disabled')
+  if (input.action === 'branding') return branding(input.type)
   if (input.action === 'external' || input.action === 'select') {
     const lookup = await externalLookup(input)
     if (input.action === 'external' || !lookup.work) return lookup

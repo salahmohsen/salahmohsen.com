@@ -1,0 +1,171 @@
+import type { Endpoint, PayloadRequest } from 'payload'
+import { z } from 'zod'
+import {
+  control,
+  conversationPath,
+  environment,
+  type Connection,
+  type Control,
+  type Environment,
+} from '../../model/conversation'
+import { trustedReader, ownerRequest, denied, reply } from '../owner-request'
+import { setTrust, status, type Principal } from '../access/trust'
+import { digest } from '../knowledge/engine'
+import { Conversations } from './dialogue'
+import type { Admission, Broker } from './broker'
+
+const closed = () => reply({ error: 'Unavailable' }, 409)
+const event = z.strictObject({ turn: z.uuid() })
+function refuse(): never {
+  throw new Error('Unavailable')
+}
+
+function dashboard(req: PayloadRequest, owner: number) {
+  if (req.headers.has('authorization') || !req.headers.has('cookie')) return refuse()
+  const session = (user: PayloadRequest['user']) => {
+    if (
+      user?.collection !== 'users' ||
+      user.id !== owner ||
+      !('_sid' in user) ||
+      typeof user._sid !== 'string'
+    )
+      return refuse()
+    return user._sid
+  }
+  const sid = session(req.user)
+  return {
+    owner,
+    environment: 'dashboard',
+    destination: 'dashboard',
+    session: sid,
+    verify: async () => {
+      const { user } = await req.payload.auth({ headers: req.headers })
+      if (session(user) !== sid) refuse()
+    },
+  } satisfies Principal
+}
+
+function telegramRoute(
+  owner: number,
+  pin: string | undefined,
+  answer: ReturnType<typeof service>['answer'],
+) {
+  return async (req: PayloadRequest) => {
+    const user = trustedReader(req, pin)
+    const parsed = event.safeParse(await req.json?.().catch(() => null))
+    if (!user || !pin?.startsWith([owner, user.id, ''].join(':')) || !parsed.success)
+      return denied()
+    try {
+      const { turn } = parsed.data
+      return reply(
+        await answer(
+          req,
+          {
+            owner,
+            environment: 'telegram',
+            destination: pin,
+            session: pin,
+            verify: async () => {
+              const { user: current } = await req.payload.auth({ headers: req.headers })
+              if (
+                current?.collection !== 'agents' ||
+                current.id !== user.id ||
+                !current.scopedReader
+              )
+                refuse()
+            },
+          },
+          { environment: 'telegram', turn },
+        ),
+      )
+    } catch {
+      return closed()
+    }
+  }
+}
+function service(owner: number, broker?: Broker, pin?: string) {
+  const chats = new Conversations()
+  const inspect = async (admission: Admission) => {
+    if (!broker) return refuse()
+    const live = await broker.inspect(admission)
+    if (
+      live.owner !== owner ||
+      live.environment !== admission.environment ||
+      live.turn !== admission.turn
+    )
+      return refuse()
+    if (live.environment === 'telegram' && (!pin || !live.binding.startsWith(pin + ':')))
+      return refuse()
+    return live
+  }
+  async function connection(req: PayloadRequest, actor: Principal, host: Environment) {
+    const [active, live] = await Promise.all([
+      status(req, actor, host),
+      inspect({ environment: host }).catch(() => null),
+    ])
+    return {
+      environment: host,
+      available: !!live && (!active || live.binding === active.destination),
+      granted: active?.scope ?? null,
+      checkedAt: Date.now(),
+    } satisfies Connection
+  }
+
+  async function answer(
+    req: PayloadRequest,
+    actor: Principal,
+    admission: Admission,
+    turn?: { question: string; continuation?: string },
+  ) {
+    if (!broker) return refuse()
+    const live = await inspect(admission)
+    const identity = digest(live)
+    const input = turn ?? { question: live.question ?? refuse(), continuation: live.continuation }
+    const principal = {
+      ...actor,
+      destination: live.binding,
+      session: digest([actor.session, live.instance]),
+      verify: async () => {
+        if (digest(await inspect(admission)) !== identity) refuse()
+        await actor.verify()
+      },
+    }
+    return chats.answer(req, principal, input, (details, signal) =>
+      broker.infer({ ...admission, instance: live.instance }, details, signal),
+    )
+  }
+
+  async function manage(req: PayloadRequest, input: Control) {
+    if (!Number.isSafeInteger(owner) || owner <= 0) {
+      if (input.action !== 'status') return refuse()
+      return environment.options.map((host) => ({
+        environment: host,
+        available: false,
+        granted: null,
+        checkedAt: Date.now(),
+      }))
+    }
+    const actor = dashboard(req, owner)
+    if (input.action === 'ask') return answer(req, actor, { environment: 'dashboard' }, input)
+    if (input.action !== 'status') {
+      const host = input.environment
+      const choice =
+        input.action === 'grant'
+          ? { scope: input.scope, destination: (await inspect({ environment: host })).binding }
+          : undefined
+      await setTrust(req, actor, host, choice)
+      chats.clear(host)
+    }
+    return [await connection(req, actor, 'dashboard'), await connection(req, actor, 'telegram')]
+  }
+
+  return { answer, manage }
+}
+export function conversationEndpoints(owner: number, broker?: Broker, pin?: string) {
+  const { answer, manage } = service(owner, broker, pin)
+  const telegram = telegramRoute(owner, pin, answer)
+  return [
+    { path: conversationPath, method: 'post', handler: ownerRequest(control, manage, closed) },
+    { path: conversationPath + '/telegram', method: 'post', handler: telegram },
+  ] satisfies Endpoint[]
+}

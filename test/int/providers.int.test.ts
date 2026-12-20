@@ -63,7 +63,17 @@ it('allows only same-origin owners to query catalog and denies unsigned scheduli
     const status = await post({ action: 'status' }, jwt)
     expect(status.status).toBe(200)
     expect(await status.json()).toMatchObject({ state: 'unconfigured' })
+    const books = await post({ action: 'books', enabled: false }, jwt)
+    expect(await books.json()).toMatchObject({ enabled: false, configured: false })
+    expect((await post(query, jwt)).status).toBe(200)
+    expect(
+      (await post({ action: 'books', enabled: true }, 'agents API-Key ' + archive.agentKey)).status,
+    ).toBe(403)
+    expect(await (await post({ action: 'books', enabled: true }, jwt)).json()).toMatchObject({
+      enabled: true,
+    })
   } finally {
+    await payload.kv.delete('archive:books:disabled')
     await payload.delete({ collection: 'users', id: user.id, overrideAccess: true })
   }
 })

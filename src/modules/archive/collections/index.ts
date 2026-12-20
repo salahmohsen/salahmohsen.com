@@ -24,6 +24,8 @@ export { readingEndpoint } from './reading'
 export { browseEndpoints } from './browse'
 export { captureEndpoint } from './capture'
 export { providerEndpoints } from './providers/endpoints'
+export { conversationEndpoints } from './conversation/endpoints'
+export { privateBroker } from './conversation/broker'
 export { workerEndpoints } from './worker/endpoints'
 
 export const collections = [

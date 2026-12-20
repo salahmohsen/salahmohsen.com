@@ -28,3 +28,17 @@ export const ownerRequest =
       return failure()
     }
   }
+
+export function trustedReader(req: PayloadRequest, pin: string | undefined) {
+  const user = req.user
+  if (
+    pin &&
+    user?.collection === 'agents' &&
+    user.scopedReader === true &&
+    req.headers.get('authorization')?.startsWith('agents API-Key ') &&
+    !req.headers.has('cookie') &&
+    !req.headers.has('origin')
+  )
+    return user
+  return undefined
+}

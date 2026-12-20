@@ -31,11 +31,13 @@ function allowed(source, target) {
   const from = role(source)
   const to = role(target)
   const path = target.replace(/^collections\//u, '')
+  if (path === 'access/trust') return from === 'conversation'
   if (from === to) return true
   if (source === 'collections/index')
     return (
-      /^(?:worker|providers|conversation)\/endpoints$|^mcp\/(?:tools|prompts)$/u.test(path) ||
-      !transports.has(to)
+      /^(?:worker|providers|conversation)\/endpoints$|^conversation\/broker$|^mcp\/(?:tools|prompts)$/u.test(
+        path,
+      ) || !transports.has(to)
     )
   if (to === 'providers')
     return path === 'providers/voyage'
@@ -54,6 +56,7 @@ function allowed(source, target) {
         'node:crypto',
         'node:http',
         'node:path',
+        'node:fs/promises',
         'varlock/env',
         'knowledge/engine',
       ].includes(path) || to === 'model'
@@ -90,9 +93,29 @@ function imports(source, body) {
   })
 }
 
+function readerBypass(node) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+    return (
+      node.moduleSpecifier?.getText().slice(1, -1) === 'payload' &&
+      !(ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly)
+    )
+  if (ts.isCallExpression(node) && ['import', 'require'].includes(node.expression.getText()))
+    return node.arguments[0]?.getText().slice(1, -1) === 'payload'
+  if (ts.isBindingElement(node)) return (node.propertyName ?? node.name).getText() === 'payload'
+  if (ts.isElementAccessExpression(node))
+    return node.argumentExpression.getText().slice(1, -1) === 'payload'
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'payload' &&
+    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === 'auth')
+  )
+}
+
 function checkPrivilege(file, body) {
   let count = 0
+  const reader = role(file) === 'conversation'
   const inspect = (node) => {
+    if (reader && readerBypass(node)) count++
     if (
       ts.isPropertyAssignment(node) &&
       node.name.getText().replaceAll(/['"]/gu, '') === 'overrideAccess' &&
@@ -100,8 +123,9 @@ function checkPrivilege(file, body) {
     )
       count++
     if (
-      ts.isPropertyAccessExpression(node) &&
-      node.name.text === 'db' &&
+      ((ts.isPropertyAccessExpression(node) && node.name.text === 'db') ||
+        (ts.isElementAccessExpression(node) &&
+          node.argumentExpression.getText().slice(1, -1) === 'db')) &&
       !['collections/db', 'server/goodreads.cli'].includes(file)
     )
       count++
@@ -113,10 +137,13 @@ function checkPrivilege(file, body) {
 
 export function violations(files) {
   const problems = []
+  const paths = new Set(files.map(([name]) => name))
   const graph = new Map()
   for (const [file, body] of files) {
     if (checkPrivilege(file, body)) problems.push(file + ' privileged access')
-    const edges = imports(file, body)
+    const edges = imports(file, body).map((edge) =>
+      paths.has(edge + '/index') && !paths.has(edge) ? edge + '/index' : edge,
+    )
     graph.set(file, edges)
     for (const edge of edges) {
       if (

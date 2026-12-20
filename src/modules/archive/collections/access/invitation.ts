@@ -15,7 +15,14 @@ import { readRows, txRows } from '../db'
 import { digest } from '../knowledge/engine'
 import { boundGrant, chatModeAllowed, invitation } from './invitation-grant'
 import { ArchiveToolError } from '../error'
-import { current, originals, serialized, snapshot, unavailable, type Original } from './originals'
+import {
+  scopedOriginals,
+  originals,
+  serialized,
+  snapshot,
+  unavailable,
+  type Original,
+} from './originals'
 import { permit, permitted, revoke } from './permits'
 
 export type Invitation = z.infer<typeof invitation>
@@ -81,7 +88,7 @@ const resume = async (
     return { status: 'closed' }
   }
   try {
-    await invitedOriginals(req, grant)
+    await invitedOriginals(req, grant, input.agentId)
   } catch (error) {
     if (error instanceof ArchiveToolError) return { status: error.code }
     throw error
@@ -189,7 +196,7 @@ const decide = async (req: PayloadRequest, input: ChatDecision) => {
     else {
       if (!handoff.pending || input.allowSuggestion !== (grant.mode === 'discover'))
         return unavailable()
-      await invitedOriginals(req, grant)
+      await invitedOriginals(req, grant, input.agentId)
       handoff.pending = false
       await save(req, input.agentId, grant)
     }
@@ -231,16 +238,19 @@ const checkExpiry = (grant: Invitation) => {
   if (grant.expires <= Date.now()) throw new ArchiveToolError('expired', { retry: false })
 }
 
-async function invitedOriginals(req: PayloadRequest, grant: Invitation) {
+async function invitedOriginals(req: PayloadRequest, grant: Invitation, agent: number) {
   if (!usable(grant))
     throw new ArchiveToolError(grant.expires <= Date.now() ? 'expired' : 'grant_ended', {
       retry: false,
     })
-  const rows = await originals(
-    req,
-    grant.dependencies.map((item) => item.id),
-  )
-  if (!current(rows, grant.dependencies)) throw new ArchiveToolError('stale', { retry: false })
+  const rows = await scopedOriginals(req, {
+    actor: { agent },
+    workspace: 'personal',
+    environment: 'invitation',
+    purpose: grant.mode,
+    scope: grant.dependencies,
+    revision: grant.run,
+  })
   checkExpiry(grant)
   return rows
 }
@@ -266,7 +276,7 @@ export const invited = (
     const agentId = req.user!.id
     const agent = await lock(req, agentId)
     const grant = activeGrant(agent.invitation, run)
-    const rows = await invitedOriginals(req, grant)
+    const rows = await invitedOriginals(req, grant, agentId)
     grant.remaining--
     const result = await work(grant, rows)
     checkExpiry(grant)

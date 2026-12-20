@@ -7,6 +7,12 @@ test('archive dependency and privilege contracts', () =>
 const reader = 'collections/conversation/answer'
 const fixtures = [
   [reader, "import '../db'"],
+  [reader, "import {getPayload} from 'payload'"],
+  [reader, 'const {payload: p} = req'],
+  [reader, "req.payload.find({collection: 'entries'})"],
+  [reader, "req['payload'].create({})"],
+  ['collections/worker/job', "import '../access/trust'"],
+  ['collections/mcp/tools', "import '@/modules/archive/collections/access/trust'"],
   [reader, "export * from '@/modules/archive/collections/knowledge/extraction-writes'"],
   [reader, "import('../worker/queue')"],
   [reader, "import '../providers/endpoints'"],
@@ -33,6 +39,7 @@ test('scoped interface and signed worker dependencies', () =>
   assert.deepEqual(
     violations([
       [reader, "import '../access/read'"],
+      [reader, "import type {PayloadRequest} from 'payload'\nreq.payload.auth({headers})"],
       ['collections/worker/reading', "import '@/modules/archive/collections/knowledge/grounded'"],
     ]),
     [],

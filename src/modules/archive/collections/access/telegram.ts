@@ -1,23 +1,9 @@
-import type { Endpoint, PayloadRequest } from 'payload'
+import type { Endpoint } from 'payload'
 import { destination, request } from '../../model/invitation'
-import { denied, reply } from '../owner-request'
+import { denied, reply, trustedReader } from '../owner-request'
 import { chatChannel } from './invitation'
 
 const telegramRequest = destination.omit({ review: true }).extend({ command: request })
-
-function trustedReader(req: PayloadRequest, pin: string | undefined) {
-  const user = req.user
-  if (
-    pin &&
-    user?.collection === 'agents' &&
-    user.scopedReader === true &&
-    req.headers.get('authorization')?.startsWith('agents API-Key ') &&
-    !req.headers.has('cookie') &&
-    !req.headers.has('origin')
-  )
-    return user
-  return undefined
-}
 
 export const telegramEndpoint = (pin: string | undefined) =>
   ({

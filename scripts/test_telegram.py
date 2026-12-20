@@ -4,6 +4,8 @@ import asyncio
 import json
 import tempfile
 import time
+import os
+import sqlite3
 import unittest
 from uuid import uuid4
 
@@ -12,6 +14,7 @@ from aiohttp.test_utils import TestServer
 from telegram import Bot
 from telegram.error import RetryAfter
 
+from private_dialogue import Dialogue
 from telegram_brain import Brain, Partner, STOP
 from telegram_gateway import client, completed, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy
@@ -366,6 +369,128 @@ class Provider(unittest.IsolatedAsyncioTestCase):
 
 
 class Site(unittest.IsolatedAsyncioTestCase):
+    async def test_private_conversation(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            socket = folder + "/reader.sock"
+            db = await asyncio.create_subprocess_exec(
+                "node", "--import", "tsx", "scripts/test-telegram.mjs",
+                env=dict(os.environ, TEST_DIALOGUE=socket), stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, limit=1024 * 1024)
+            self.addAsyncCleanup(db.wait)
+            self.addCleanup(db.stdin.close)
+
+            async def receive():
+                while line := await db.stdout.readline():
+                    if line.startswith(b"{"):
+                        return json.loads(line)
+                self.fail("Site fixture stopped")
+
+            cfg = await receive()
+            cfg.update(brain_socket=socket, host="fixture.invalid", local="12345:test", private_default=True)
+            sent, requests, notices = [], [], []
+
+            async def site(path, body):
+                db.stdin.write(json.dumps(dict(path=path, body=body)).encode() + b"\n")
+                reply = await receive()
+                if reply["status"] != 200:
+                    raise ValueError()
+                return reply["data"]
+
+            async def owner(action, **fields):
+                return await site("archive/conversation", dict(action=action, **fields))
+
+            async def infer(body):
+                history = body["input"]
+                requests.append(history)
+                self.assertFalse(body["store"])
+                if history[-1].get("content") == "Find the orchard":
+                    return [dict(type="function_call", name="search_originals", call_id="a",
+                                 arguments=json.dumps(dict(term=cfg["tag"])))]
+                if history[-1].get("call_id") == "a":
+                    entry = json.loads(history[-1]["output"])["matches"][0]["entryId"]
+                    return [dict(type="function_call", name="reread_original", call_id="b",
+                                 arguments=json.dumps(dict(entryId=entry)))]
+                if history[-1].get("call_id") == "b":
+                    self.assertIn(cfg["tag"], json.loads(history[-1]["output"])["passage"])
+                return [dict(type="message", content=[dict(type="output_text", text="Synthetic answer")])]
+
+            async def deliver(text):
+                sent.append(text)
+
+            async def api(method, data):
+                self.assertEqual(method, "sendMessage")
+                notices.append(data["text"])
+                return update(800 + len(notices))["message"]
+
+            dialogue = Dialogue(cfg, site, infer)
+            listener = dialogue.serve(None)
+            await anext(listener)
+            async def cleanup():
+                await listener.aclose()
+            self.addAsyncCleanup(cleanup)
+            brain = Brain(OWNER, None, deliver, dialogue)
+            path = folder + "/state.sqlite"
+            legacy = Proxy(path, dict(cfg, private_default=False), api, None)
+            self.assertIsNone(legacy.notice)
+            legacy.db.close()
+            proxy = Proxy(path, cfg, api, brain)
+
+            async def private(mid, text):
+                self.assertFalse(await proxy.route(update(mid, text)))
+                await proxy.task
+
+            await private(1, "No grant")
+            self.assertFalse(requests)
+            status = await owner("grant", environment="telegram", scope="with-diaries")
+            self.assertEqual(status[1]["granted"], "with-diaries")
+            await private(2, "Find the orchard")
+            self.assertEqual(sent, ["Synthetic answer"])
+            await private(3, "وإيه العكس؟")
+            self.assertEqual([i["content"] for i in requests[-1]],
+                             ["Find the orchard", "Synthetic answer", "وإيه العكس؟"])
+            await owner("grant", environment="dashboard", scope="writing")
+            reply = await owner("ask", question="Separate desk")
+            self.assertEqual(reply["answer"], "Synthetic answer")
+            self.assertEqual(len(requests[-1]), 1)
+            ordinary = update(4, "/hermes explicit /send")
+            self.assertTrue(await proxy.route(ordinary))
+            self.assertEqual(ordinary["message"]["text"], "explicit")
+            self.assertFalse(await proxy.route(update(5, "x" * 3800)))
+            await proxy.stop()
+            self.assertEqual(proxy.notice, 0)
+            proxy.db.close()
+            proxy = Proxy(path, cfg, api, brain)
+            await private(6, "/hermes fragment /send")
+            await private(7, "fragment")
+            self.assertGreater(proxy.notice, 0)
+            forged = resume(899, proxy.notice)
+            forged["message"]["reply_to_message"]["from"]["id"] += 1
+            self.assertFalse(await proxy.route(forged))
+            await proxy.task
+            self.assertGreater(proxy.notice, 0)
+            self.assertEqual(len(sent), 2)
+            self.assertFalse(await proxy.route(resume(900, proxy.notice)))
+            await proxy.task
+            await private(901, "Another question")
+            self.assertEqual(len(sent), 3)
+            proxy.db.close()
+            proxy = Proxy(path, dict(cfg, private_default=False), api, None)
+            await private(902, "must stay private")
+            await private(903, "/hermes quarantined /send")
+            self.assertNotIn("must stay private", "".join(proxy.db.iterdump()))
+            with self.assertRaises(sqlite3.IntegrityError), proxy.db:
+                proxy.db.execute("UPDATE routing SET notice=NULL")
+            proxy.db.close()
+            proxy = Proxy(path, cfg, api, brain)
+            await private(904, "After restart")
+            self.assertEqual(len(sent), 4)
+            await owner("disconnect", environment="telegram")
+            await private(905, "After revoke")
+            self.assertEqual(len(sent), 4)
+            self.assertNotIn(cfg["tag"], str(notices))
+            await owner("disconnect", environment="dashboard")
+            proxy.db.close()
+
     async def test_approved_question_and_withdrawal(self):
         db = await asyncio.create_subprocess_exec("node", "--import", "tsx", "scripts/test-telegram.mjs",
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=1024 * 1024)

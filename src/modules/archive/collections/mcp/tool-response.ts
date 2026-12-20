@@ -2,12 +2,11 @@ import { defineTool } from '@payloadcms/plugin-mcp'
 import { isolateObjectProperty, ValidationError, type PayloadRequest } from 'payload'
 import type { z } from 'zod'
 import { isArchiveAgent } from '@/core/server/access'
-
+import { ArchiveToolError } from '../error'
 import { VoyageError } from '../providers/voyage'
 
 type ToolAnnotations = NonNullable<Parameters<typeof defineTool>[0]['annotations']>
 
-import { ArchiveToolError } from '../error'
 const failureOf = (error: unknown, req: PayloadRequest) => {
   if (error instanceof ArchiveToolError) return { error: error.code, ...error.details }
   if (error instanceof VoyageError) {

@@ -5,6 +5,7 @@ import { invited, visibleGrant, type Invitation } from '../access/invitation'
 import { unavailable, type Original } from '../access/originals'
 import { archiveTool } from './tool-response'
 import { ArchiveToolError } from '../error'
+
 const opened = (grant: Invitation, row: Original) => {
   const windows = grant.windows
     .filter((w) => w.entryId === row.id)

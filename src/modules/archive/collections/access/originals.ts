@@ -2,6 +2,8 @@ import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { inTransaction, isoUtc, txRows } from '../db'
+import { permitted } from './permits'
+import type { Environment, scope } from '../../model/conversation'
 import { digest } from '../knowledge/engine'
 import { ArchiveToolError } from '../error'
 
@@ -36,7 +38,10 @@ export const manifest = z
   .min(1)
   .max(500)
 
-export const originals = async (req: PayloadRequest, ids: number[]) => {
+const select = async (req: PayloadRequest, selection: number[] | z.infer<typeof scope>) => {
+  const filter = Array.isArray(selection)
+    ? sql`id IN ${selection}`
+    : sql`(kind<>'diary' OR ${selection === 'with-diaries'})`
   const { rows } = await txRows<Original>(
     req,
     sql`
@@ -44,7 +49,7 @@ export const originals = async (req: PayloadRequest, ids: number[]) => {
       source_url AS "sourceUrl", processing_content_fingerprint AS fingerprint,
       ${isoUtc(sql`written_at`)} AS "writtenAt", ${isoUtc(sql`occurred_at`)} AS "occurredAt",
       ${isoUtc(sql`updated_at`)} AS "updatedAt"
-    FROM entries WHERE id IN ${ids} AND deleted_at IS NULL
+    FROM entries WHERE ${filter} AND deleted_at IS NULL
       AND kind IN ('diary','reflection','note','poem') AND body_text IS NOT NULL
     ORDER BY id FOR SHARE`,
   )
@@ -58,6 +63,36 @@ export const current = (rows: Map<number, Original>, dependencies: z.infer<typeo
     const original = rows.get(id)
     return original && snapshot(original).version === version
   })
+
+export const originals = (req: PayloadRequest, ids: number[]) => select(req, ids)
+
+type Authority = {
+  workspace: 'personal'
+  revision: string
+} & (
+  | {
+      actor: { agent: number }
+      environment: 'invitation'
+      purpose: 'read' | 'discover'
+      scope: z.infer<typeof manifest>
+    }
+  | {
+      actor: { owner: number }
+      environment: Environment
+      purpose: 'read'
+      scope: z.infer<typeof scope>
+    }
+)
+
+export async function scopedOriginals(req: PayloadRequest, authority: Authority) {
+  const { scope, revision } = authority
+  if (!permitted(revision)) return unavailable()
+  const rows = await select(req, Array.isArray(scope) ? scope.map(({ id }) => id) : scope)
+  if (!permitted(revision)) return unavailable()
+  if (Array.isArray(scope) && !current(rows, scope))
+    throw new ArchiveToolError('stale', { retry: false })
+  return rows
+}
 
 export const literalMatches = (body: string, term: string) => {
   const literal = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')

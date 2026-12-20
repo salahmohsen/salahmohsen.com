@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline'
 import { getPayload, handleEndpoints } from 'payload'
 import { requireLocalDatabase } from '../test/local-env.test-utils.ts'
 import { plainTextToLexical } from '../src/modules/archive/model/entry-text.ts'
+import { conversationEndpoints } from '../src/modules/archive/collections/conversation/endpoints.ts'
+import { privateBroker } from '../src/modules/archive/collections/conversation/broker.ts'
 import { telegramEndpoint } from '../src/modules/archive/collections/access/telegram.ts'
 
 requireLocalDatabase(process.env)
@@ -34,16 +36,23 @@ const telegram = '747474'
 const origin = process.env.SERVER_URL
 const endpoint = telegramEndpoint([owner, agent, telegram].join(':'))
 config.endpoints.unshift(endpoint)
+if (process.env.TEST_DIALOGUE)
+  config.endpoints.unshift(
+    ...conversationEndpoints(
+      owner,
+      privateBroker(process.env.TEST_DIALOGUE),
+      [owner, agent, telegram].join(':'),
+    ),
+  )
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 
 async function post(path, body) {
-  const headers =
-    path === 'archive/invitation'
-      ? { origin, cookie }
-      : {
-          authorization: 'agents API-Key ' + apiKey,
-          accept: 'application/json, text/event-stream',
-        }
+  const headers = ['archive/invitation', 'archive/conversation'].includes(path)
+    ? { origin, cookie }
+    : {
+        authorization: 'agents API-Key ' + apiKey,
+        accept: 'application/json, text/event-stream',
+      }
   const response = await handleEndpoints({
     config,
     request: new Request(origin + '/api/' + path, {
