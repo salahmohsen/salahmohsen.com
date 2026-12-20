@@ -32,12 +32,12 @@ type Event = Delivery['events'][number]
 export type CalendarWindow = Omit<Delivery, 'calendar'> & { received: number; checksum: string }
 
 function regresses(previous: Event, next: Event, from: string) {
-  if (previous.instance && next.instance && next.instance !== previous.instance) return true
   if (!next.updated) return false
   const revision = previous.updated ?? from
+  if (next.updated !== revision) return next.updated < revision
+  if (next.status === 'cancelled') return false
   return (
-    next.updated < revision ||
-    (next.updated === revision && previous.status === 'cancelled' && next.status !== 'cancelled')
+    previous.status !== next.status || previous.start !== next.start || previous.end !== next.end
   )
 }
 
@@ -48,7 +48,9 @@ function stale(events: Event[], prior: CalendarWindow) {
   )
   return events.some((item) => {
     const previous = ids.get(item.id) ?? occurrences.get(item.instance)
-    return previous && regresses(previous, item, prior.from)
+    if (!previous) return false
+    if (previous.instance && item.instance && item.instance !== previous.instance) return true
+    return regresses(previous, item, prior.from)
   })
 }
 

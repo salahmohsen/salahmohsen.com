@@ -141,6 +141,27 @@ it('reconciles complete windows, moved exceptions, unversioned tombstones and lo
   expect((await status()).view).toMatchObject({ plans: [], cancelled: 0 })
 })
 
+it('keeps the last complete view on equal-revision conflicts and lets cancellation win ties', async () => {
+  const send = await connect()
+  expect((await send(windowAt(0, single, occurrence))).ok).toBe(true)
+  expect((await send(windowAt(1, occurrence, single))).ok).toBe(true)
+  const accepted = await status()
+  for (const conflict of [
+    { ...single, start: date(180) },
+    { ...single, end: date(1200) },
+    { ...single, status: 'tentative' },
+    { ...occurrence, id: '5'.repeat(64), start: date(200) },
+    { ...occurrence, instance: '6'.repeat(64) },
+  ]) {
+    expect((await send(windowAt(2, conflict))).status).toBe(409)
+    expect(await status()).toEqual(accepted)
+  }
+  const cancelled = { id: single.id, updated: single.updated, status: 'cancelled' }
+  expect((await send(windowAt(3, cancelled))).ok).toBe(true)
+  expect((await send(windowAt(4, single))).status).toBe(409)
+  expect((await status()).view).toMatchObject({ plans: [], cancelled: 1 })
+})
+
 it('serializes disconnect with delivery and refuses restored or replaced grants', async () => {
   const send = await connect()
   const first = windowAt(0, single)
