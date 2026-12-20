@@ -1,6 +1,5 @@
 import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
-import { ENV } from 'varlock/env'
 import { z } from 'zod'
 import { searchTokens } from '../../model/arabic-search'
 import { planExtraction, quoted } from '../../model/extraction-plan'
@@ -13,7 +12,6 @@ import { writeExtraction } from '../knowledge/extraction-writes'
 import { groundedClaims } from '../knowledge/grounded'
 import { originals, snapshot, unavailable, type Original } from '../access/originals'
 import type { Scope } from '../knowledge/seed-graph'
-import { voyageEmbedder } from '../providers/voyage'
 
 const model = 'gpt-6.3-astra'
 const fields = extractionInput.shape
@@ -141,14 +139,13 @@ const documents = async (
   if (Buffer.byteLength(texts.join('\n')) > 2048) return unavailable()
   if (claims.some((c) => copied(work, c.statement) || copied(work, c.englishPivot)))
     return unavailable()
-  return voyageEmbedder({ apiKey: ENV.VOYAGE_API_KEY }, 1)(texts, 'document')
+  return texts
 }
 
-export const commit = async (
+export const prepare = async (
   req: PayloadRequest,
   lease: { focus: number; ids: number[]; revision: string },
   output: unknown,
-  score: (scope: Scope) => Promise<unknown>,
 ) => {
   await shareSenderNames(req)
   await txRows(req, sql`SELECT id FROM entries WHERE id=${lease.focus} FOR UPDATE`)
@@ -166,8 +163,17 @@ export const commit = async (
   const work = await packet(req, lease.focus, lease)
   if (!work || work.revision !== lease.revision) return unavailable()
   const { plan, proposal } = validate(work, output)
-  const vectors = await documents(req, work, plan.claims)
-  const { id, occurredAt, writtenAt, fingerprint } = work.data.focus
+  const texts = await documents(req, work, plan.claims)
+  return { focus: work.data.focus, ids: work.ids, plan, proposal, texts }
+}
+
+export const commit = async (
+  req: PayloadRequest,
+  { focus, ids, plan, proposal }: Awaited<ReturnType<typeof prepare>>,
+  vectors: number[][],
+  score: (scope: Scope) => Promise<unknown>,
+) => {
+  const { id, occurredAt, writtenAt, fingerprint } = focus
   const created = await writeExtraction(req, {
     entry: { id, default_occurred_at: occurredAt ?? writtenAt },
     plan,
@@ -180,7 +186,7 @@ export const commit = async (
     await score({ claims, mentions: created.mentions, connections: created.connections })
   }
   if (proposal) {
-    const rows = await originals(req, work.ids)
+    const rows = await originals(req, ids)
     proposal.data.dependencies = [...rows.values()].map(snapshot)
     await suggest(req, proposal)
   }
