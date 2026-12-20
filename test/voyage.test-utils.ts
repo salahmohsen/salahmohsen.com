@@ -21,6 +21,7 @@ export const voyageNetwork = () => {
     vectors: new Map<string, number[]>(),
     statuses: [] as QueuedStatus[],
     brokenBodies: 0,
+    hold: undefined as (() => Promise<void>) | undefined,
     respond: undefined as ((input: string[]) => Record<string, unknown>) | undefined,
   }
   const embeddings: HttpResponseResolver = async ({ request }) => {
@@ -30,6 +31,7 @@ export const voyageNetwork = () => {
       authorization: request.headers.get('authorization'),
       body,
     })
+    if (voyage.hold) await voyage.hold()
     if (voyage.brokenBodies > 0) {
       voyage.brokenBodies -= 1
       return new HttpResponse(
@@ -75,6 +77,7 @@ export const voyageNetwork = () => {
     voyage.vectors.clear()
     voyage.statuses = []
     voyage.brokenBodies = 0
+    voyage.hold = undefined
     voyage.respond = undefined
   })
   afterAll(() => server.close())

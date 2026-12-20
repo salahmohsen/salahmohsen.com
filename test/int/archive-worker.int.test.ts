@@ -1,6 +1,9 @@
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
+import { handleEndpoints } from 'payload'
 import { afterEach, expect, it, vi } from 'vitest'
+import { conversationEndpoints } from '@/modules/archive/collections/conversation/endpoints'
+import { conversationPath } from '@/modules/archive/model/conversation'
 import { archiveMcp } from '../archive-mcp.test-utils'
 import { invitationFixture } from '../invitation.test-utils'
 import { voyageNetwork } from '../voyage.test-utils'
@@ -13,7 +16,8 @@ vi.hoisted(() => {
 
 const voyage = voyageNetwork()
 const operator = archiveMcp()
-const { archive, post } = invitationFixture()
+const fixture = invitationFixture()
+const { archive, post } = fixture
 const control = (action: string, extra = {}) => post({ action, ...extra }, '/archive/worker')
 const permissions = { astra: true, voyage: true }
 const signed = (input: object, key = 'ab'.repeat(32)) => {
@@ -45,6 +49,7 @@ const claim = (verbatimExcerpt: string, label: string) => ({
   ],
 })
 const slot = 'archive:worker'
+const expire = sql`UPDATE payload_kv SET data=jsonb_set(data,'{lease,expires}','0') WHERE key=${slot}`
 afterEach(async () => {
   await archive.payload.kv.delete(slot)
 })
@@ -106,9 +111,7 @@ it('rechecks edits, lease expiry and deletion before sending any documents', asy
   expect((await finish(first.ticket, claim('Before.', 'Stale'))).status).toBe(409)
   const second = await next()
   expect(second.focus.body).toBe('After.')
-  await archive.payload.db.drizzle.execute(
-    sql`UPDATE payload_kv SET data=jsonb_set(data,'{lease,expires}','0') WHERE key=${slot}`,
-  )
+  await archive.payload.db.drizzle.execute(expire)
   const third = await next()
   expect(third.ticket).not.toBe(second.ticket)
   expect((await finish(second.ticket, empty)).status).toBe(409)
@@ -230,6 +233,199 @@ it('rejects invalid or copied evidence and holds exhausted work without starving
 })
 
 const priorDay = sql`UPDATE payload_kv SET data=jsonb_set(data,'{day}','"2000-01-01"') WHERE key=${slot}`
+
+const dashboard = () => {
+  const origin = process.env.SERVER_URL ?? 'http://localhost'
+  const cookie = archive.sanitized.cookiePrefix + '-token=' + fixture.owner.slice(4)
+  const instance = randomUUID()
+  const endpoints = conversationEndpoints(fixture.userId, {
+    inspect: async (admission) => ({
+      ...admission,
+      owner: fixture.userId,
+      binding: 'desk',
+      instance,
+    }),
+    infer: async () => ({ answer: 'Available' }),
+  })
+  archive.sanitized.endpoints.unshift(...endpoints)
+  const request = (body: object) =>
+    handleEndpoints({
+      config: archive.sanitized,
+      request: new Request(origin + '/api' + conversationPath, {
+        method: 'POST',
+        headers: { cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    })
+  const environment = 'dashboard'
+  return {
+    grant: () => request({ action: 'grant', environment, scope: 'writing' }),
+    ask: () => request({ action: 'ask', question: 'Available?' }),
+    close: async () => {
+      const response = await request({ action: 'disconnect', environment })
+      archive.sanitized.endpoints.splice(0, endpoints.length)
+      expect(response.status).toBe(200)
+    },
+  }
+}
+
+async function duringEmbedding(ticket: string, output: object, interrupt: () => Promise<void>) {
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const started = new Promise<void>((resolve) => {
+    voyage.hold = () => {
+      resolve()
+      return held
+    }
+  })
+  const saving = finish(ticket, output)
+  try {
+    await Promise.race([started, saving])
+    expect(voyage.requests).toHaveLength(1)
+    const { rows } = await archive.payload.db.drizzle.execute(sql`
+      SELECT pg_try_advisory_xact_lock(hashtext('archive.discoveries')) AS available,
+        EXISTS(SELECT 1 FROM payload_kv WHERE key=${slot} FOR UPDATE SKIP LOCKED) AS unlocked`)
+    expect(rows).toEqual([{ available: true, unlocked: true }])
+    await interrupt()
+  } finally {
+    release()
+    await saving
+    voyage.hold = undefined
+  }
+  expect(voyage.requests).toHaveLength(1)
+  return saving
+}
+
+const progress = async (id: number) =>
+  (
+    await archive.payload.db.drizzle.execute(sql`
+    SELECT data->'done' AS done, data->'attempts' AS attempts, data->'used' AS used,
+      (SELECT processing_last_extracted_fingerprint FROM entries WHERE id=${id}) AS extracted,
+      (SELECT count(*) FROM claims) AS claims, (SELECT count(*) FROM mentions) AS mentions,
+      (SELECT count(*) FROM connections) AS connections, (SELECT count(*) FROM discoveries) AS suggestions,
+      (SELECT count(*) FROM creative_seeds) AS seeds
+    FROM payload_kv WHERE key=${slot}`)
+  ).rows[0]
+
+it('allows writing chat, edits and pause during a held embedding', async () => {
+  const chat = dashboard()
+  try {
+    expect((await chat.grant()).status).toBe(200)
+    await archive.entry('Red kite.', { kind: 'note' })
+    await control('activate', permissions)
+    const text = 'Night falls.'
+    const { id } = await archive.entry(text)
+    const job = await next()
+    expect(job.focus.id).toBe(id)
+    expect((await chat.ask()).status).toBe(200)
+    const before = await progress(id)
+    const result = await duringEmbedding(job.ticket, claim(text, 'Dusk '), async () => {
+      const [answer, edit, paused] = await Promise.all([
+        chat.ask(),
+        archive.rewrite(id, 'New wording.'),
+        control('pause'),
+      ])
+      expect(await answer.json()).toMatchObject({ answer: 'Available' })
+      expect(edit.id).toBe(id)
+      expect(await paused.json()).toMatchObject({ active: false, used: 1 })
+    })
+    expect(result.status).toBe(409)
+    expect(await progress(id)).toEqual(before)
+    expect((await chat.ask()).status).toBe(200)
+  } finally {
+    await chat.close()
+  }
+})
+
+it.each([
+  ['pause', () => control('pause')],
+  [
+    'pause and resume',
+    async () => {
+      await control('pause')
+      await control('resume', permissions)
+    },
+  ],
+  ['edit', (id: number) => archive.rewrite(id, 'Changed.')],
+  ['deletion', (id: number) => archive.trash(id)],
+  ['expiry', () => archive.payload.db.drizzle.execute(expire)],
+  ['UTC rollover', () => archive.payload.db.drizzle.execute(priorDay)],
+] as const)(
+  'discards a document response after %s without refunding the attempt',
+  async (_, interrupt) => {
+    await control('activate', permissions)
+    const text = 'Night falls.'
+    const { id } = await archive.entry(text)
+    const { ticket } = await next()
+    const before = await progress(id)
+    expect(before).toMatchObject({ used: 1, extracted: null })
+    const output = claim(text, 'Sunset ')
+    const response = await duringEmbedding(ticket, output, async () => {
+      await interrupt(id)
+    })
+    expect(response.status).toBe(409)
+    expect(await progress(id)).toEqual(before)
+    expect((await finish(ticket, output)).ok).toBe(false)
+    expect(voyage.requests).toHaveLength(1)
+  },
+)
+
+it('preserves the replacement lease when a superseded response arrives', async () => {
+  await control('activate', permissions)
+  const text = 'Clouds gather.'
+  const { id } = await archive.entry(text)
+  const { ticket } = await next()
+  let replacement!: string
+  const result = await duringEmbedding(ticket, claim(text, 'Forecast '), async () => {
+    await archive.payload.db.drizzle.execute(expire)
+    replacement = (await next()).ticket
+    expect(replacement).not.toBe(ticket)
+  })
+  expect(result.status).toBe(409)
+  expect(await progress(id)).toMatchObject({ used: 2, extracted: null })
+  expect((await finish(replacement, empty)).status).toBe(200)
+})
+
+it('spends one ticket once across overlapping and repeated deliveries', async () => {
+  await control('activate', permissions)
+  const text = 'Chimes sound.'
+  const { id, fingerprint } = await archive.entry(text)
+  const { ticket } = await next()
+  const output = claim(text, 'One cue ')
+  const result = await duringEmbedding(ticket, output, async () => {
+    expect((await finish(ticket, output)).status).toBe(409)
+    expect(await next()).toEqual({ idle: true })
+  })
+  expect(result.status).toBe(200)
+  expect((await finish(ticket, output)).status).toBe(409)
+  expect(await progress(id)).toMatchObject({
+    used: 1,
+    extracted: fingerprint,
+    done: { [id]: [fingerprint] },
+  })
+  expect(await archive.count('mentions', { entry: { equals: id } })).toBe(1)
+  expect(voyage.requests).toHaveLength(1)
+})
+
+it('charges an unreadable response and withholds dispatch after consent changes', async () => {
+  await control('activate', permissions)
+  const text = 'The engine stopped.'
+  const { id } = await archive.entry(text)
+  const output = claim(text, 'Silence ')
+  const { ticket } = await next()
+  const before = await progress(id)
+  voyage.brokenBodies = 1
+  expect((await finish(ticket, output)).status).toBe(409)
+  expect((await finish(ticket, output)).status).toBe(409)
+  expect(await progress(id)).toEqual(before)
+  const retry = await next()
+  expect((await control('resume', { astra: true, voyage: false })).status).toBe(200)
+  expect((await finish(retry.ticket, output)).status).toBe(403)
+  expect(await progress(id)).toMatchObject({ used: 2, extracted: null })
+  expect(voyage.requests).toHaveLength(1)
+})
 
 it.each([false, true])(
   'waits for manual scoring before taking row locks and rechecks the day (rollover %s)',
