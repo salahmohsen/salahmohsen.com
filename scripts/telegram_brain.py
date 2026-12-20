@@ -19,9 +19,8 @@ PROFILE = "brain"
 FIELDS = ("ACTOR_ID CHAT_ID PLATFORM PROFILE KEY ID CHAT_TYPE THREAD_ID PARENT_CHAT_ID SCOPE_ID").split()
 SOURCE = ("profile user_id chat_id chat_type thread_id scope_id parent_chat_id detached_route "
           "is_bot shared_session delivered_via_upstream_relay").split()
-HELP = ("Use /brain followed by a question, or /brain read 12,34 followed by a question "
-        "about those entry IDs. Approve or withdraw in Discoveries → Chat invitations. "
-        "Each message starts fresh. /brain stop cancels the current turn.")
+HELP = ("Send one message of at most 3,000 characters. Use /brain question /end "
+        "or /brain read 12,34 question /end with your own entry IDs.")
 STOP = "Stopped. Check Chat invitations and withdraw any outstanding request."
 
 
@@ -38,6 +37,13 @@ def owner_message(message, owner):
                 "sender_chat", "via_bot", "forward_origin", "forward_date", "is_automatic_forward",
                 "message_thread_id", "business_connection_id", "sender_business_bot",
                 "is_topic_message", "reply_to_message", "external_reply", "quote", "edit_date")))
+
+
+def fresh(update):
+    msg = update.get("message", {})
+    return (set(update) == {"update_id", "message"} and type(update["update_id"]) is int
+            and update["update_id"] >= 0 and type(msg.get("message_id")) is int
+            and msg["message_id"] > 0 and abs(time.time() - msg.get("date", 0)) < 120)
 
 
 def source_fields(source):
@@ -93,16 +99,16 @@ class Brain(TelegramAdapter):
         msg = raw.get("message", {})
         if not owner_message(msg, self.owner):
             return
+        text = msg.get("text", "")
+        if not fresh(raw) or len(text) > 3000 or not (
+                text.startswith("/brain ") and text.endswith(" /end")):
+            return HELP
         try:
-            require(set(raw) == {"update_id", "message"} and type(raw["update_id"]) is int
-                    and raw["update_id"] >= 0 and type(msg["message_id"]) is int
-                    and msg["message_id"] > 0 and abs(time.time() - msg["date"]) < 120
-                    and len(msg["text"]) <= 3000 and msg["text"].startswith("/brain"))
             self.update = Update.de_json(raw, None)
             async with asyncio.timeout(600):
                 await self._handle_command(self.update, None)
         except Exception:
-            await self.deliver(STOP)
+            return STOP
         finally:
             self.active = self.update = None
 
@@ -116,14 +122,13 @@ class Brain(TelegramAdapter):
                                   cron_session="", async_delivery=False, turn_event=event)
         try:
             turn.verify()
-            if turn.text.strip() == "/brain stop":
-                return await self.deliver(STOP)
+            text = turn.text.removesuffix(" /end")
             match = re.fullmatch(r"/brain read ([1-9][0-9]*(?:,[1-9][0-9]*)*)\s+(.+)",
-                                 turn.text, re.S)
-            if not match and (not turn.text.startswith("/brain ") or turn.text.startswith("/brain read ")):
+                                 text, re.S)
+            if not match and (not text.startswith("/brain ") or text.startswith("/brain read ")):
                 return await self.deliver(HELP)
             ids = list(map(int, match[1].split(","))) if match else []
-            question = match[2] if match else turn.text[7:]
+            question = match[2] if match else text[7:]
             require(len(set(ids)) == len(ids) and question.strip())
             result = await self.partner(turn, ids, question, self.deliver)
             turn.verify()

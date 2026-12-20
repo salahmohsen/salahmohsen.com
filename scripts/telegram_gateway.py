@@ -10,8 +10,8 @@ from pathlib import Path
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, FormData, web
 
 from archive_worker import CODEX, subscription
-from telegram_brain import Brain, Partner, require
-from telegram_proxy import Proxy
+from telegram_brain import Brain, Partner, STOP, require
+from telegram_proxy import Proxy, RateLimit
 
 
 def checked(response):
@@ -38,7 +38,7 @@ async def completed(lines):
     raise ValueError("Incomplete")
 
 
-async def infer(http, body):
+def subscription_headers():
     from agent.codex_headers import codex_cloudflare_headers
     from hermes_cli.auth import resolve_codex_runtime_credentials
 
@@ -46,6 +46,11 @@ async def infer(http, body):
     token = subscription(resolve_codex_runtime_credentials())
     headers = codex_cloudflare_headers(token)
     headers.update({"Authorization": "Bearer " + token, "Accept": "text/event-stream"})
+    return headers
+
+
+async def infer(http, body):
+    headers = await asyncio.get_running_loop().run_in_executor(None, subscription_headers)
     async with http.post(CODEX + "/responses", headers=headers, json=body,
                          allow_redirects=False) as response:
         require(response.status == 200 and response.content_type == "text/event-stream")
@@ -81,6 +86,19 @@ async def probe():
                               stream_byte_limit=1048576, tools=0)))
 
 
+async def telegram_result(response, *, download=False):
+    if response.status == 429:
+        delay = (await response.json())["parameters"]["retry_after"]
+        require(type(delay) is int and delay > 0)
+        raise RateLimit(delay)
+    require(response.status == 200)
+    if download:
+        return await response.read()
+    result = await response.json()
+    require(result["ok"] is True)
+    return result["result"]
+
+
 async def gateway(enabled):
     home = Path.home()
     cfg = json.loads((home / ".brain.json").read_text())
@@ -94,16 +112,12 @@ async def gateway(enabled):
         root = "https://api.telegram.org/"
         if method == "file":
             async with http.get(root + "file/bot" + bot + "/" + data, allow_redirects=False) as r:
-                require(r.status == 200)
-                return await r.read()
+                return await telegram_result(r, download=True)
         form = isinstance(data, FormData) or all(isinstance(v, str) for v in data.values())
         kwargs = {"data": data} if form else {"json": data}
         async with http.post(root + "bot" + bot + "/" + method, allow_redirects=False,
                              **kwargs) as r:
-            require(r.status == 200)
-            result = await r.json()
-            require(result["ok"] is True)
-            return result["result"]
+            return await telegram_result(r)
 
     async def site(path, body):
         headers = {"Authorization": "agents API-Key " + cfg["reader"],
@@ -123,6 +137,10 @@ async def gateway(enabled):
     brain = Brain(owner, Partner(cfg, site, model), deliver) if enabled else None
     proxy = Proxy(home / ".brain.sqlite", cfg, api, brain)
 
+    async def start(app):
+        if proxy.notice == 0:
+            await proxy.prompt(STOP)
+
     async def shutdown(app):
         await proxy.stop()
         proxy.db.close()
@@ -131,6 +149,7 @@ async def gateway(enabled):
     app = web.Application(client_max_size=52 * 1024 * 1024)
     app.router.add_post("/bot{token}/{method}", proxy.handle)
     app.router.add_get("/file/bot{token}/{method:.+}", proxy.handle, allow_head=False)
+    app.on_startup.append(start)
     app.on_cleanup.append(shutdown)
     return app
 

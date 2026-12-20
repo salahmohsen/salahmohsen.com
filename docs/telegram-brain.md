@@ -1,12 +1,18 @@
 # Private Telegram Brain
 
-Send a new text message in the owner's private bot DM. Use one message under 3,000 characters.
+Send one new text message in the owner's private bot DM. End it with a space and `/end`. Keep the entire message within 3,000 characters.
 
-- `/brain What is a useful counterexample to this idea?` uses the partner prompt and skill without access to originals.
-- `/brain read 12,34 What changed between these entries?` requests exactly those IDs. Replace the examples with eligible IDs from the dashboard. In **Discoveries → Chat invitations**, verify the destination, IDs and expiry. Approve only this request. Leave the chat idle until the reply.
+- `/brain What is a useful counterexample to this idea? /end` uses the partner prompt and skill without access to originals.
+- `/brain read 12,34 What changed between these entries? /end` requests exactly those IDs. Replace the examples with eligible IDs from the dashboard. In **Discoveries → Chat invitations**, verify the destination, IDs and expiry. Approve only this request. Leave the chat idle until the reply.
 - Withdraw in **Chat invitations** to revoke. `/brain stop` interrupts local work. Check the dashboard and withdraw any outstanding request after a stop, timeout or failure. Refresh after an uncertain decision.
 
-One question per approval. The site allows 1–500 IDs and expires grants after 30 minutes. The broker allows ten minutes total and twelve model calls. It closes before delivering the answer. A new message can interrupt the turn. Each turn starts fresh. There is no production Suggested, authoring, saved history or automatic follow-up. Telegram still carries the question and answer. The ChatGPT subscription receives the question and any released evidence with storage off. Withdrawal cannot retract delivered data.
+**Return to ordinary Hermes** by choosing **Reply** on the latest separate recovery notice and sending exactly `/brain resume`. Wait for confirmation. If the notice is missing, send `/brain stop` for a fresh one. Resend any withheld ordinary message after confirmation.
+
+Every Brain request pauses ordinary DM input, including incomplete requests and requests in filter mode. The pause survives restarts. A new message interrupts a pending turn. The broker discards unmarked text during a pause and sends a fresh notice. It never joins fragments or releases them on resume.
+
+One question per approval. The site allows 1–500 IDs and expires grants after 30 minutes. The broker allows ten minutes including answer delivery and twelve model calls. It closes the invitation before answering and clears the turn before the separate ten-second recovery notice budget. Each turn starts fresh.
+
+Approved originals include sensitive writing in live diaries, reflections, notes and poems. The reader searches literal text and can read up to 4,000 Unicode code points per call. Telegram carries the question and answer. The ChatGPT subscription receives the question, approved scope and retrieved passages, including any third-party details they contain, with storage off. Withdrawal cannot retract delivered data. The broker saves no transcript. Graph access, attachments, Suggested discovery and writing are unavailable here.
 
 ## Operator installation
 
@@ -17,7 +23,7 @@ One question per approval. The site allows 1–500 IDs and expires grants after 
 5. Stop the ordinary Telegram poller for cutover. Ensure no webhook owns this bot. Rotate the real token out of ordinary access, including old copies. Only the broker holds the new token. In the existing default gateway and its Telegram jobs use only the local credential as bot token and bare `extra.base_url` of `http://127.0.0.1:8645`. Clear conflicting file URL and proxy overrides. Preserve existing allowed user and DM, jobs and separate signed webhooks. Use fresh local polling state. Never drop pending updates.
 6. Start `python scripts/telegram_gateway.py filter` as the isolated service before starting the ordinary gateway. Check the listener and ordinary adapter health without sending messages. The local adapter drives one upstream poll through this service. The proxy ignores drop requests, blocks arbitrary offsets and only releases ordinary updates. Confirm the gateway and jobs cannot access the broker account, token, site key, files or process environment. Once verified switch the service argument to `serve` and restart it. No other poller.
 
-The broker admits fresh, direct, unedited owner commands via the pinned Hermes Telegram adapter in its own brain profile. It binds task-local session variables to the actual event. One private Node pipe per read rechecks that event throughout. Only the isolated parent makes authenticated requests. The local Bot API has no Brain dispatch or reader operation. Its SQLite file stores message IDs, classifications and replay receipts only. Preserve it across restarts. Unknown reply targets, quoted messages and callbacks or edits to unrecognized messages can be dropped. Forwarding and copying are unavailable. For ordinary replies use a fresh unquoted message if necessary.
+The broker admits fresh, direct, unedited owner commands via the pinned Hermes Telegram adapter in its own brain profile. It binds task-local session variables to the actual event. One private Node pipe per read rechecks that event throughout. Only the isolated parent makes authenticated requests. The local Bot API has no Brain dispatch or reader operation. Its SQLite file stores message IDs, classifications, replay receipts and the owner's pause and recovery notice IDs. Preserve it across restarts and mode changes. Unknown reply targets, quoted messages and callbacks or edits to unrecognized messages can be dropped. Forwarding and copying are unavailable. For ordinary replies use a fresh unquoted message if necessary.
 
 ## Synthetic verification and rollback
 

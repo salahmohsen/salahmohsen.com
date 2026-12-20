@@ -24,7 +24,7 @@ const agent = await create('agents', { name: tag, apiKey, scopedReader: true })
 const entry = await create('entries', {
   title: tag,
   kind: 'diary',
-  body: plainTextToLexical('Synthetic orchard.'),
+  body: plainTextToLexical('Synthetic orchard. Private marker ' + tag),
 })
 const cookie =
   config.cookiePrefix +
@@ -69,7 +69,7 @@ try {
   await connection.query(
     "SELECT pg_advisory_lock(hashtext('test.discovery-deletion-revokes-all-invitations'))",
   )
-  send({ owner, agent, telegram, entry })
+  send({ owner, agent, telegram, entry, tag })
   for await (const line of createInterface({ input: process.stdin })) {
     const { path, body } = JSON.parse(line)
     send(path === 'decision' ? await decide(body) : await post(path, body))
