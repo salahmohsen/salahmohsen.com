@@ -1,5 +1,5 @@
 'use client'
-import { useState, useRef } from 'react'
+import { useOptimistic, useState, useRef } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Input } from '@/components/arc/input/input'
 import { SearchField } from '@/components/arc/search-field/search-field'
@@ -50,20 +50,29 @@ export function Activity({ choose, refresh }: { choose: Choose; refresh: () => v
     </div>
   )
 }
+type BrowseView = { filter: Filter; shelf?: Shelf }
+
 export const useBrowse = () => {
   const last = useRef(0)
-  const [shelf, set] = useState<Shelf>()
-  const [filter, update] = useState<Filter>({})
+  const [result, set] = useState<BrowseView>({ filter: {} })
+  const [view, show] = useOptimistic(result)
   const operation = useOperation()
-  const search = (next: Filter) => {
-    update(next)
+  const load = (next: BrowseView) => {
     const request = ++last.current
     operation.run(async () => {
-      const result = await post<Shelf>(browsePath, next)
-      if (last.current === request) set(result)
+      show(next)
+      const { filter } = next
+      let shelf
+      try {
+        shelf = await post<Shelf>(browsePath, filter)
+      } finally {
+        if (last.current === request) set({ filter, shelf })
+      }
     })
   }
-  return { filter, shelf, search, operation }
+  const search = (filter: Filter) => load({ filter })
+  const refresh = () => load(view)
+  return { ...view, search, refresh, operation }
 }
 type Browse = ReturnType<typeof useBrowse>
 type BrowseProps = { browse: Browse; reading: Reading }
@@ -222,8 +231,8 @@ function BrowseActions({ browse }: { browse: Browse }) {
 
 function BrowseResults({ browse, reading }: BrowseProps) {
   const { t } = useCopy()
-  const { shelf, filter, search, operation } = browse
-  if (!shelf || operation.pending) return null
+  const { shelf, filter, search } = browse
+  if (!shelf) return null
   return (
     <>
       {shelf.total ? (

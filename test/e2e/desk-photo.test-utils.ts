@@ -79,6 +79,7 @@ export async function diaryReveal(page: Page, id: number, title: string, tag: st
   await row.click()
   const heading = page.locator('.desk-reading h1')
   await expect(heading).toHaveText(title)
+  await page.getByRole('button', { name: 'Pin to desk', exact: true }).click()
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(row).toBeFocused()
   await expect(image).toHaveAttribute('src', '/api/private-media/file/' + pasted)
@@ -94,7 +95,7 @@ export async function diaryReveal(page: Page, id: number, title: string, tag: st
   await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeEnabled()
   await page.mouse.up()
   await expect(heading).toHaveText(title)
-  await page.getByRole('button', { name: 'Pin to desk', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Pinned to desk', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await page
     .getByRole('navigation', { name: 'Workspace' })
