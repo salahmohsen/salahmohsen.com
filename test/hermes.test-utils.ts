@@ -1,4 +1,5 @@
 import type { Payload } from 'payload'
+import { chatChannel } from '../src/modules/archive/collections/mcp/invitation.js'
 import type { hermesReader } from '../src/modules/archive/server/hermes-reader.js'
 
 export function syntheticTelegram(
@@ -70,7 +71,7 @@ export function syntheticTelegram(
     },
   }
   const host: Parameters<typeof hermesReader>[0] = {
-    payload,
+    owner: chatChannel(payload, ownerId, telegramId),
     reader,
     currentAdmission: () => current,
   }

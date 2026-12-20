@@ -66,12 +66,14 @@ const save = async (req: PayloadRequest, agentId: number, grant: Invitation) => 
 }
 
 type Request = z.output<typeof request>
+const chatTarget = destination.omit({ review: true })
+type Target = z.infer<typeof chatTarget>
 
 const resume = async (
   req: PayloadRequest,
   input: Extract<Request, { operation: string }>,
   value: unknown,
-  target?: z.infer<typeof destination>,
+  target?: Target,
 ) => {
   const { grant, handoff } = boundGrant(value, input, target)
   if (input.action === 'cancel') {
@@ -99,7 +101,9 @@ async function revokeCurrent(req: PayloadRequest, agentId: number, value: unknow
   return { ok: true }
 }
 
-const invite = async (req: PayloadRequest, input: Request, target?: z.infer<typeof destination>) =>
+const reviewDestination = (target?: Target) => target && { ...target, review: randomUUID() }
+
+const invite = async (req: PayloadRequest, input: Request, target?: Target) =>
   serialized(req, async () => {
     const agent = await lock(req, input.agentId)
     if ('operation' in input) return resume(req, input, agent.invitation, target)
@@ -114,7 +118,7 @@ const invite = async (req: PayloadRequest, input: Request, target?: z.infer<type
       input.action === 'prepare'
         ? {
             operation: randomUUID(),
-            destination: target,
+            destination: reviewDestination(target),
             proof: digest(input.binding),
             pending: true,
             knowledge: input.knowledge,
@@ -136,7 +140,7 @@ const invite = async (req: PayloadRequest, input: Request, target?: z.infer<type
   })
 
 export function chatChannel(payload: Payload, ownerId: number, chat: string) {
-  const target = destination.parse({ ownerId, chat, review: randomUUID() })
+  const target = chatTarget.parse({ ownerId, chat })
   return async (body: object) => {
     const input = request.parse(body)
     if (input.action === 'invite' || input.action === 'revoke') return unavailable()

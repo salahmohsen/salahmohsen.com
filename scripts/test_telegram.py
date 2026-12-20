@@ -1,0 +1,376 @@
+"""Synthetic-only pinned Hermes, private pipes and disposable Payload database."""
+
+import asyncio
+import json
+import tempfile
+import time
+import unittest
+from uuid import uuid4
+
+from aiohttp import ClientSession, FormData, web
+from aiohttp.test_utils import TestServer
+from telegram import Bot
+from telegram.error import RetryAfter
+
+from telegram_brain import Brain, Partner, STOP
+from telegram_gateway import completed, telegram_result
+from telegram_proxy import BLOCKED, RESUME, Proxy
+
+OWNER = "747474"
+
+
+def update(mid, text="/brain question /end"):
+    return {"update_id": mid + 100, "message": {
+        "message_id": mid, "date": int(time.time()), "text": text,
+        "from": {"id": int(OWNER), "is_bot": False, "first_name": "Synthetic"},
+        "chat": {"id": int(OWNER), "type": "private"}}}
+
+
+def resume(mid, notice):
+    raw = update(mid, "/brain resume")
+    raw["message"]["reply_to_message"] = {
+        "message_id": notice, "chat": raw["message"]["chat"], "from": {"id": 12345, "is_bot": True}}
+    return raw
+
+
+class Ingress(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.sent, self.queue, self.calls = [], [], []
+        self.notices, self.turns = [], []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+        async def api(method, data):
+            if method == "getUpdates":
+                return self.queue
+            if method == "sendMessage" and data.get("protect_content"):
+                self.notices.append(data["text"])
+                self.turns.append((self.brain.active, self.brain.update))
+                return update(800 + len(self.notices))["message"]
+            self.calls.append(method)
+            if method == "getMe":
+                return dict(id=12345, is_bot=True, first_name="Test", username="test_bot")
+            return dict(update(777, "ordinary")["message"], reply_to_message={"text": "hidden"})
+
+        async def deliver(text):
+            self.sent.append(text)
+
+        async def partner(turn, ids, question, send):
+            self.started.set()
+            if question == "timeout":
+                raise TimeoutError()
+            if question == "fail":
+                raise RuntimeError("hidden")
+            await self.release.wait()
+            return "private result"
+
+        self.brain = Brain(OWNER, partner, deliver)
+        self.config = dict(telegram=OWNER, local="12345:test")
+        self.proxy = Proxy(":memory:", self.config, api, self.brain)
+
+    async def asyncTearDown(self):
+        await self.proxy.stop()
+        self.proxy.db.close()
+
+    async def test_only_ordinary_reaches_dispatch(self):
+        self.queue = [update(i) for i in range(1, 7)]
+        self.queue[0]["message"]["from"]["id"] += 1
+        self.queue[1]["message"]["chat"]["type"] = "group"
+        self.queue[2]["message"]["from"]["is_bot"] = True
+        self.queue[3]["message"]["forward_origin"] = {}
+        self.queue[4]["message"]["message_thread_id"] = 12
+        self.queue[5]["message"]["chat"]["id"] += 1
+        self.queue.insert(0, update(1, "ordinary"))
+        self.queue.append(update(8, "/brain timeout /end"))
+        self.assertEqual(await self.proxy.poll({}), [self.queue[0]])
+        await self.proxy.task
+        self.assertEqual(self.notices[-1], STOP + "\n" + RESUME)
+        self.assertEqual(self.turns[-1], (None, None))
+        count = len(self.notices)
+        await self.proxy.poll({})
+        self.assertEqual(len(self.notices), count)
+        self.assertFalse(await self.proxy.route(update(9, "/brain fail /end")))
+        await self.proxy.task
+        self.assertEqual(self.notices[-1], STOP + "\n" + RESUME)
+        self.assertEqual(self.sent, [])
+
+    async def test_no_private_edit_quote_or_proxy_admission(self):
+        await self.proxy.route(update(11))
+        self.assertFalse(await self.proxy.route({"edited_message": update(11, "changed")["message"]}))
+        reply = update(12, "answer")
+        reply["message"]["reply_to_message"] = update(11)["message"]
+        self.assertFalse(await self.proxy.route(reply))
+        for method in ("forwardMessage", "copyMessage", "setWebhook", "editMessageText", "brain"):
+            with self.assertRaises(ValueError):
+                await self.proxy.ordinary(method, dict(chat_id=OWNER, message_id=11), [])
+        self.assertEqual(self.calls, [])
+        result = await self.proxy.ordinary("sendMessage", dict(chat_id=OWNER, text="/brain"), [])
+        self.assertNotIn("reply_to_message", result)
+        await self.proxy.ordinary("editMessageText", dict(chat_id=OWNER, message_id=777), [])
+        self.assertEqual(self.calls, ["sendMessage", "editMessageText"])
+
+    async def test_ptb_loopback(self):
+        app = web.Application()
+        app.router.add_post("/bot{token}/{method}", self.proxy.handle)
+        async with TestServer(app) as server:
+            base = str(server.make_url("/bot"))
+            async with Bot(self.proxy.local, base_url=base) as bot:
+                self.assertTrue(await bot.delete_webhook(drop_pending_updates=True))
+                self.queue = [update(1, "hello"), update(2, "/brain fail /end")]
+                batch = await bot.get_updates(timeout=0)
+                self.assertEqual([u.message.text for u in batch], ["hello"])
+                await self.proxy.task
+                self.assertEqual(self.notices, [STOP + "\n" + RESUME])
+                self.assertIsNone((await bot.send_message(OWNER, "Test")).reply_to_message)
+                await bot.send_document(OWNER, b"synthetic", filename="test.txt")
+                self.assertEqual(self.calls, ["getMe", "sendMessage", "sendDocument"])
+                self.proxy.brain = None
+                self.queue = [update(4), update(5, "still works")]
+                self.assertEqual(await bot.get_updates(), ())
+                await self.proxy.task
+                self.assertEqual(self.notices[-1], BLOCKED + "\n" + RESUME)
+                self.queue = [resume(900, self.proxy.notice), update(901, "still works")]
+                self.assertEqual([u.message.text for u in await bot.get_updates()], ["still works"])
+                await self.proxy.task
+                self.assertEqual(self.sent, [])
+
+    async def test_split_pause_persists_until_owner_replies(self):
+        for enabled in (True, False):
+            for units, gap in ((4096, 1), (4096, 2), (3900, 1)):
+                with (self.subTest(enabled=enabled, units=units, gap=gap),
+                      self.assertNoLogs(level="WARNING"), tempfile.TemporaryDirectory() as tmp):
+                    db = tmp + "/state.sqlite"
+                    brain = self.brain if enabled else None
+                    proxy = Proxy(db, self.config, self.proxy.api, brain)
+                    prefix = "/brain " + "x" * (units - 7)
+                    self.assertEqual(len(prefix.encode("utf-16-le")), units * 2)
+                    first = update(10, prefix)
+                    first["message"]["date"] -= 60
+                    self.queue = [first]
+                    self.assertEqual(await proxy.poll({}), [])
+                    await proxy.task
+                    initial = proxy.notice
+                    self.assertGreater(initial, 0)
+                    proxy.db.close()
+                    proxy = Proxy(db, self.config, self.proxy.api, brain)
+                    self.assertEqual(proxy.notice, initial)
+                    self.queue = [update(10 + gap, "private suffix"), update(45, "private tail /end")]
+                    self.assertEqual(await proxy.poll({}), [])
+                    await proxy.task
+                    self.assertEqual(self.notices[-1], BLOCKED + "\n" + RESUME)
+                    self.assertFalse(self.started.is_set())
+                    self.assertFalse(await proxy.route(resume(1000, initial)))
+                    await proxy.task
+                    self.assertGreater(proxy.notice, initial)
+                    forged = resume(1001, proxy.notice)
+                    forged["message"]["reply_to_message"]["from"]["id"] += 1
+                    self.assertFalse(await proxy.route(forged))
+                    await proxy.task
+                    old = resume(1002, proxy.notice)
+                    old["message"]["date"] -= 600
+                    self.assertFalse(await proxy.route(old))
+                    await proxy.task
+                    self.assertIsNotNone(proxy.notice)
+                    unbound = update(1003, "/brain resume")
+                    self.assertFalse(await proxy.route(unbound))
+                    await proxy.task
+                    good = resume(1004, proxy.notice)
+                    self.assertFalse(await proxy.route(good))
+                    await proxy.task
+                    self.assertIsNone(proxy.notice)
+                    self.assertIn("resumed", self.notices[-1])
+                    quote = update(1005, "private quote")
+                    quote["message"]["reply_to_message"] = first["message"]
+                    normal = update(1006, "ordinary after recovery")
+                    self.queue = [good, quote, normal]
+                    self.assertEqual(await proxy.poll({}), [normal])
+                    self.assertFalse(await proxy.route(update(1007, "/brain stop")))
+                    await proxy.task
+                    self.assertFalse(await proxy.route(good))
+                    self.assertIsNotNone(proxy.notice)
+                    persisted = "\n".join(proxy.db.iterdump())
+                    for fragment in (prefix, "private suffix", "private tail", "private quote"):
+                        self.assertNotIn(fragment, persisted)
+                        self.assertNotIn(fragment, "".join(self.notices))
+                    proxy.db.close()
+
+    async def test_recovery_follows_a_complete_answer_and_stop(self):
+        self.release.set()
+        self.assertFalse(await self.proxy.route(update(1)))
+        await self.proxy.task
+        self.assertEqual(self.sent, ["private result"])
+        self.assertEqual(self.notices, [RESUME])
+        self.assertEqual(self.turns, [(None, None)])
+        self.assertFalse(await self.proxy.route(update(2, "/brain stop")))
+        await self.proxy.task
+        self.assertEqual(self.notices[-1], STOP + "\n" + RESUME)
+
+    async def test_multipart_total(self):
+        app = web.Application(client_max_size=2048)
+        app.router.add_post("/bot{token}/{method}", self.proxy.handle)
+        async with TestServer(app) as server, ClientSession() as client:
+            url = server.make_url("/bot12345:test/sendMediaGroup")
+            for chunked in (True, False):
+                form = FormData()
+                form.add_field("chat_id", OWNER)
+                form.add_field("document", b"x" * 1200, filename="a.txt")
+                form.add_field("photo", b"y" * 1200, filename="b.txt")
+                async with client.post(url, data=form, chunked=chunked or None) as response:
+                    self.assertEqual(response.status, 400)
+            self.assertEqual(self.calls, [])
+
+    async def test_ordinary_rate_limit(self):
+        async def limited(request):
+            return web.json_response(dict(ok=False, error_code=429, description="hidden",
+                                          parameters=dict(retry_after=17, private="hidden")), status=429)
+
+        upstream = web.Application()
+        upstream.router.add_post("/", limited)
+        ordinary = self.proxy.api
+        app = web.Application()
+        app.router.add_post("/bot{token}/{method}", self.proxy.handle)
+        async with TestServer(upstream) as remote, ClientSession() as http, TestServer(app) as server:
+            async def api(method, data):
+                if method == "getMe":
+                    return await ordinary(method, data)
+                async with http.post(remote.make_url("/")) as response:
+                    return await telegram_result(response)
+
+            self.proxy.api = api
+            async with Bot(self.proxy.local, base_url=str(server.make_url("/bot"))) as bot:
+                with self.assertRaises(RetryAfter):
+                    await bot.send_message(OWNER, "ordinary")
+            async with http.post(server.make_url("/bot12345:test/sendMessage"),
+                                 json=dict(chat_id=OWNER, text="ordinary")) as response:
+                self.assertEqual(response.status, 429)
+                self.assertEqual(await response.json(), dict(ok=False, error_code=429,
+                                 description="Too Many Requests", parameters={"retry_after": 17}))
+
+    async def test_turn_change_and_shutdown(self):
+        for i, key in enumerate(("profile", "chat_id", "user_id", "message_id"), 20):
+            self.started.clear()
+            self.release.clear()
+            self.assertFalse(await self.proxy.route(update(i)))
+            await self.started.wait()
+            setattr(self.brain.active.source, key, "other")
+            self.release.set()
+            await self.proxy.task
+        self.assertEqual(self.notices, [STOP + "\n" + RESUME] * 4)
+        for i, attr in enumerate(("sid", "key", "message", "update", "text"), 30):
+            self.release.clear()
+            self.started.clear()
+            await self.proxy.route(update(i))
+            await self.started.wait()
+            setattr(self.brain.active, attr, "forged")
+            self.release.set()
+            await self.proxy.task
+        self.assertEqual(self.notices, [STOP + "\n" + RESUME] * 9)
+        self.release.clear()
+        self.started.clear()
+        await self.proxy.route(update(35))
+        await self.started.wait()
+        self.assertFalse(await self.proxy.route(update(36, "ordinary")))
+        await self.proxy.task
+        self.assertEqual(self.notices[-1], BLOCKED + "\n" + RESUME)
+        self.assertIsNone(self.brain.active)
+        self.started.clear()
+        await self.proxy.route(update(37))
+        await self.started.wait()
+        await self.proxy.stop()
+        self.assertIsNone(self.brain.active)
+        self.assertNotIn("private result", self.sent)
+
+    async def test_provider(self):
+        async def stream(**changes):
+            response = dict(status="completed", model="gpt-6.3-astra", output=[], service_tier="default")
+            response.update(changes)
+            yield b"data: " + json.dumps(dict(type="response.completed", response=response)).encode()
+        await completed(stream())
+        for change in [dict(service_tier="priority"), dict(store=True), dict(status="incomplete"),
+                       dict(output=[dict(type="web_search_call")])]:
+            with self.assertRaises(ValueError):
+                await completed(stream(**change))
+
+
+class Site(unittest.IsolatedAsyncioTestCase):
+    async def test_approved_question_and_withdrawal(self):
+        db = await asyncio.create_subprocess_exec("node", "--import", "tsx", "scripts/test-telegram.mjs",
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=1024 * 1024)
+        self.addAsyncCleanup(db.wait)
+        self.addCleanup(db.stdin.close)
+
+        async def receive():
+            while line := await db.stdout.readline():
+                if line.startswith(b"{"):
+                    return json.loads(line)
+            self.fail("Fixture stopped")
+
+        cfg = await receive()
+        marker = cfg.pop("tag")
+        entry = cfg["entry"]
+        sent, statuses, decisions, inference = [], [], [], []
+
+        async def site(path, body):
+            db.stdin.write(json.dumps(dict(path=path, body=body)).encode() + b"\n")
+            reply = await receive()
+            statuses.append(reply["status"])
+            if reply["status"] != 200:
+                raise ValueError()
+            if path == "decision":
+                decisions.append(body)
+            if (path == "mcp" and body["params"].get("name") == "reread_original"
+                    and scenario == "withdraw"):
+                await site("decision", "withdraw")
+            return reply["data"]
+
+        async def deliver(text):
+            sent.append(text)
+            if text.startswith("One question"):
+                await site("decision", "approve")
+
+        async def infer(body):
+            inference.append(len(body["input"]))
+            self.assertEqual(body["model"], "gpt-6.3-astra")
+            self.assertEqual(body["reasoning"], {"effort": "high"})
+            self.assertNotIn("service_tier", body)
+            self.assertFalse(body["store"])
+            self.assertIn("Thinking partner", body["instructions"])
+            self.assertEqual({t["name"] for t in body["tools"]},
+                             {"invited_scope", "search_originals", "reread_original"})
+            if len(body["input"]) == 1:
+                return [dict(type="function_call", call_id="call_1", name="reread_original",
+                             arguments=json.dumps(dict(entryId=entry)))]
+            original = json.loads(body["input"][-1]["output"])
+            self.assertEqual((original["kind"], original["entryId"]), ("diary", entry))
+            self.assertEqual(original["passage"], "Synthetic orchard. Private marker " + marker)
+            if scenario == "late":
+                await site("decision", "withdraw")
+            answer = "Read " + original["passage"].split()[-1]
+            return [dict(type="message", content=[dict(type="output_text", text=answer)])]
+
+        command = dict(action="prepare", binding=str(uuid4()), entryIds=[entry], agentId=cfg["agent"],
+                       mode="read")
+        for wrong in [dict(chat="99"), dict(command=dict(command, mode="discover")),
+                      dict(command=dict(command, action="invite")), dict(ownerId=cfg["owner"] + 1)]:
+            with self.assertRaises(ValueError):
+                await site("archive/telegram", dict(dict(chat=OWNER, ownerId=cfg["owner"],
+                                                         command=command), **wrong))
+        self.assertEqual(statuses, [403] * 4)
+        brain = Brain(OWNER, Partner(cfg, site, infer), deliver)
+        for mid, scenario in enumerate(("read", "withdraw", "late"), 40):
+            sent.clear()
+            statuses.clear()
+            decisions.clear()
+            inference.clear()
+            async with asyncio.timeout(30):
+                reason = await brain.admit(update(mid, f"/brain read {entry} question /end"))
+            self.assertEqual(decisions, ["approve"] if scenario == "read" else ["approve", "withdraw"])
+            self.assertEqual(inference, [1] if scenario == "withdraw" else [1, 3])
+            self.assertEqual(reason, None if scenario == "read" else STOP, (scenario, statuses))
+            self.assertTrue(sent[0].startswith("One question"))
+            self.assertEqual(sent[1:], ["Read " + marker] if scenario == "read" else [])
+            self.assertIsNone(brain.active)
+
+
+if __name__ == "__main__":
+    unittest.main()
