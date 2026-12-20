@@ -12,9 +12,10 @@ type CollectionSlug = Parameters<Payload['delete']>[0]['collection']
 type ToolResult<Out> = { isError: boolean; text: string; data: Out }
 
 const cleanupOrder = [
-  'creative-seeds',
   'life-events',
   'claims',
+  // WARNING: Scoring can recreate tagged seeds until their claims are gone.
+  'creative-seeds',
   'entries',
   'sources',
   'people',
