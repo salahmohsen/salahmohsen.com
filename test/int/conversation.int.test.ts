@@ -54,6 +54,15 @@ const chat = (body: object) =>
   )
 const ask = (continuation?: string) =>
   post({ action: 'ask', question: 'What changed?', continuation })
+const insufficient = { answer: JSON.stringify({ insufficient: true }) }
+const cite = (reading: string, ...sources: { handle: string; anchor: string }[]) => ({
+  answer: JSON.stringify({ reading, sources }),
+})
+const reread = (entryId: number, offset = 0) => ({
+  call: randomUUID(),
+  name: 'reread_original',
+  input: { entryId, offset },
+})
 const change = async (
   action: 'disconnect' | 'grant',
   environment: Environment = 'dashboard',
@@ -122,15 +131,20 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
   expect(Number(before?.originals) - Number(baseline?.originals)).toBe(3)
   expect(Number(before?.versions) - Number(baseline?.versions)).toBe(3)
   await change('grant', 'dashboard', 'writing')
+  let limited: unknown
   infer = async (_, input) => {
     if (!input.steps.length)
       return { call: 's', name: 'search_originals', input: { term: 'orchard' } }
-    return { answer: JSON.stringify(input.steps[0]?.result) }
+    limited = input.steps[0]?.result
+    return { answer: JSON.stringify(limited) }
   }
-  const limited = await (await ask()).json()
-  expect(JSON.parse(limited.answer).matches.map((m: { entryId: number }) => m.entryId)).toEqual([
-    b.id,
-  ])
+  const withheld = await ask()
+  expect(limited).toEqual({
+    matches: [expect.objectContaining({ entryId: b.id })],
+    nextOffset: null,
+  })
+  expect(withheld.status).toBe(409)
+  expect(await withheld.json()).toEqual({ error: 'Unavailable' })
   await change('grant')
   infer = async (_, { steps, tools }) => {
     if (!steps.length) {
@@ -139,9 +153,11 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
       return { call: 'page', name: 'search_originals', input: { term: 'orchard', offset: 1 } }
     }
     expect(steps[0]?.result).toMatchObject({ matches: [{ entryId: b.id }], nextOffset: null })
-    return { answer: 'Last page' }
+    return insufficient
   }
-  expect((await (await ask()).json()).answer).toBe('Last page')
+  expect((await (await ask()).json()).answer).toBe(
+    'I couldn’t find enough evidence to answer. Could we narrow the question?',
+  )
   infer = async (_, { steps, tools }) => {
     expect(tools.map((t) => t.name)).toEqual([
       'browse_originals',
@@ -149,13 +165,22 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
       'reread_original',
     ])
     const entryId = [a.id, b.id][steps.length]
-    if (entryId) return { call: 'r' + entryId, name: 'reread_original', input: { entryId } }
+    if (entryId) return reread(entryId)
     expect(JSON.stringify(steps)).toContain('expected quiet')
     expect(JSON.stringify(steps)).toContain('preferred noise')
-    return { answer: 'It depends on the visit.' }
+    const [first, second] = steps.map((step) => (step.result as { handle: string }).handle)
+    return cite(
+      'It depends on the visit.',
+      { handle: first!, anchor: 'expected quiet' },
+      { handle: second!, anchor: 'preferred noise' },
+    )
   }
   const answer = await (await ask()).json()
-  expect(answer.answer).toBe('It depends on the visit.')
+  expect(answer.answer).toBe(
+    'My interpretation\nIt depends on the visit.\n\nPassages checked\n' +
+      `Entry ${a.id} · passage [21, 35) · written unknown · event unknown\n` +
+      `Entry ${b.id} · passage [2, 17) · written unknown · event unknown`,
+  )
   expect(await signature()).toEqual(before)
   expect(
     JSON.stringify(await archive.payload.kv.get('archive:conversation:' + owner + ':dashboard')),
@@ -185,7 +210,7 @@ it('distinguishes a later recollection from a dated event before choosing a rere
     const term = ['الرحلة', 'ferry'][steps.length]
     if (term) return { call: String(steps.length), name: 'search_originals', input: { term } }
     pages = steps.map((step) => step.result)
-    return { answer: 'Done' }
+    return insufficient
   }
   expect((await ask()).status).toBe(200)
   const page = {
@@ -213,6 +238,21 @@ it('distinguishes a later recollection from a dated event before choosing a rere
 })
 
 it.each([
+  ['Can we talk about 2018?', 'Yes, we can start with 2018 and pick 3 themes.'],
+  ['نرجع لـ ٢٠٢٠؟', 'ماشي، نبدأ من يناير ٢٠٢٠ ولا بعده بـ ٣ شهور؟'],
+  ['Can we plan the next 2 weeks?', "Let's start on 2026-01-15 and keep it to 20 minutes."],
+])('keeps ordinary conversation without opening the archive for %s', async (question, answer) => {
+  await change('grant')
+  infer = async (_, { steps, messages }) => {
+    expect(steps).toEqual([])
+    expect(messages).toEqual([{ role: 'user', text: question }])
+    return { answer }
+  }
+  const response = await post({ action: 'ask', question })
+  expect(await response.json()).toEqual({ answer, continuation: expect.any(String) })
+})
+
+it.each([
   ['What did the lighthouse note say?', 'Entry #987654, 2020-01-02: “A storm.”'],
   ['أنا كتبت إيه عن الفنار؟', 'في التدوينة رقم ٩٨٧٦٥٤ يوم ٢ يناير ٢٠٢٠ كتبت «عاصفة».'],
 ])('withholds invented and search-only references for %s', async (question, invented) => {
@@ -221,23 +261,193 @@ it.each([
   const send = () => post({ action: 'ask', question })
   infer = async () => ({ answer: invented })
   const statuses = [(await send()).status]
-  const drafts = [invented, 'Entry #' + entry.id, 'التدوينة رقم ' + entry.id]
+  const drafts = [
+    invented,
+    'Entry #' + entry.id,
+    'التدوينة رقم ' + entry.id,
+    cite('Looks clear.', { handle: randomUUID(), anchor: 'الفنار' }).answer,
+  ]
   for (const answer of drafts) {
     let searched = false
     infer = async (_, { steps }) => {
       if (!steps.length) return { call: 's', name: 'search_originals', input: { term: 'الفنار' } }
-      searched = true
       expect(steps[0]?.result).toMatchObject({
         matches: expect.arrayContaining([expect.objectContaining({ entryId: entry.id })]),
       })
+      searched = true
       return { answer }
     }
     const response = await send()
     expect(searched).toBe(true)
     statuses.push(response.status)
   }
-  expect(statuses).toEqual([409, 409, 409, 409])
+  expect(statuses).toEqual([409, 409, 409, 409, 409])
 })
+
+it('locates a unique raw Unicode phrase on a later page and retains only the delivered exchange', async () => {
+  await archive.payload.db.drizzle.execute(sql`
+    INSERT INTO entries (title, kind, body_text)
+    SELECT ${archive.tag}, 'note', 'مركب boat' FROM generate_series(1, 120)
+  `)
+  const entry = await archive.entry('مركب boat 🌧️ قريب من الشط.', {
+    occurredAt: '2018-01-01',
+    datePrecision: 'circa',
+    writtenAt: '2025-03-11',
+  })
+  await change('grant')
+  const question = 'إيه اللي اتغير في حكاية المركب؟'
+  let handle = ''
+  const reading = 'ممكن المسافة تكون هي اللي اتغيرت.'
+  const anchor = 'قريب من الشط'
+  infer = async (_, { steps }) => {
+    if (!steps.length)
+      return { call: 'page', name: 'search_originals', input: { term: 'مركب', offset: 100 } }
+    if (steps.length === 1) {
+      const { matches } = steps[0]!.result as { matches: { entryId: number }[] }
+      expect(matches).toHaveLength(21)
+      expect(matches.at(-1)).toMatchObject({ entryId: entry.id })
+      expect(JSON.stringify(matches)).not.toContain('handle')
+      return reread(entry.id, 5)
+    }
+    handle = (steps[1]!.result as { handle: string }).handle
+    return cite(reading, { handle, anchor })
+  }
+  const reply = await (await post({ action: 'ask', question })).json()
+  expect(reply.answer).toBe(
+    'قراءتي المحتملة\n' +
+      reading +
+      '\n\nالمقاطع اللي راجعتها\n' +
+      `تدوينة ${entry.id} · المقطع [13, 25) · الكتابة 2025-03-11 · الحدث ≈ 2018`,
+  )
+  const follow = 'طيب، خلينا ناخد 5 دقايق.'
+  infer = async (_, { messages, steps }) => {
+    expect(messages.map((m) => m.text)).toEqual([question, reply.answer, 'What changed?'])
+    expect(steps).toEqual([])
+    return { answer: follow }
+  }
+  const next = await (await ask(reply.continuation)).json()
+  expect(next.answer).toBe(follow)
+  infer = async (_, { steps }) =>
+    steps.length ? cite(reading, { handle, anchor }) : reread(entry.id, 5)
+  const stale = await ask(next.continuation)
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toEqual({ error: 'Unavailable' })
+  expect((await ask(next.continuation)).status).toBe(409)
+})
+
+it.each(['edit', 'redate', 'delete', 'regrant'])(
+  'withholds a valid draft on %s during synthesis',
+  async (changeType) => {
+    const anchor = 'The harbor was empty.'
+    const entry = await archive.entry(anchor)
+    await change('grant')
+    let changed: Promise<unknown> | undefined
+    infer = async (_, { steps }) => {
+      if (!steps.length) return reread(entry.id)
+      const { handle } = steps[0]!.result as { handle: string }
+      if (changeType === 'edit') changed = archive.rewrite(entry.id, anchor + ' At noon.')
+      if (changeType === 'redate')
+        changed = archive.payload.db.drizzle.execute(
+          sql`UPDATE entries SET written_at = '2021-04-02' WHERE id = ${entry.id}`,
+        )
+      if (changeType === 'delete') changed = archive.trash(entry.id)
+      if (changeType === 'regrant') changed = change('grant')
+      await changed
+      return cite('Perhaps it was quiet.', { handle, anchor })
+    }
+    const response = await ask()
+    expect(changed).toBeDefined()
+    await changed
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'Unavailable' })
+  },
+)
+
+it('does not let one handle stand for a different opened window of the same entry', async () => {
+  const anchor = 'A second visit.'
+  const entry = await archive.entry('A first visit.'.padEnd(4000, '.') + anchor)
+  await change('grant')
+  let handles: string[] = []
+  infer = async (_, { steps }) => {
+    if (!steps.length) return reread(entry.id)
+    if (steps.length === 1) return reread(entry.id, 4000)
+    handles = steps.map((step) => (step.result as { handle: string }).handle)
+    return cite('Possibly a return.', { handle: handles[0]!, anchor })
+  }
+  const response = await ask()
+  expect(new Set(handles).size).toBe(2)
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: 'Unavailable' })
+})
+
+it('withholds unopened, altered and inline evidence before creating a continuation', async () => {
+  const anchor = 'Café beside the pier.'
+  const hidden = 'Outside the first window.'
+  const entry = await archive.entry(anchor.padEnd(4000, 'x') + hidden)
+  const reading = 'Maybe the place mattered.'
+  await change('grant')
+  const invalid = [
+    () => cite(reading, { handle: randomUUID(), anchor }),
+    (handle: string) => cite(reading, { handle, anchor: hidden }),
+    (handle: string) => cite(reading, { handle, anchor: anchor.normalize('NFD') }),
+    (handle: string) => cite(reading, { handle, anchor: 'xxx' }),
+    (handle: string) => cite(reading, { handle, anchor }, { handle, anchor: hidden }),
+    (handle: string) => cite('Entry 92 backs that up.', { handle, anchor }),
+    (handle: string) => cite('يوم ١٢ مايو كتبت «واضح».', { handle, anchor }),
+    (handle: string) => cite('You wrote “no”.', { handle, anchor }),
+    (handle: string) => cite('It happened on 2020-01-31.', { handle, anchor }),
+    (handle: string) => cite('It was clear.\u202e', { handle, anchor }),
+    (handle: string) => cite('A thought. ' + anchor.normalize('NFD'), { handle, anchor }),
+    (handle: string) => cite(anchor, { handle, anchor }),
+    (handle: string) => ({
+      answer: JSON.stringify({ reading, sources: [{ handle, anchor, entryId: entry.id }] }),
+    }),
+  ]
+  for (const draft of invalid) {
+    let attempted = false
+    infer = async (_, { steps }) => {
+      if (!steps.length) return reread(entry.id)
+      const { handle, passage } = steps[0]!.result as { handle: string; passage: string }
+      expect(passage).toBe(anchor.padEnd(4000, 'x'))
+      expect(handle).toBeTruthy()
+      const result = draft(handle)
+      attempted = true
+      return result
+    }
+    const response = await ask()
+    expect(attempted).toBe(true)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'Unavailable' })
+  }
+  infer = async (_, { messages }) => {
+    expect(messages).toEqual([{ role: 'user', text: 'What changed?' }])
+    return { answer: 'We can talk it through.' }
+  }
+  expect((await (await ask()).json()).answer).toBe('We can talk it through.')
+})
+
+it.each([
+  ['year', '2017'],
+  ['month', '2017-03'],
+  ['exact', '2017-03-27'],
+  ['undated', 'unknown'],
+])(
+  'respects %s precision on the event independently of the writing date',
+  async (datePrecision, expected) => {
+    const anchor = 'A lantern went out.'
+    const entry = await archive.entry(anchor, { datePrecision, occurredAt: '2017-03-27' })
+    await change('grant')
+    infer = async (_, { steps }) => {
+      if (!steps.length) return reread(entry.id)
+      const { handle } = steps[0]!.result as { handle: string }
+      return cite('It might have been dark.', { handle, anchor })
+    }
+    const { answer } = await (await ask()).json()
+    expect(answer.split('\n').at(-1)).toBe(
+      `Entry ${entry.id} · passage [0, 19) · written unknown · event ${expected}`,
+    )
+  },
+)
 
 it('keeps the grant across logins and denies session, environment and revision reuse', async () => {
   await change('grant')

@@ -455,12 +455,20 @@ class Provider(unittest.IsolatedAsyncioTestCase):
             await respond(another_read, frame)
 
 
+def grounded(reading, *passages):
+    return message(json.dumps(dict(
+        reading=reading,
+        sources=[dict(handle=p["handle"], anchor=anchor) for p, anchor in passages])))
+
+
 def comparison(body):
     results = [json.loads(item["output"]) for item in body["input"]
                if item.get("type") == "function_call_output"]
     index = len(results)
     if not body["tools"]:
-        return [message("راجعت خمس يوميات بس.")]
+        return [grounded("راجعت خمس يوميات بس.",
+                         *((p, "Rain مطر" if "Rain" in p["passage"] else "Drought جفاف")
+                           for p in results[5:10]))]
     if index < 5:
         name, args = "browse_originals", dict(offset=results[-1]["nextOffset"] if index else 0)
     elif index < 10:
@@ -516,7 +524,9 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     return [dict(type="function_call", name="reread_original", call_id="b",
                                  arguments=json.dumps(dict(entryId=entry)))]
                 if history[-1].get("call_id") == "b":
-                    self.assertIn(cfg["tag"], json.loads(history[-1]["output"])["passage"])
+                    opened = json.loads(history[-1]["output"])
+                    self.assertIn(cfg["tag"], opened["passage"])
+                    return [grounded("Synthetic answer", (opened, "Synthetic orchard"))]
                 return [dict(type="message", content=[dict(type="output_text", text="Synthetic answer")])]
 
             async def deliver(text):
@@ -551,10 +561,12 @@ class Site(unittest.IsolatedAsyncioTestCase):
             status = await owner("grant", environment="telegram", scope="with-diaries")
             self.assertEqual(status[1]["granted"], "with-diaries")
             await private(2, "Find the orchard")
-            self.assertEqual(sent, ["Synthetic answer"])
+            delivered = ("My interpretation\nSynthetic answer\n\nPassages checked\n"
+                         f"Entry {cfg['entry']} · passage [0, 17) · written 1999-12-31 · event unknown")
+            self.assertEqual(sent, [delivered])
             await private(3, "وإيه العكس؟")
             self.assertEqual([i["content"] for i in requests[-1]],
-                             ["Find the orchard", "Synthetic answer", "وإيه العكس؟"])
+                             ["Find the orchard", delivered, "وإيه العكس؟"])
             await owner("grant", environment="dashboard", scope="writing")
             reply = await owner("ask", question="Separate desk")
             self.assertEqual(reply["answer"], "Synthetic answer")
@@ -608,14 +620,33 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([len(page["items"]) for page in results[:5]], [25, 25, 25, 25, 6])
             self.assertTrue(all(r["writtenAt"] and cfg["tag"] in r["passage"] for r in results[5:10]))
             self.assertEqual(len(results[10]["matches"]), 50)
-            self.assertEqual(sent[4:], ["راجعت خمس يوميات بس."])
+            self.assertEqual(len(sent), 5)
+            self.assertTrue(sent[4].startswith("قراءتي المحتملة\nراجعت خمس يوميات بس.\n\nالمقاطع اللي راجعتها\n"))
+            self.assertEqual(sent[4].count("تدوينة "), 5)
+            for passage in results[5:10]:
+                self.assertIn(f"تدوينة {passage['entryId']} ·", sent[4])
+                self.assertIn("الكتابة " + passage["writtenAt"][:10], sent[4])
+                self.assertNotIn(passage["handle"], sent[4])
+            self.assertNotIn(cfg["tag"], sent[4])
             self.assertNotIn("Progress", str(frames))
+
+            async def echo(body):
+                last = body["input"][-1]
+                if last.get("type") == "function_call_output":
+                    return [message(last["output"])]
+                return [dict(type="function_call", name="browse_originals", call_id="echo", arguments="{}")]
+
+            dialogue.infer = echo
+            await private(906, "هات المصدر")
+            self.assertEqual(len(sent), 5)
+            self.assertIsNone(dialogue.continuation)
+            self.assertNotIn(cfg["tag"], str(notices))
 
             async def unfinished(body):
                 return [message("Progress", "commentary")]
 
             dialogue.infer = unfinished
-            await private(906, "Compare periods")
+            await private(907, "Compare periods")
             self.assertIn("new message", notices[-1])
             self.assertIn("رسالة جديدة", notices[-1])
             self.assertNotIn("Integrations", notices[-1])
@@ -626,17 +657,17 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 return [message("🌧" * 2001)]
 
             dialogue.infer = oversized
-            await private(907, "الأمطار")
+            await private(908, "الأمطار")
             self.assertIn("short summary", notices[-1])
             self.assertIn("ملخّص", notices[-1])
             self.assertNotIn("🌧", str(notices))
             self.assertEqual(len(sent), 5)
             dialogue.infer = infer
-            await private(908, "أهلا")
+            await private(909, "أهلا")
             self.assertEqual(len(requests[-1]), 1)
             self.assertEqual(len(sent), 6)
             await owner("disconnect", environment="telegram")
-            await private(909, "After revoke")
+            await private(910, "After revoke")
             self.assertIn("Integrations", notices[-1])
             self.assertEqual(len(sent), 6)
             self.assertNotIn(cfg["tag"], str(notices))
