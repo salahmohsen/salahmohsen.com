@@ -3,7 +3,7 @@ import type { SQL } from '@payloadcms/db-postgres/drizzle'
 import type { PayloadRequest } from 'payload'
 
 import { normalizeArabicSearch, searchTokens } from '../../model/arabic-search'
-import { isoUtc, readRows, txRows, vectorParam } from './db'
+import { isoUtc, readRows, txRows, vectorParam } from '../db'
 
 export type LaneName = 'semantic' | 'polarity' | 'lexical' | 'sources'
 

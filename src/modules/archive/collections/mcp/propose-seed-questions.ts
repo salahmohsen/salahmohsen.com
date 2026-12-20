@@ -2,8 +2,9 @@ import { sql } from '@payloadcms/db-postgres'
 import { z } from 'zod'
 
 import { normalizeArabicSearch } from '../../model/arabic-search'
-import { inTransaction, txRows } from './db'
-import { archiveTool, ArchiveToolError } from './tool-response'
+import { inTransaction, txRows } from '../db'
+import { archiveTool } from './tool-response'
+import { ArchiveToolError } from '../error'
 
 const question = z
   .string()

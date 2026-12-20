@@ -4,7 +4,7 @@ import type { Entry, Source } from '@/payload-types'
 import { capturePath, captureRequest, type Capture, type Receipt } from '../model/capture'
 import { plainTextToLexical } from '../model/entry-text'
 import { shareSenderNames } from './entry-links'
-import { inTransaction, txRows } from './mcp/db'
+import { inTransaction, txRows } from './db'
 import { ownerRequest, reply } from './owner-request'
 
 const target = async (req: PayloadRequest, input: Capture) => {

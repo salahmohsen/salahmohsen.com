@@ -8,9 +8,9 @@ import {
   type LaneName,
   type LaneResults,
   type MentionRow,
-} from './claim-candidates'
+} from '../knowledge/claim-candidates'
 import { entryIds } from './evidence'
-import type { Embedder } from './voyage'
+import type { Embedder } from '../providers/voyage'
 import { archiveTool } from './tool-response'
 
 const text = z.string().trim().min(1).max(2000)

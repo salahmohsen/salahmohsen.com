@@ -4,7 +4,7 @@ import { ValidationError, type CollectionBeforeChangeHook } from 'payload'
 import type { Encounter, Source } from '@/payload-types'
 
 import { positiveRelationId } from '../model/entry-links'
-import { txRows } from './mcp/db'
+import { txRows } from './db'
 
 const episodic = (type: Source['type'] | undefined) => type === 'series' || type === 'podcast'
 

@@ -2,7 +2,7 @@ import { sql } from '@payloadcms/db-postgres'
 import { afterAll, expect, it } from 'vitest'
 import { invitationFixture } from '../../../../../test/invitation.test-utils'
 import { discoveryPath, type Discovery } from '../../model/discovery'
-import { permitted } from './permits'
+import { permitted } from '../access/permits'
 
 const fixture = invitationFixture()
 const { archive, post, invitation } = fixture

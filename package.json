@@ -27,7 +27,7 @@
     "test:unit": "vitest run --project dom --project browser --project touch && vitest run --project node .unit.test && node --test src/components/arc/poster-layout.test.mjs",
     "agents:doctor": "node scripts/agent-hooks/doctor.mjs",
     "lint:file": "oxlint --quiet",
-    "test:architecture": "node --test test/architecture.test.mjs",
+    "test:architecture": "node --test test/architecture.test.mjs test/archive-architecture.test.mjs",
     "check": "pnpm agents:doctor && pnpm typecheck && pnpm lint && pnpm check:deadcode && pnpm check:react && pnpm format:check && pnpm test:architecture && pnpm test:agent-hooks",
     "agents:setup": "node scripts/agent-hooks/doctor.mjs --fix",
     "check:deadcode": "fallow dead-code --fail-on-issues && fallow dupes --fail-on-issues",

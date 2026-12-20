@@ -6,7 +6,7 @@ import type { Encounter, Source } from '@/payload-types'
 import { inSequence } from '@/shared/lib/in-sequence'
 
 import type { ProviderReport } from '../../model/provider-request'
-import { txRows } from '../mcp/db'
+import { txRows } from '../db'
 import type { Activity, RecordInput, Work } from './catalog'
 import { sourceChange, sourceIndex } from './match'
 

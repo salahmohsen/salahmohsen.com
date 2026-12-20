@@ -8,7 +8,7 @@ import {
   providerRequest,
   type ProviderAction as Action,
 } from '../../model/provider-request'
-import { inTransaction, txRows } from '../mcp/db'
+import { inTransaction, txRows } from '../db'
 import { ownerRequest, reply, denied } from '../owner-request'
 import { attribution, branding, externalLookup, localSearch } from './lookup'
 import { reconcile, writeState } from './reconcile'

@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import { offer, prepareProposal, suggest } from './discovery-evidence'
-import { closeInvitation, invited, visibleGrant } from './invitation'
-import { literalMatches, unavailable } from './originals'
+import { offer, prepareProposal, suggest } from '../knowledge/discovery-evidence'
+import { closeInvitation, invited, visibleGrant } from '../access/invitation'
+import { searchInput, readInput, searchOriginals, rereadOriginal } from '../access/read'
+import { unavailable } from '../access/originals'
 import { archiveTool } from './tool-response'
 
 const run = z.uuid()
@@ -28,16 +29,16 @@ const search = archiveTool(
   {
     description:
       'Find one literal spelling in invited originals. Zero matches cannot rule out variants or translations. Costs one call. Full counts and up to 20 reread offsets starting 300 code points before each hit. Try variants and opposites independently.',
-    input: z.strictObject({ run, term: z.string().trim().min(1).max(200) }),
+    input: searchInput.extend({ run }),
   },
   (input, req) =>
-    invited(req, input.run, (grant, rows) => ({
-      matches: grant.dependencies.flatMap(({ id }) => {
-        const original = rows.get(id) ?? unavailable()
-        const result = literalMatches(original.body, input.term)
-        return result.count ? [{ entryId: id, ...result }] : []
-      }),
-    })),
+    invited(req, input.run, (grant, rows) =>
+      searchOriginals(
+        rows,
+        input.term,
+        grant.dependencies.map((item) => item.id),
+      ),
+    ),
   'invited',
 )
 
@@ -45,32 +46,17 @@ const read = archiveTool(
   {
     description:
       'Check speaker and qualifications in up to 4000 Unicode code points of the invited revision. Follow nextOffset as needed. Records the window and costs one call.',
-    input: z.strictObject({
-      run,
-      entryId: z.int().positive(),
-      offset: z.int().nonnegative().default(0),
-    }),
+    input: readInput.extend({ run }),
   },
   ({ run: session, entryId, offset }, req) =>
     invited(req, session, (grant, rows) => {
-      const original = rows.get(entryId) ?? unavailable()
-      const { body, kind, language, occurredAt, writtenAt, datePrecision, fingerprint } = original
-      const points = Array.from(body)
-      if (offset > points.length) return unavailable()
-      const end = Math.min(offset + 4000, points.length)
-      grant.windows.push({ entryId, start: offset, end })
-      return {
+      const result = rereadOriginal(rows, { entryId, offset })
+      grant.windows.push({
         entryId,
-        kind,
-        language,
-        occurredAt,
-        writtenAt,
-        datePrecision,
-        expectedContentFingerprint: fingerprint,
-        offset,
-        passage: points.slice(offset, end).join(''),
-        nextOffset: end < points.length ? end : null,
-      }
+        start: offset,
+        end: offset + Array.from(result.passage).length,
+      })
+      return result
     }),
   'invited',
 )

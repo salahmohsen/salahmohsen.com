@@ -2,7 +2,7 @@ import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 import type { GraphEdge, GraphMention } from '../../model/seed-scoring'
 import { inScope } from './claim-candidates'
-import { inOrder, isoUtc, txRows } from './db'
+import { inOrder, isoUtc, txRows } from '../db'
 
 const voicedMentions = sql`FROM mentions m JOIN entries e ON e.id = m.entry_id
   WHERE ${inScope({})} AND m.voice_type IN ('self','source') AND e.kind<>'dream'

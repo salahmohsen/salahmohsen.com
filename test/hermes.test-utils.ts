@@ -1,5 +1,5 @@
 import type { Payload } from 'payload'
-import { chatChannel } from '../src/modules/archive/collections/mcp/invitation.js'
+import { chatChannel } from '../src/modules/archive/collections/access/invitation.js'
 import type { hermesReader } from '../src/modules/archive/server/hermes-reader.js'
 
 export function syntheticTelegram(

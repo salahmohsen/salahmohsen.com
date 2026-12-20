@@ -34,7 +34,7 @@ import {
   type SubjectValue,
 } from '../model/entry-links'
 import { extractEntryText } from '../model/entry-text'
-import { txRows } from './mcp/db'
+import { txRows } from './db'
 
 type Ref = number | string
 

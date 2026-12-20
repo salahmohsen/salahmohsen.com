@@ -11,10 +11,10 @@ import {
   type ChatInvitation,
 } from '../../model/invitation'
 import { ownerRequest, reply } from '../owner-request'
-import { readRows, txRows } from './db'
-import { digest } from './engine'
+import { readRows, txRows } from '../db'
+import { digest } from '../knowledge/engine'
 import { boundGrant, chatModeAllowed, invitation } from './invitation-grant'
-import { ArchiveToolError } from './tool-response'
+import { ArchiveToolError } from '../error'
 import { current, originals, serialized, snapshot, unavailable, type Original } from './originals'
 import { permit, permitted, revoke } from './permits'
 

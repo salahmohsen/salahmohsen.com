@@ -2,7 +2,7 @@ import { sql } from '@payloadcms/db-postgres'
 import { createPayloadRequest, type Payload } from 'payload'
 
 import { lockSenderNames } from '../collections/entry-links'
-import { inTransaction, txRows } from '../collections/mcp/db'
+import { inTransaction, txRows } from '../collections/db'
 import type { ImportPlanInput, Warnings } from '../model/import-plan'
 import { buildPeopleMatcher, type MatcherPerson } from '../model/people-matcher'
 import { syncPeople, syncSources, type SubjectIds } from './archive-import-actors'

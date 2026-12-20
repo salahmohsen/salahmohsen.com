@@ -3,21 +3,11 @@ import { isolateObjectProperty, ValidationError, type PayloadRequest } from 'pay
 import type { z } from 'zod'
 import { isArchiveAgent } from '@/core/server/access'
 
-import { VoyageError } from './voyage'
+import { VoyageError } from '../providers/voyage'
 
 type ToolAnnotations = NonNullable<Parameters<typeof defineTool>[0]['annotations']>
 
-/** An expected failure the agent can act on; becomes `{ isError: true }` with `{ error: code, ...details }` as JSON text. */
-export class ArchiveToolError extends Error {
-  constructor(
-    readonly code: string,
-    readonly details: Record<string, unknown> = {},
-  ) {
-    super(code)
-    this.name = 'ArchiveToolError'
-  }
-}
-
+import { ArchiveToolError } from '../error'
 const failureOf = (error: unknown, req: PayloadRequest) => {
   if (error instanceof ArchiveToolError) return { error: error.code, ...error.details }
   if (error instanceof VoyageError) {

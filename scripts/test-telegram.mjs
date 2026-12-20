@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { getPayload, handleEndpoints } from 'payload'
 import { requireLocalDatabase } from '../test/local-env.test-utils.ts'
 import { plainTextToLexical } from '../src/modules/archive/model/entry-text.ts'
-import { telegramEndpoint } from '../src/modules/archive/collections/mcp/telegram.ts'
+import { telegramEndpoint } from '../src/modules/archive/collections/access/telegram.ts'
 
 requireLocalDatabase(process.env)
 if (

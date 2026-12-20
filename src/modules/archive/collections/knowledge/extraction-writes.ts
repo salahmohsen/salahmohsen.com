@@ -3,7 +3,7 @@ import type { PayloadRequest } from 'payload'
 
 import type { ClaimRef, ExtractionPlan, Original } from '../../model/extraction-plan'
 import { claimEmbeddingModel } from '../../model/claim-embedding'
-import { inOrder, txRows, vectorParam } from './db'
+import { inOrder, txRows, vectorParam } from '../db'
 import {
   digest,
   provenance,
@@ -14,7 +14,7 @@ import {
   mentionIdentity,
 } from './engine'
 import { inScope } from './claim-candidates'
-import { ArchiveToolError } from './tool-response'
+import { ArchiveToolError } from '../error'
 
 export type EntryRow = Original & {
   id: number
