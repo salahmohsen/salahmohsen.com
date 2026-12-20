@@ -6,6 +6,7 @@ import type { Environment } from '../../model/conversation'
 import { trustedRead, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
+import { citationGuide, Citations } from './citations'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
 const operations = [
@@ -33,7 +34,8 @@ const tools = operations.map(([name, description, schema]) => ({
 
 const guide =
   boundaries +
-  '\nRead only. No saving or outside actions. Reply naturally in Egyptian Arabic or English, following the owner. You may talk without reading. Explore independently when useful, test a competing interpretation, reread decisive evidence, cite dates and entry numbers and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.'
+  '\nRead only. No saving or outside actions. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.\n' +
+  citationGuide
 
 type Message = { role: 'user' | 'assistant'; text: string }
 type Step = { call: string; name: string; input: unknown; result: unknown }
@@ -68,7 +70,11 @@ function inference(messages: Message[], steps: Step[], scope: Reading['scope']) 
   return input
 }
 
-function execute({ rows }: Reading, call: Exclude<Decision, { answer: string }>) {
+function execute(
+  { rows }: Reading,
+  call: Exclude<Decision, { answer: string }>,
+  citations: Citations,
+) {
   switch (call.name) {
     case 'browse_originals': {
       const { offset } = catalog.parse(call.input)
@@ -94,7 +100,7 @@ function execute({ rows }: Reading, call: Exclude<Decision, { answer: string }>)
       }
     }
     case 'reread_original':
-      return rereadOriginal(rows, readInput.parse(call.input))
+      return citations.open(rereadOriginal(rows, readInput.parse(call.input)))
     default:
       throw new Error('Unknown operation')
   }
@@ -130,12 +136,13 @@ function turnBudget(signal: AbortSignal, deadline: number) {
     signal.throwIfAborted()
     if (Date.now() >= deadline) throw new ConversationError('timeout')
   }
-  return async <T>(work: () => Promise<T>) => {
+  async function within<T>(work: () => Promise<T>) {
     active()
     const result = await Promise.race([work(), cancelled])
     active()
     return result
   }
+  return { within, active }
 }
 
 export class Conversations {
@@ -168,7 +175,7 @@ export class Conversations {
       timeout,
       ...(req.signal ? [req.signal] : []),
     ])
-    const within = turnBudget(signal, deadline)
+    const { within, active } = turnBudget(signal, deadline)
     const principal = { ...actor, verify: () => within(actor.verify) }
     const read = () => within(() => trustedRead(req, principal, deadline))
     try {
@@ -176,6 +183,7 @@ export class Conversations {
       const messages = resume(turn, prior, version)
       messages.push({ role: 'user', text: turn.question })
       const steps: Step[] = []
+      const citations = new Citations()
       const check = async () => {
         const current = await read()
         if (current.version !== version) throw new ConversationError('restart')
@@ -187,9 +195,15 @@ export class Conversations {
         const result = decision.parse(await within(() => infer(input, signal)))
         const current = await check()
         if ('answer' in result) {
-          if (result.answer.length > 4000) throw new ConversationError('length')
+          const answer = citations.release(
+            result.answer,
+            current.rows,
+            steps.length > 0,
+            turn.question,
+          )
+          active()
           const continuation = randomUUID()
-          messages.push({ role: 'assistant', text: result.answer })
+          messages.push({ role: 'assistant', text: answer })
           const timer = setTimeout(() => this.clear(host), lifetime)
           timer.unref()
           this.contexts.set(host, {
@@ -199,10 +213,10 @@ export class Conversations {
             expires: Date.now() + lifetime,
             timer,
           })
-          return { answer: result.answer, continuation }
+          return { answer, continuation }
         }
         if (input.final) break
-        steps.push({ ...result, result: execute(current, result) })
+        steps.push({ ...result, result: execute(current, result, citations) })
       }
       throw new ConversationError('limit')
     } catch (error) {
