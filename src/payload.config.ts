@@ -42,6 +42,7 @@ import {
 import { migrations } from './migrations'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
+const archiveOwner = Number(ENV.ARCHIVE_BRAIN_OWNER?.match(/^users:([1-9]\d*)$/u)?.[1])
 
 const webp = { format: 'webp', options: { quality: 80 } } as const
 const mediaSharp = {
@@ -95,10 +96,10 @@ export default buildConfig({
     readingEndpoint,
     ...browseEndpoints,
     captureEndpoint,
-    ...providerEndpoints,
+    ...providerEndpoints(archiveOwner),
     ...workerEndpoints,
     ...conversationEndpoints(
-      Number(ENV.ARCHIVE_BRAIN_OWNER?.match(/^users:([1-9]\d*)$/u)?.[1]),
+      archiveOwner,
       ENV.ARCHIVE_BRAIN_SOCKET ? privateBroker(ENV.ARCHIVE_BRAIN_SOCKET) : undefined,
       ENV.ARCHIVE_TELEGRAM_PIN,
     ),

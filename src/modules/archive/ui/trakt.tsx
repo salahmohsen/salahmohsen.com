@@ -119,8 +119,8 @@ function Authorization({ refresh }: { refresh: () => void }) {
       </div>
       <small>
         {t(
-          'Authorization replaces the current session. Enter the code only on Trakt. Times are in Cairo.',
-          'الربط يستبدل الجلسة الحالية. أدخل الرمز في Trakt فقط. التوقيت للقاهرة.',
+          'Status shows the saved session and past syncs. Authorization replaces the session. Enter the code only on Trakt. Times are in Cairo.',
+          'الحالة بتعرض الجلسة المحفوظة والمزامنات السابقة. الربط يستبدل الجلسة. أدخل الرمز في Trakt فقط. التوقيت للقاهرة.',
         )}
       </small>
       <AuthorizationProgress
