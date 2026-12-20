@@ -164,6 +164,54 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
   expect((await ask(answer.continuation)).status).toBe(409)
 })
 
+it('distinguishes a later recollection from a dated event before choosing a reread', async () => {
+  const occurredAt = '2018-01-01T00:00:00.000Z'
+  const writtenAt = '2025-03-11T14:00:00.000Z'
+  const recollection = await archive.entry('يمكن الرحلة كانت سنة ٢٠١٨. Ferry trip.', {
+    kind: 'reflection',
+    occurredAt,
+    datePrecision: 'circa',
+    writtenAt,
+  })
+  const crossing = await archive.entry('The ferry trip was calm. الرحلة كانت هادية.', {
+    kind: 'note',
+    occurredAt: '2021-02-03',
+    datePrecision: 'exact',
+  })
+  await archive.entry('Private ferry trip. الرحلة.')
+  await change('grant', 'dashboard', 'writing')
+  let pages: unknown[] = []
+  infer = async (_, { steps }) => {
+    const term = ['الرحلة', 'ferry'][steps.length]
+    if (term) return { call: String(steps.length), name: 'search_originals', input: { term } }
+    pages = steps.map((step) => step.result)
+    return { answer: 'Done' }
+  }
+  expect((await ask()).status).toBe(200)
+  const page = {
+    matches: [
+      {
+        entryId: recollection.id,
+        count: 1,
+        offsets: [0],
+        occurredAt,
+        datePrecision: 'circa',
+        writtenAt,
+      },
+      {
+        entryId: crossing.id,
+        count: 1,
+        offsets: [0],
+        occurredAt: '2021-02-03T00:00:00.000Z',
+        datePrecision: 'exact',
+        writtenAt: null,
+      },
+    ],
+    nextOffset: null,
+  }
+  expect(pages).toEqual([page, page])
+})
+
 it('keeps the grant across logins and denies session, environment and revision reuse', async () => {
   await change('grant')
   infer = async () => ({ answer: 'Desk' })
