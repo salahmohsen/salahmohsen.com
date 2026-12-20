@@ -1,32 +1,39 @@
 'use client'
-import { useOptimistic, useRef, useState } from 'react'
+import { useOptimistic, useState, useTransition } from 'react'
 import { browsePath, type Filter, type Shelf } from '../model/browse'
-import { useOperation } from './desk'
 import { post } from './requests'
 
-type BrowseView = { filter: Filter; shelf?: Shelf }
+type BrowseView = { filter: Filter; shelf?: Shelf; failed?: boolean }
+
+export function browseResults(update: (view: BrowseView) => void) {
+  let latest = 0
+  return async (filter: Filter, response: Promise<Shelf>) => {
+    const request = ++latest
+    let result: BrowseView
+    try {
+      result = { filter, shelf: await response }
+    } catch {
+      result = { filter, failed: true }
+    }
+    if (request === latest) update(result)
+  }
+}
 
 export const useBrowse = () => {
-  const last = useRef(0)
   const [result, set] = useState<BrowseView>({ filter: {} })
+  const [receive] = useState(() => browseResults(set))
   const [view, show] = useOptimistic(result)
-  const operation = useOperation()
-  const load = (next: BrowseView) => {
-    const request = ++last.current
-    operation.run(async () => {
-      show(next)
-      const { filter } = next
-      let shelf
-      try {
-        shelf = await post<Shelf>(browsePath, filter)
-      } finally {
-        if (last.current === request) set({ filter, shelf })
-      }
+  const [pending, start] = useTransition()
+  const load = (filter: Filter, shelf?: Shelf) => {
+    start(async () => {
+      show({ filter, shelf })
+      await receive(filter, post<Shelf>(browsePath, filter))
     })
   }
-  const search = (filter: Filter) => load({ filter })
-  const refresh = () => load(view)
-  return { ...view, search, refresh, operation }
+  const search = (filter: Filter) => load(filter)
+  const refresh = () => load(view.filter, view.shelf)
+  const operation = { pending, failed: view.failed ?? false }
+  return { filter: view.filter, shelf: view.shelf, search, refresh, operation }
 }
 
 export type Browse = ReturnType<typeof useBrowse>
