@@ -7,7 +7,8 @@ import { readingPath, type BookMark, type Original } from '../model/reading'
 import { post } from './requests'
 import { CaptureForm, type Target } from './capture'
 import { Desk, Feedback, useOperation, useOwnerSession } from './desk'
-import { Library, Activity, useBrowse, BrowseWriting } from './library'
+import { Library, Activity, BrowseWriting } from './library'
+import { useBrowse } from './use-browse'
 import { Connections } from './integrations'
 import { Discoveries } from './discoveries'
 import { Review, Paths } from './paths'
@@ -21,6 +22,7 @@ function useReader() {
   const [book, open] = useState<BookMark>()
   const [point, hold] = useState<Writing>()
   const [cover, select] = useState<Reading['cover']>()
+  const opening = useRef(false)
   const position = useRef<{ y: number; node: Element | null }>(null)
   const pane = useRef<HTMLDivElement>(null)
   const operation = useOperation()
@@ -32,11 +34,16 @@ function useReader() {
     window.scrollTo({ top: book ? 0 : y, behavior: 'instant' })
   }, [book])
   const read = (item: Writing) => {
-    if (operation.pending) return
+    if (opening.current) return
     position.current = { node: document.activeElement, y: window.scrollY }
     operation.run(async () => {
-      const original = await post<Original>(readingPath, { entry: item.id, compare: false })
-      open({ original, item })
+      opening.current = true
+      try {
+        const original = await post<Original>(readingPath, { entry: item.id, compare: false })
+        open({ original, item })
+      } finally {
+        opening.current = false
+      }
     })
   }
   return {
@@ -97,7 +104,7 @@ function useWorkspace(refreshPin: () => void) {
   const refreshWriting = () => {
     setParams({ revision: ++version.current })
     refreshPin()
-    if (['diary', 'all', 'browse'].includes(view)) browse.search(browse.filter)
+    if (['diary', 'all', 'browse'].includes(view)) browse.refresh()
   }
   const refresh = () => {
     bump((n) => n + 1)

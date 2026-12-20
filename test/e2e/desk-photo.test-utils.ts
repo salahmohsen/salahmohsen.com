@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import { browsePath } from '../../src/modules/archive/model/browse.js'
 
 async function upload(page: Page, action: 'paste' | 'drop', filename: string) {
   const editor = page.locator('.entry-body .ContentEditable__root')
@@ -76,7 +77,25 @@ export async function diaryReveal(page: Page, id: number, title: string, tag: st
   await row.press('Tab')
   await expect(image).toBeHidden()
   await row.click()
+  const heading = page.locator('.desk-reading h1')
+  await expect(heading).toHaveText(title)
   await page.getByRole('button', { name: 'Pin to desk', exact: true }).click()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(row).toBeFocused()
+  await expect(image).toHaveAttribute('src', '/api/private-media/file/' + pasted)
+
+  await row.hover()
+  await page.mouse.down()
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && response.url() === origin + '/api' + browsePath,
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  expect((await refreshed).ok()).toBe(true)
+  await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeEnabled()
+  await page.mouse.up()
+  await expect(heading).toHaveText(title)
+  await expect(page.getByRole('button', { name: 'Pinned to desk', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await page
     .getByRole('navigation', { name: 'Workspace' })

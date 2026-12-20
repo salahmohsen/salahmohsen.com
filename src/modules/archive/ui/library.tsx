@@ -1,5 +1,5 @@
 'use client'
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Input } from '@/components/arc/input/input'
 import { SearchField } from '@/components/arc/search-field/search-field'
@@ -7,12 +7,13 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, CalendarDays } from 'lucide-rea
 import { FilterToolbar, type FilterChip } from '@/components/arc/filter-toolbar/filter-toolbar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover'
 import { entryKinds } from '../model/archive-options'
-import { browsePath, type Shelf, type Filter } from '../model/browse'
-import { Feedback, Records, Pagination, useCopy, useOperation } from './desk'
+import type { Shelf, Filter } from '../model/browse'
+import { Feedback, Records, Pagination, useCopy } from './desk'
 import { Catalog } from './catalog'
 import { WorkRow, Encounters } from './work'
 import { Trakt } from './trakt'
-import { recordUrl, post } from './requests'
+import { recordUrl } from './requests'
+import type { Browse } from './use-browse'
 import type { Choose } from './capture'
 import { WritingRows, type Reading } from './writing'
 import './browse.css'
@@ -50,22 +51,7 @@ export function Activity({ choose, refresh }: { choose: Choose; refresh: () => v
     </div>
   )
 }
-export const useBrowse = () => {
-  const last = useRef(0)
-  const [shelf, set] = useState<Shelf>()
-  const [filter, update] = useState<Filter>({})
-  const operation = useOperation()
-  const search = (next: Filter) => {
-    update(next)
-    const request = ++last.current
-    operation.run(async () => {
-      const result = await post<Shelf>(browsePath, next)
-      if (last.current === request) set(result)
-    })
-  }
-  return { filter, shelf, search, operation }
-}
-type Browse = ReturnType<typeof useBrowse>
+
 type BrowseProps = { browse: Browse; reading: Reading }
 type FiltersProps = { browse: Browse; diaryOnly: boolean }
 
@@ -222,8 +208,8 @@ function BrowseActions({ browse }: { browse: Browse }) {
 
 function BrowseResults({ browse, reading }: BrowseProps) {
   const { t } = useCopy()
-  const { shelf, filter, search, operation } = browse
-  if (!shelf || operation.pending) return null
+  const { shelf, filter, search } = browse
+  if (!shelf) return null
   return (
     <>
       {shelf.total ? (

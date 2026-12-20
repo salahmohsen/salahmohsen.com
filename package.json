@@ -20,7 +20,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
-    "start": "cross-env NODE_OPTIONS=--no-deprecation NODE_ENV=production varlock run -- srvx --prod --dir=. --static=dist/client --entry=dist/server/server.js",
+    "start": "cross-env NODE_OPTIONS=--no-deprecation NODE_ENV=production varlock run -- srvx --prod --entry=scripts/serve.mjs",
     "test": "pnpm run test:unit && pnpm run test:int && pnpm run test:e2e",
     "test:e2e": "cross-env NODE_OPTIONS=\"--no-deprecation --import=tsx/esm\" playwright test --config=playwright.config.ts",
     "test:int": "cross-env NODE_OPTIONS=--no-deprecation vitest run --project node --project node-worker --project node-dialogue .int.test",
