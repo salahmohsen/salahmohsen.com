@@ -231,6 +231,38 @@ it.each(['dashboard', 'telegram'] as const)(
   },
 )
 
+it('closes Telegram reads on the last step and rechecks access before release', async () => {
+  await change('grant', 'telegram')
+  const entry = await archive.entry('Synthetic orchard')
+  for (const [outcome, error] of [
+    ['read', 'limit'],
+    ['edit', 'restart'],
+    ['withdraw', 'Unavailable'],
+  ] as const) {
+    let calls = 0
+    let withdrawal: Promise<unknown> | undefined
+    infer = async (_, { tools, steps }) => {
+      calls++
+      const read = { call: String(calls), name: 'reread_original', input: { entryId: entry.id } }
+      if (tools.length) return read
+      expect(steps).toHaveLength(11)
+      if (outcome === 'read') return read
+      if (outcome === 'edit') await archive.rewrite(entry.id, 'Changed orchard')
+      else {
+        withdrawal = change('disconnect', 'telegram')
+        await withdrawal
+      }
+      return { answer: 'Late' }
+    }
+    const response = await chat({ turn })
+    if (outcome === 'withdraw') expect(withdrawal).toBeDefined()
+    await withdrawal
+    expect(calls).toBe(12)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error })
+  }
+})
+
 const waiting = sql`SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`
 
 it('bounds a blocked source read and never sends the question to the model', async () => {

@@ -3,6 +3,7 @@ import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { environment, scope, type Environment } from '../../model/conversation'
 import { txRows } from '../db'
+import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
 import { serialized, scopedOriginals, snapshot, unavailable } from './originals'
 import { permit, permitted, revoke } from './permits'
@@ -90,7 +91,8 @@ export function trustedRead(req: PayloadRequest, actor: Principal, deadline: num
     async () => {
       const { owner, environment: host, destination, session } = actor
       const permission = await load(req, owner, host)
-      if (!permission || permission.destination !== destination) return unavailable()
+      if (!permission || permission.destination !== destination)
+        throw new ConversationError('access')
       const { rows: accounts } = await txRows(
         req,
         sql`SELECT id FROM users WHERE id=${owner} FOR SHARE`,

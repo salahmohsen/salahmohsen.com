@@ -10,14 +10,44 @@ from uuid import uuid4
 
 from aiohttp import web
 
-from telegram_brain import require
+from telegram_brain import PrivateFailure, require
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
+TELEGRAM = "archive/conversation/telegram"
+
+
+def action(output, allowed):
+    result = None
+    for item in output:
+        if item["type"] == "reasoning":
+            continue
+        require(result is None)
+        if item["type"] == "function_call":
+            require(item["name"] in allowed)
+            result = dict(call=item["call_id"], name=item["name"], input=json.loads(item["arguments"]))
+            continue
+        require(item["type"] == "message" and item.get("role", "assistant") == "assistant")
+        parts = item["content"]
+        require(isinstance(parts, list) and all(p["type"] == "output_text" for p in parts))
+        text = "".join(p["text"] for p in parts)
+        require(text.strip())
+        if item.get("phase") == "commentary":
+            require(item.get("role") == "assistant")
+            continue
+        require(item.get("phase") in (None, "final_answer"))
+        result = dict(answer=text)
+    require(result is not None)
+    return result
 
 
 async def respond(infer, frame):
     tools = frame["tools"]
-    require({t["name"] for t in tools} == OPERATIONS)
+    allowed = {t["name"] for t in tools}
+    final = frame.get("final", False)
+    if final is True:
+        require(tools == [] and frame["steps"])
+    else:
+        require(final is False and allowed == OPERATIONS and len(tools) == len(OPERATIONS))
     history = [dict(role=m["role"], content=m["text"]) for m in frame["messages"]]
     for step in frame["steps"]:
         require(step["name"] in OPERATIONS)
@@ -30,14 +60,7 @@ async def respond(infer, frame):
                               store=False, stream=True, instructions=frame["guide"],
                               input=history, tools=[dict(type="function", **t) for t in tools],
                               parallel_tool_calls=False))
-    items = [item for item in output if item["type"] != "reasoning"]
-    require(len(items) == 1)
-    item = items[0]
-    if item["type"] == "function_call":
-        require(item["name"] in OPERATIONS)
-        return dict(call=item["call_id"], name=item["name"], input=json.loads(item["arguments"]))
-    require(item["type"] == "message" and all(p["type"] == "output_text" for p in item["content"]))
-    return dict(answer="".join(p["text"] for p in item["content"]))
+    return action(output, allowed)
 
 
 class Dialogue:
@@ -51,7 +74,7 @@ class Dialogue:
         self.seen = time.monotonic()
         checks = asyncio.Queue()
         self.active = (turn, checks)
-        request = asyncio.create_task(self.site("archive/conversation/telegram", dict(turn=turn.sid)))
+        request = asyncio.create_task(self.site(TELEGRAM, dict(turn=turn.sid)))
         pending = None
         try:
             while not request.done():
@@ -62,8 +85,12 @@ class Dialogue:
                     pending.result().set_result(turn.text)
             turn.verify()
             result = request.result()
+            if "error" in result:
+                raise PrivateFailure(result["error"])
             self.continuation = result["continuation"]
             return result["answer"]
+        except TimeoutError:
+            raise PrivateFailure("timeout") from None
         finally:
             self.active = None
             if pending:

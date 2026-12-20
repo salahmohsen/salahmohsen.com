@@ -9,16 +9,33 @@ import unicodedata
 
 from aiohttp import FormData, web
 
-from telegram_brain import STOP, fresh, owner_message, require
+from telegram_brain import STOP, PrivateFailure, fresh, owner_message, require
 
 RESUME = ("Ordinary chat is paused. To return to Hermes, use Reply → /brain resume "
           "on this notice. Resend any ordinary message after confirmation.")
 PRIVATE_READY = -1
 PRIVATE = ("Private chat paused. Reply to this notice with /brain resume to continue privately. "
            "تم إيقاف المحادثة الخاصة. رد على الرسالة دي بـ /brain resume عشان تكمّل هنا.")
-UNAVAILABLE = ("Private answer unavailable. Check Integrations. Nothing went to ordinary Hermes. "
-               "الرد الخاص مش متاح. راجع إعدادات الربط. مفيش حاجة اتبعتت لهيرمس.")
+NOTICES = {
+    "access": ("Private reading is off. Check Telegram access in Integrations.",
+               "القراءة الخاصة مش مفعّلة. راجع إذن تيليجرام في إعدادات الربط."),
+    "restart": ("The conversation changed or expired. Send your full question again.",
+                "المحادثة اتغيّرت أو انتهت. ابعت سؤالك كامل من جديد."),
+    "limit": ("Reached the reading limit. Ask about one topic or a shorter period.",
+              "وصلت لحد القراءة. اسأل عن موضوع واحد أو فترة أقصر."),
+    "timeout": ("Time ran out. Ask about one topic or a shorter period.",
+                "الوقت خلص. اسأل عن موضوع واحد أو فترة أقصر."),
+    "length": ("The reply was too long. Ask for a short summary.",
+               "الرد كان طويل. اطلب ملخّص قصير."),
+}
+UNAVAILABLE = ("Private reply unavailable. Ask again in a new message.",
+               "الرد الخاص مش متاح. ابعت سؤالك تاني في رسالة جديدة.")
 BLOCKED = "Message withheld. No text was forwarded to ordinary chat."
+
+
+def private_notice(code):
+    en, ar = NOTICES.get(code, UNAVAILABLE)
+    return f"{en} Nothing went to ordinary Hermes.\n{ar} مفيش حاجة اتبعتت لهيرمس العادي."
 
 
 class RateLimit(Exception):
@@ -205,14 +222,15 @@ class Proxy:
         elif self.serving:
             self.task = asyncio.create_task(self.chat(update))
         else:
-            self.task = asyncio.create_task(self.prompt(UNAVAILABLE, True))
+            self.task = asyncio.create_task(self.prompt(private_notice("access"), True))
         return False
 
     async def chat(self, update):
         reason = await self.brain.admit(update)
         if reason:
             self.serving.continuation = None
-            await self.prompt(UNAVAILABLE, True)
+            code = str(reason) if isinstance(reason, PrivateFailure) else None
+            await self.prompt(private_notice(code), True)
 
     async def route(self, update):
         notice = self.notice

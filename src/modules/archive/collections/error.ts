@@ -7,3 +7,9 @@ export class ArchiveToolError extends Error {
     this.name = 'ArchiveToolError'
   }
 }
+
+export class ConversationError extends Error {
+  constructor(readonly reason: 'access' | 'restart' | 'limit' | 'timeout' | 'length') {
+    super(reason)
+  }
+}

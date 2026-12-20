@@ -10,6 +10,7 @@ import {
 } from '../../model/conversation'
 import { trustedReader, ownerRequest, denied, reply } from '../owner-request'
 import { setTrust, status, type Principal } from '../access/trust'
+import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
 import { Conversations } from './dialogue'
 import type { Admission, Broker } from './broker'
@@ -78,7 +79,8 @@ function telegramRoute(
           { environment: 'telegram', turn },
         ),
       )
-    } catch {
+    } catch (error) {
+      if (error instanceof ConversationError) return reply({ error: error.reason }, 409)
       return closed()
     }
   }
@@ -117,7 +119,7 @@ function service(owner: number, broker?: Broker, pin?: string) {
     admission: Admission,
     turn?: { question: string; continuation?: string },
   ) {
-    if (!broker) return refuse()
+    if (!broker) throw new ConversationError('access')
     const live = await inspect(admission)
     const identity = digest(live)
     const input = turn ?? { question: live.question ?? refuse(), continuation: live.continuation }

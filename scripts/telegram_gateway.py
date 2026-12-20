@@ -11,7 +11,7 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, FormData, web
 
 from archive_worker import CODEX, subscription
 from telegram_brain import Brain, Partner, STOP, require
-from private_dialogue import Dialogue
+from private_dialogue import Dialogue, TELEGRAM
 from telegram_proxy import Proxy, RateLimit
 
 
@@ -149,6 +149,8 @@ async def gateway(enabled):
                    "Accept": "application/json, text/event-stream"}
         async with http.post("https://" + cfg["host"] + "/api/" + path, json=body,
                              headers=headers, allow_redirects=False) as r:
+            if path == TELEGRAM and r.status == 409:
+                return dict(error=(await r.json())["error"])
             require(r.status == 200)
             return await r.json()
 
