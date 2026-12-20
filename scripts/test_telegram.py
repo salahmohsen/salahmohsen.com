@@ -13,7 +13,7 @@ from telegram import Bot
 from telegram.error import RetryAfter
 
 from telegram_brain import Brain, Partner, STOP
-from telegram_gateway import completed, telegram_result
+from telegram_gateway import client, completed, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy
 
 OWNER = "747474"
@@ -280,16 +280,79 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.brain.active)
         self.assertNotIn("private result", self.sent)
 
-    async def test_provider(self):
-        async def stream(**changes):
-            response = dict(status="completed", model="gpt-6.3-astra", output=[], service_tier="default")
-            response.update(changes)
-            yield b"data: " + json.dumps(dict(type="response.completed", response=response)).encode()
-        await completed(stream())
+
+class Provider(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        async def respond(request):
+            return web.Response(status=self.status, body=self.body)
+
+        async def headers(request, response):
+            if self.media is None:
+                del response.headers["Content-Type"]
+            else:
+                response.headers["Content-Type"] = self.media
+
+        app = web.Application()
+        app.router.add_post("/responses", respond)
+        app.on_response_prepare.append(headers)
+        self.server = await self.enterAsyncContext(TestServer(app))
+        self.http = await self.enterAsyncContext(client())
+
+    async def read(self, body, media="application/octet-stream", status=200):
+        self.body, self.media, self.status = body, media, status
+        async with self.http.post(self.server.make_url("/responses")) as response:
+            return await completed(response)
+
+    def stream(self, **changes):
+        message = dict(type="message", role="assistant", status="completed",
+                       content=[dict(type="output_text", text="OK")])
+        response = dict(status="completed", model="gpt-6.3-astra", output=[message],
+                        service_tier="default", store=False, reasoning={"effort": "high"})
+        response.update(changes)
+        data = json.dumps(dict(type="response.completed", response=response)).encode()
+        return b"event: response.completed\ndata: " + data + b"\n\n"
+
+    async def test_verified_stream(self):
+        for media in ("text/event-stream; charset=utf-8", "application/octet-stream", None):
+            with self.subTest(media=media):
+                result = await self.read(b'data: {"type":"response.created"}\n\n' + self.stream(), media)
+                self.assertEqual(result["output"][0]["content"][0]["text"], "OK")
+        call = dict(type="function_call", name="invited_scope", call_id="call_1", arguments="{}")
+        result = await self.read(self.stream(output=[call]).replace(b"\n", b"\r\n"))
+        self.assertEqual(result["output"], [call])
+
+    async def test_invalid_response(self):
         for change in [dict(service_tier="priority"), dict(store=True), dict(status="incomplete"),
-                       dict(output=[dict(type="web_search_call")])]:
-            with self.assertRaises(ValueError):
-                await completed(stream(**change))
+                       dict(output=[dict(type="web_search_call")]), dict(model="other"),
+                       dict(output=[dict(type="message", status="incomplete")]),
+                       dict(reasoning={"effort": "low"}), dict(error={"code": "failed"}), dict(output=[])]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                await self.read(self.stream(**change))
+
+    async def test_transport(self):
+        end = self.stream()
+        for media in ("application/json", "text/html", "invalid"):
+            with self.subTest(media=media), self.assertRaises(ValueError):
+                await self.read(end, media)
+        with self.assertRaises(ValueError):
+            await self.read(end, status=403)
+        for kind in ("error", "response.failed", "response.incomplete"):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                await self.read(b"data: " + json.dumps(dict(type=kind)).encode() + b"\n\n" + end)
+        for body in (b"", b'{"error":"failed"}', b"\x00\xff\n" + end, b"data: {\n\n" + end,
+                     b'data: {"type":"response.created"}\n\n', end[:-1],
+                     b"event: error\n" + end.split(b"\n", 1)[1],
+                     b'data: {"error":"failed"}\n\n' + end):
+            with self.subTest(prefix=body[:24]), self.assertRaises(ValueError):
+                await self.read(body)
+
+    async def test_limits(self):
+        self.assertEqual(self.http.timeout.total, 120)
+        end = self.stream()
+        padding = b":" + b" " * (1024 * 1024 - len(end) - 3) + b"\n\n"
+        await self.read(padding + end)
+        with self.assertRaises(ValueError):
+            await self.read(b":" + padding + end)
 
 
 class Site(unittest.IsolatedAsyncioTestCase):
