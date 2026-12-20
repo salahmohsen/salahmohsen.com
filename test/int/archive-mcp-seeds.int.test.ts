@@ -1,5 +1,5 @@
 import { sql } from '@payloadcms/db-postgres'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { archiveMcp } from '../archive-mcp.test-utils'
 
@@ -95,6 +95,8 @@ const tension = async (firstDate: string, secondDate: string) => {
 }
 
 describe('score_creative_seeds', () => {
+  beforeEach(archive.isolateSeedScoring)
+
   it('files a tension seed with the exact score, links and placeholder question', async () => {
     const { self, book, source, connection } = await tension('2020-01-01', '2020-12-31')
 

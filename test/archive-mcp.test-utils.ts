@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { getPayload, handleEndpoints, type Payload, type SanitizedConfig } from 'payload'
-import { afterAll, beforeAll } from 'vitest'
+import { afterAll, beforeAll, onTestFinished } from 'vitest'
 
 import config from '@/payload.config'
 import type { Entry } from '@/payload-types'
@@ -37,7 +37,6 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
     sanitized: undefined as unknown as SanitizedConfig,
     agentId: 0,
     agentKey: randomUUID(),
-    seedIds: [] as number[],
   }
 
   const reader = (body: unknown, headers: Record<string, string> = {}) =>
@@ -64,7 +63,6 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
     content: Array<{ text: string }>
   }) => {
     const data = (result.structuredContent ?? {}) as Out
-    harness.seedIds.push(...((data as { createdSeedIds?: number[] }).createdSeedIds ?? []))
     const outcome: ToolResult<Out> = {
       isError: result.isError === true,
       text: result.content[0]?.text ?? '',
@@ -176,7 +174,6 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
         await payload.delete({ collection, id, overrideAccess: true, trash: true })
       }
     }
-    await remove('creative-seeds', { id: { in: [0, ...harness.seedIds] } })
     for (const collection of cleanupOrder) {
       await remove(collection, { [titleKey[collection]]: { contains: tag } })
     }
@@ -184,6 +181,12 @@ export const archiveMcp = (options: { scopedReader?: boolean } = {}) => {
   })
 
   return Object.assign(harness, {
+    async isolateSeedScoring() {
+      // WARNING: Archive-wide scoring can link another fixture's seeds to the agent deleted at teardown.
+      const connection = await harness.payload.db.pool.connect()
+      onTestFinished(() => connection.release(true))
+      await connection.query("SELECT pg_advisory_lock(hashtext('test.score_creative_seeds'))")
+    },
     rewrite: (id: number, text: string) =>
       harness.payload.update({
         collection: 'entries',
