@@ -45,7 +45,7 @@ async def completed(response):
         if line.startswith(":"):
             continue
         if line.startswith("event:"):
-            require(name is None and event is None)
+            require(name is None)
             name = line[6:].removeprefix(" ")
         elif line.startswith("data: "):
             require(event is None)

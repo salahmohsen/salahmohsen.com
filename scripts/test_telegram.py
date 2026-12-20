@@ -321,6 +321,16 @@ class Provider(unittest.IsolatedAsyncioTestCase):
         result = await self.read(self.stream(output=[call]).replace(b"\n", b"\r\n"))
         self.assertEqual(result["output"], [call])
 
+    async def test_data_before_event(self):
+        name, data = self.stream().splitlines()[:2]
+        frame = data + b"\n" + name + b"\n\n"
+        self.assertEqual(await self.read(frame), await self.read(self.stream()))
+        for invalid in (frame[:-1], data + b"\nevent: response.failed\n\n",
+                        data + b"\n" + name + b"\n" + name + b"\n\n",
+                        name + b"\n\n" + data + b"\n\n"):
+            with self.assertRaises(ValueError):
+                await self.read(invalid)
+
     async def test_invalid_response(self):
         for change in [dict(service_tier="priority"), dict(store=True), dict(status="incomplete"),
                        dict(output=[dict(type="web_search_call")]), dict(model="other"),
