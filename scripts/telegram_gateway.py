@@ -15,26 +15,51 @@ from telegram_proxy import Proxy, RateLimit
 
 
 def checked(response):
-    require(response["status"] == "completed" and response["model"] == "gpt-6.3-astra"
+    require(isinstance(response, dict) and response.get("status") == "completed"
+            and response.get("model") == "gpt-6.3-astra"
             and response.get("service_tier") in (None, "default", "standard")
-            and response.get("store") is not True and response.get("error") is None
+            and response.get("store", False) is False and response.get("error") is None
+            and isinstance(response.get("reasoning", {}), dict)
             and response.get("reasoning", {}).get("effort", "high") == "high")
-    require(all(item["type"] in ("message", "function_call", "reasoning")
-                for item in response["output"]))
+    output = response.get("output")
+    require(isinstance(output, list))
+    for item in output:
+        require(isinstance(item, dict) and item.get("type") in ("message", "function_call", "reasoning"))
+        if item["type"] != "reasoning":
+            require(item.get("status", "completed") == "completed")
+    require(any(item["type"] in ("message", "function_call") for item in output))
     return response
 
 
-async def completed(lines):
+async def completed(response):
+    media = response.headers.getall("Content-Type", [])
+    require(response.status == 200 and len(media) <= 1)
+    if media:
+        require(media[0].partition(";")[0].strip().lower() in ("text/event-stream", "application/octet-stream"))
     total = 0
-    async for line in lines:
-        total += len(line)
-        require(total <= 1024 * 1024)
-        if not line.startswith(b"data: "):
+    name = event = None
+    async for raw in response.content:
+        total += len(raw)
+        require(total <= 1024 * 1024 and raw.endswith(b"\n"))
+        line = raw[:-1].removesuffix(b"\r").decode("utf-8")
+        if line.startswith(":"):
             continue
-        event = json.loads(line[6:])
-        require(event["type"] not in ("error", "response.failed", "response.incomplete"))
-        if event["type"] == "response.completed":
-            return checked(event["response"])
+        if line.startswith("event:"):
+            require(name is None)
+            name = line[6:].removeprefix(" ")
+        elif line.startswith("data: "):
+            require(event is None)
+            event = json.loads(line[6:])
+            require(isinstance(event, dict) and isinstance(event.get("type"), str)
+                    and event["type"].startswith("response.") and event.get("error") is None
+                    and event["type"] not in ("response.failed", "response.incomplete"))
+        else:
+            require(not line)
+            if name is not None:
+                require(event is not None and name == event["type"])
+            if event is not None and event["type"] == "response.completed":
+                return checked(event.get("response"))
+            name = event = None
     raise ValueError("Incomplete")
 
 
@@ -53,8 +78,7 @@ async def infer(http, body):
     headers = await asyncio.get_running_loop().run_in_executor(None, subscription_headers)
     async with http.post(CODEX + "/responses", headers=headers, json=body,
                          allow_redirects=False) as response:
-        require(response.status == 200 and response.content_type == "text/event-stream")
-        result = await completed(response.content)
+        result = await completed(response)
         allowed = {tool["name"] for tool in body["tools"]}
         require(all(tool.get("type") == "function" and tool.get("name") in allowed
                     for tool in result.get("tools", [])))
