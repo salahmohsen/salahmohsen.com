@@ -20,6 +20,8 @@ export const providerRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('begin') }),
   z.strictObject({ action: z.literal('poll') }),
   z.strictObject({ action: z.literal('status') }),
+  z.strictObject({ action: z.literal('disconnect') }),
+  z.strictObject({ action: z.literal('books'), enabled: z.boolean().optional() }),
   z.strictObject({
     action: z.literal('sync'),
     approval: z

@@ -1,5 +1,7 @@
 # Private Telegram Brain
 
+This is the default one-turn protocol. After [private routing](trusted-conversations.md) has been activated, follow its recovery and rollback instructions. In that mode a resume keeps the chat private.
+
 Send one new text message in the owner's private bot DM. End it with a space and `/end`. Keep the entire message within 3,000 characters.
 
 - `/brain What is a useful counterexample to this idea? /end` uses the partner prompt and skill without access to originals.

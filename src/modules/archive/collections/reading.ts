@@ -3,8 +3,8 @@ import type { PayloadRequest, Endpoint } from 'payload'
 import { imagesFor, uploadIds } from './entry-images'
 import { readingPath, readRequest, type Original, type Comparison } from '../model/reading'
 import { ownerRequest, reply } from './owner-request'
-import { fullyInScope, inScope } from './mcp/claim-candidates'
-import { readRows, isoUtc } from './mcp/db'
+import { fullyInScope, inScope } from './knowledge/claim-candidates'
+import { readRows, isoUtc } from './db'
 
 const eligible = (id: number) => sql`WITH live AS (
  SELECT m.id,m.claim_id,m.entry_id AS entry,m.verbatim_excerpt AS quote,

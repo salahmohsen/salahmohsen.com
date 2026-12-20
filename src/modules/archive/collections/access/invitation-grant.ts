@@ -1,7 +1,7 @@
 import { ENV } from 'varlock/env'
 import { z } from 'zod'
 import { category, destination, mode, type request } from '../../model/invitation'
-import { digest } from './engine'
+import { digest } from '../knowledge/engine'
 import { manifest, unavailable } from './originals'
 
 const id = z.int().positive()

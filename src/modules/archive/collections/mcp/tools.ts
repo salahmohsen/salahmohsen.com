@@ -5,7 +5,7 @@ import { invitedKnowledge } from './invited-knowledge'
 import { proposeSeedQuestions } from './propose-seed-questions'
 import { retrieveClaimCandidates } from './retrieve-claim-candidates'
 import { scoreCreativeSeeds } from './score-creative-seeds'
-import { voyageEmbedder, type VoyageConfig } from './voyage'
+import { voyageEmbedder, type VoyageConfig } from '../providers/voyage'
 
 /** Archive reads and synthesis tools, embedding with Voyage through `voyage`. Keys are the MCP tool names. */
 export const archiveSynthesisTools = (voyage: VoyageConfig) => {

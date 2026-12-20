@@ -8,6 +8,8 @@ import {
   House,
   Layers,
   LibraryBig,
+  MessagesSquare,
+  Settings2,
   MessageCircleQuestion,
   Search,
 } from 'lucide-react'
@@ -25,6 +27,8 @@ export type View =
   | 'review'
   | 'inquiries'
   | 'projects'
+  | 'conversation'
+  | 'integrations'
   | 'discoveries'
 type Nav = { view: View; go: (view: View) => void }
 const timeZone = 'Africa/Cairo'
@@ -65,11 +69,13 @@ function Greeting() {
 export function Heading({ view, go }: Nav) {
   const { t } = useCopy()
   const items = [
+    ['conversation', MessagesSquare, t('Conversation', 'محادثة')],
     ['discoveries', Compass, t('Discoveries', 'احتمالات')],
     ['inquiries', MessageCircleQuestion, t('Inquiries', 'الأسئلة')],
     ['projects', FolderKanban, t('Projects', 'المشروعات')],
     ['review', Layers, t('Review', 'المراجعة')],
     ['browse', Search, t('Browse archive', 'تصفّح الأرشيف')],
+    ['integrations', Settings2, t('Integrations', 'الربط')],
   ] as const
   return (
     <header className="desk-bar">

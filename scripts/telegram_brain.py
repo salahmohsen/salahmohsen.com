@@ -89,7 +89,8 @@ class Admission:
 
 
 class Brain(TelegramAdapter):
-    def __init__(self, owner, partner, deliver):
+    def __init__(self, owner, partner, deliver, dialogue=None):
+        self.dialogue = dialogue
         super().__init__(PlatformConfig(enabled=True, extra={"allow_from": [owner]}))
         self.set_owner_profile(PROFILE)
         self.owner, self.partner, self.deliver = owner, partner, deliver
@@ -100,8 +101,9 @@ class Brain(TelegramAdapter):
         if not owner_message(msg, self.owner):
             return
         text = msg.get("text", "")
-        if not fresh(raw) or len(text) > 3000 or not (
-                text.startswith("/brain ") and text.endswith(" /end")):
+        natural = self.dialogue and not text.startswith("/")
+        if not fresh(raw) or not text.strip() or len(text) > 3000 or not (
+                natural or text.startswith("/brain ") and text.endswith(" /end")):
             return HELP
         try:
             self.update = Update.de_json(raw, None)
@@ -122,6 +124,15 @@ class Brain(TelegramAdapter):
                                   cron_session="", async_delivery=False, turn_event=event)
         try:
             turn.verify()
+            if self.dialogue and not turn.text.startswith("/"):
+                try:
+                    result = await self.dialogue.ask(turn)
+                    turn.verify()
+                    require(result and len(result.encode("utf-16-le")) <= 8000)
+                    return await self.deliver(result)
+                except BaseException:
+                    self.dialogue.continuation = None
+                    raise
             text = turn.text.removesuffix(" /end")
             match = re.fullmatch(r"/brain read ([1-9][0-9]*(?:,[1-9][0-9]*)*)\s+(.+)",
                                  text, re.S)

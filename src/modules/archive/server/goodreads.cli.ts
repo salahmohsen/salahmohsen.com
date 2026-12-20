@@ -3,7 +3,7 @@ import { createPayloadRequest, getPayload } from 'payload'
 import { text } from 'node:stream/consumers'
 import { ENV } from 'varlock/env'
 
-import { inTransaction } from '../collections/mcp/db'
+import { inTransaction } from '../collections/db'
 import { reconcile } from '../collections/providers/reconcile'
 import { goodreadsPlan } from './goodreads'
 

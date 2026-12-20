@@ -3,7 +3,7 @@ import { sql } from '@payloadcms/db-postgres'
 import type { Entry, LifeEvent } from '@/payload-types'
 import { inSequence } from '@/shared/lib/in-sequence'
 
-import { txRows } from '../collections/mcp/db'
+import { txRows } from '../collections/db'
 import { linksTo, relationId } from '../model/entry-links'
 import {
   ImportInputError,

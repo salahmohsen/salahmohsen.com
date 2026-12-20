@@ -1,13 +1,12 @@
 import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
-import { txRows } from './db'
-import { permit } from './permits'
+import { txRows } from '../db'
+import { permit } from '../access/permits'
 import { interpretation, reference, type Discovery } from '../../model/discovery'
 import { exactPassage, quoted } from '../../model/extraction-plan'
 import { digest } from './engine'
-import { manifest, unavailable, type Original } from './originals'
-import type { Invitation } from './invitation'
+import { manifest, unavailable, type Original } from '../access/originals'
 
 export const offer = interpretation.extend({
   evidence: z
@@ -81,7 +80,10 @@ const verify = (
 
 export const prepareProposal = (
   input: z.infer<typeof offer>,
-  grant: Pick<Invitation, 'dependencies' | 'windows'>,
+  grant: {
+    dependencies: z.infer<typeof manifest>
+    windows: { entryId: number; start: number; end: number }[]
+  },
   rows: Map<number, Original>,
 ) => {
   const { evidence: spans, ...reading } = input

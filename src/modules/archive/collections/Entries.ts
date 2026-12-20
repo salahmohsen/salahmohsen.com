@@ -21,7 +21,7 @@ import {
 } from '@/core/server/access'
 import { ENTRY_BODY_CLASS } from '@/shared/config/adminClasses'
 
-import { markLostGrounds } from './mcp/claim-candidates'
+import { markLostGrounds } from './knowledge/claim-candidates'
 import { entryKinds, languages } from '../model/archive-options'
 import { hasEntryTextContent } from '../model/entry-text'
 import { correspondenceField, guardMessageRestore, isCorrespondence } from './entry-correspondence'

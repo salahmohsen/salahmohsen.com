@@ -13,6 +13,11 @@ from telegram_brain import STOP, fresh, owner_message, require
 
 RESUME = ("Ordinary chat is paused. To return to Hermes, use Reply → /brain resume "
           "on this notice. Resend any ordinary message after confirmation.")
+PRIVATE_READY = -1
+PRIVATE = ("Private chat paused. Reply to this notice with /brain resume to continue privately. "
+           "تم إيقاف المحادثة الخاصة. رد على الرسالة دي بـ /brain resume عشان تكمّل هنا.")
+UNAVAILABLE = ("Private answer unavailable. Check Integrations. Nothing went to ordinary Hermes. "
+               "الرد الخاص مش متاح. راجع إعدادات الربط. مفيش حاجة اتبعتت لهيرمس.")
 BLOCKED = "Message withheld. No text was forwarded to ordinary chat."
 
 
@@ -80,6 +85,18 @@ class Proxy:
         self.bot = self.local.split(":")[0]
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO routing VALUES (?,NULL,0)", (self.owner,))
+            self.db.execute("CREATE TABLE IF NOT EXISTS private_route(owner TEXT PRIMARY KEY, bot TEXT)")
+            if config.get("private_default") is True:
+                self.db.execute("INSERT OR IGNORE INTO private_route VALUES (?,?)", (self.owner, self.bot))
+            binding = self.db.execute("SELECT owner,bot FROM private_route").fetchall()
+            require(not binding or binding == [(self.owner, self.bot)])
+            self.private_default = bool(binding)
+            if self.private_default:
+                self.db.execute("UPDATE routing SET notice=coalesce(notice,?) WHERE owner=?",
+                                (PRIVATE_READY, self.owner))
+                self.db.execute("""CREATE TRIGGER IF NOT EXISTS keep_private BEFORE UPDATE OF notice ON routing
+                    WHEN NEW.notice IS NULL BEGIN SELECT RAISE(ABORT, 'Private routing'); END""")
+        self.serving = config.get("private_default") is True and brain and brain.dialogue
         self.api, self.brain = api, brain
         self.lock = asyncio.Lock()
         self.offset = self.offered = 0
@@ -97,7 +114,7 @@ class Proxy:
         return self.db.execute("SELECT notice FROM routing WHERE owner=?", (self.owner,)).fetchone()[0]
 
     def resume(self, update, notice):
-        if not notice or not fresh(update):
+        if notice is None or notice <= 0 or not fresh(update):
             return False
         msg = update["message"].copy()
         reply = msg.pop("reply_to_message", {})
@@ -109,7 +126,7 @@ class Proxy:
                 and str(reply["chat"].get("id")) == self.owner)
 
     async def prompt(self, reason, resumed=False):
-        text = reason if resumed else (reason + "\n" if reason else "") + RESUME
+        text = reason if resumed else (reason + "\n" if reason else "") + (PRIVATE if self.private_default else RESUME)
         try:
             async with asyncio.timeout(10):
                 sent = await self.api("sendMessage", dict(chat_id=self.owner, text=text,
@@ -155,6 +172,48 @@ class Proxy:
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
 
+    async def protected(self, update, msg, mid, notice):
+        text = msg.get("text", "")
+        direct = owner_message(msg, self.owner) and fresh(update) and 0 < len(text) <= 3000
+        resume = self.resume(update, notice)
+        ready = direct and notice == PRIVATE_READY
+        ordinary = re.fullmatch(r"/hermes (.+) /send", text) if ready else None
+        if self.serving and ordinary and ordinary[1].strip() and not reserved({"text": ordinary[1]}):
+            await self.stop()
+            update["message"] = {k: msg[k] for k in ("from", "chat", "date", "message_id")}
+            update["message"]["text"] = ordinary[1]
+            with self.db:
+                self.remember(mid, "in")
+            return True
+        framed = text.startswith("/brain ") and text.endswith(" /end")
+        held = not resume and (not ready or (text.startswith("/") and not framed and not ordinary))
+        with self.db:
+            first = self.db.execute("INSERT OR IGNORE INTO receipts VALUES (?,unixepoch())",
+                                    (update["update_id"],)).rowcount
+            self.remember(mid, "private")
+            if not first:
+                return False
+            self.db.execute("UPDATE routing SET notice=?, boundary=max(boundary,?) WHERE owner=?",
+                            (0 if held else PRIVATE_READY, mid, self.owner))
+        await self.stop()
+        if resume:
+            self.task = asyncio.create_task(self.prompt("Private routing resumed. المحادثة لسه خاصة.", True))
+        elif held:
+            if self.serving:
+                self.serving.continuation = None
+            self.task = asyncio.create_task(self.prompt(BLOCKED))
+        elif self.serving:
+            self.task = asyncio.create_task(self.chat(update))
+        else:
+            self.task = asyncio.create_task(self.prompt(UNAVAILABLE, True))
+        return False
+
+    async def chat(self, update):
+        reason = await self.brain.admit(update)
+        if reason:
+            self.serving.continuation = None
+            await self.prompt(UNAVAILABLE, True)
+
     async def route(self, update):
         notice = self.notice
         if "callback_query" in update:
@@ -176,6 +235,10 @@ class Proxy:
         if prior in ("private", "split"):
             return False
         boundary = self.db.execute("SELECT boundary FROM routing WHERE owner=?", (self.owner,)).fetchone()[0]
+        if self.private_default:
+            if mid <= boundary or "message" not in update:
+                return False
+            return await self.protected(update, msg, mid, notice)
         if mid <= boundary and "message" in update:
             return prior == "in" and not reserved(msg)
         if reserved(msg) or notice is not None:

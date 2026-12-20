@@ -82,6 +82,7 @@ export const authorization = (
     return pair.access_token
   }
   return {
+    disconnect: () => payload.kv.delete(slot),
     async status() {
       const session = await store.load()
       return session.state === 'pending' && Date.now() >= session.expiresAt

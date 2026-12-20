@@ -7,8 +7,8 @@ import {
   type DiscoveryInput,
 } from '../../model/discovery'
 import { ownerRequest, reply } from '../owner-request'
-import { isoUtc, txRows } from './db'
-import { evidence, proposal, type Proposal } from './discovery-evidence'
+import { isoUtc, txRows } from '../db'
+import { evidence, proposal, type Proposal } from '../knowledge/discovery-evidence'
 import { closeInvitations } from './invitation'
 import { current, originals, serialized, unavailable, type Original } from './originals'
 import { permit, permitted, revoke } from './permits'

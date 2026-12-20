@@ -11,6 +11,7 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, FormData, web
 
 from archive_worker import CODEX, subscription
 from telegram_brain import Brain, Partner, STOP, require
+from private_dialogue import Dialogue
 from telegram_proxy import Proxy, RateLimit
 
 
@@ -158,12 +159,14 @@ async def gateway(enabled):
         await api("sendMessage", dict(chat_id=owner, text=text, protect_content=True,
                                       link_preview_options={"is_disabled": True}))
 
-    brain = Brain(owner, Partner(cfg, site, model), deliver) if enabled else None
+    dialogue = Dialogue(cfg, site, model) if enabled and cfg.get("brain_socket") else None
+    private = dialogue if cfg.get("private_default") is True else None
+    brain = Brain(owner, Partner(cfg, site, model), deliver, private) if enabled else None
     proxy = Proxy(home / ".brain.sqlite", cfg, api, brain)
 
     async def start(app):
         if proxy.notice == 0:
-            await proxy.prompt(STOP)
+            await proxy.prompt("" if proxy.private_default else STOP)
 
     async def shutdown(app):
         await proxy.stop()
@@ -173,6 +176,8 @@ async def gateway(enabled):
     app = web.Application(client_max_size=52 * 1024 * 1024)
     app.router.add_post("/bot{token}/{method}", proxy.handle)
     app.router.add_get("/file/bot{token}/{method:.+}", proxy.handle, allow_head=False)
+    if dialogue:
+        app.cleanup_ctx.append(dialogue.serve)
     app.on_startup.append(start)
     app.on_cleanup.append(shutdown)
     return app

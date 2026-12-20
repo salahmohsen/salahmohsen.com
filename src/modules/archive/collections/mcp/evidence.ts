@@ -1,9 +1,10 @@
 import { sql } from '@payloadcms/db-postgres'
 import { z } from 'zod'
 
-import { fullyInScope, inScope } from './claim-candidates'
-import { isoUtc, readRows } from './db'
-import { archiveTool, ArchiveToolError } from './tool-response'
+import { fullyInScope, inScope } from '../knowledge/claim-candidates'
+import { isoUtc, readRows } from '../db'
+import { archiveTool } from './tool-response'
+import { ArchiveToolError } from '../error'
 
 const id = z.number().int().positive()
 export const entryIds = z.array(id).min(1).max(100)

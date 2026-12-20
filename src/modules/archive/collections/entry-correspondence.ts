@@ -6,7 +6,7 @@ import type { Entry } from '@/payload-types'
 
 import { correspondenceChannels, messageDirections } from '../model/archive-options'
 import { bidi, requiredTrimmed } from './fields'
-import { txRows } from './mcp/db'
+import { txRows } from './db'
 
 const messageIds = (entry: Partial<Entry>) =>
   (entry.correspondence?.messages ?? [])
