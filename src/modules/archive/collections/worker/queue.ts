@@ -191,6 +191,12 @@ const reserve = (req: PayloadRequest, ticket: string) =>
 
 type Embeddings = { texts: string[]; vectors: number[][] }
 
+// WARNING: Start fetch under the consent lock. Only await its result after commit.
+const dispatch = (texts: string[]) => {
+  const response = voyageEmbedder({ apiKey: ENV.VOYAGE_API_KEY }, 1)(texts, 'document')
+  return { texts, vectors: response.catch(() => null) }
+}
+
 const chargedAttempt = (state: State, focus: number, fingerprint: string) => {
   const key = digest([focus, fingerprint])
   const tries = state.attempts[key] ?? 0
@@ -208,9 +214,10 @@ const finishLocked = (req: PayloadRequest, lease: Lease, output: unknown, batch?
     const reading = await prepare(req, reserved, output)
     const key = chargedAttempt(state, lease.focus, reading.focus.fingerprint)
     checkTime(reserved, state.day)
-    if (!batch && reading.texts.length) return { texts: reading.texts, day: state.day }
-    if (batch && !isDeepStrictEqual(batch.texts, reading.texts)) return unavailable()
-    const fingerprint = await commit(req, reading, batch?.vectors ?? [], score)
+    if (!batch && reading.texts.length) return dispatch(reading.texts)
+    const { texts, vectors } = batch ?? { texts: [], vectors: [] }
+    if (!isDeepStrictEqual(texts, reading.texts)) return unavailable()
+    const fingerprint = await commit(req, reading, vectors, score)
     checkTime(reserved, state.day)
     state.done[lease.focus] = [...(state.done[lease.focus] ?? []), fingerprint]
     delete state.attempts[key]
@@ -224,11 +231,7 @@ export const finish = async (req: PayloadRequest, ticket: string, output: unknow
   try {
     const request = await finishLocked(req, lease, output)
     if (request) {
-      checkTime(lease, request.day)
-      const vectors = await voyageEmbedder({ apiKey: ENV.VOYAGE_API_KEY }, 1)(
-        request.texts,
-        'document',
-      )
+      const vectors = (await request.vectors) ?? unavailable()
       await finishLocked(req, lease, output, { texts: request.texts, vectors })
     }
     return { ok: true }

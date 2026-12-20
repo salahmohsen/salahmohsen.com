@@ -284,6 +284,7 @@ async function duringEmbedding(ticket: string, output: object, interrupt: () => 
   try {
     await Promise.race([started, saving])
     expect(voyage.requests).toHaveLength(1)
+    expect(await (await control('status')).json()).toMatchObject({ active: true, used: 1 })
     const { rows } = await archive.payload.db.drizzle.execute(sql`
       SELECT pg_try_advisory_xact_lock(hashtext('archive.discoveries')) AS available,
         EXISTS(SELECT 1 FROM payload_kv WHERE key=${slot} FOR UPDATE SKIP LOCKED) AS unlocked,
@@ -310,6 +311,90 @@ const progress = async (id: number) =>
       (SELECT count(*) FROM creative_seeds) AS seeds
     FROM payload_kv WHERE key=${slot}`)
   ).rows[0]
+
+const holdReservationAck = () =>
+  new Promise<() => void>((held) => {
+    archive.payload.db.pool.once('acquire', ({ connection }) => {
+      function inserted({ text }: { text: string }) {
+        if (!text.startsWith('INSERT ')) return
+        connection.off('commandComplete', inserted)
+        connection.once('readyForQuery', () => {
+          connection.stream.pause()
+          held(() => connection.stream.resume())
+        })
+      }
+      connection.on('commandComplete', inserted)
+    })
+  })
+
+it.each([false, true])(
+  'sends nothing when pause wins after ticket rotation (resume %s)',
+  async (resume) => {
+    await control('activate', permissions)
+    const text = 'A door closes.'
+    const { id } = await archive.entry(text)
+    const { ticket } = await next()
+    const before = await progress(id)
+    const waiting = holdReservationAck()
+    const output = claim(text, 'Departure ')
+    const saving = finish(ticket, output)
+    const release = await waiting
+    try {
+      expect((await control('pause')).status).toBe(200)
+      if (resume) expect((await control('resume', permissions)).status).toBe(200)
+    } finally {
+      release()
+    }
+    expect((await saving).status).toBe(409)
+    expect(await progress(id)).toEqual(before)
+    expect((await finish(ticket, output)).ok).toBe(false)
+    expect(voyage.requests).toHaveLength(0)
+  },
+)
+
+it('initiates the request before PostgreSQL acknowledges the dispatch transaction', async () => {
+  await control('activate', permissions)
+  const text = 'A curtain rises.'
+  await archive.entry(text)
+  const { ticket } = await next()
+  const waiting = holdReservationAck()
+  const saving = finish(ticket, claim(text, 'Overture '))
+  const release = await waiting
+  const sentAtCommit = new Promise<number>((resolve) => {
+    archive.payload.db.pool.once('acquire', ({ connection }) => {
+      function committed({ text }: { text: string }) {
+        if (text !== 'COMMIT') return
+        connection.off('commandComplete', committed)
+        resolve(voyage.requests.length)
+      }
+      connection.on('commandComplete', committed)
+    })
+  })
+  release()
+  expect((await saving).status).toBe(200)
+  expect(await sentAtCommit).toBe(1)
+  expect(voyage.requests).toHaveLength(1)
+})
+
+it('keeps the ticket spent if the dispatch connection fails after handoff', async () => {
+  await control('activate', permissions)
+  const text = 'A bell rings.'
+  const { id } = await archive.entry(text)
+  const { ticket } = await next()
+  const before = await progress(id)
+  const output = claim(text, 'Signal ')
+  const waiting = holdReservationAck()
+  const saving = finish(ticket, output)
+  const release = await waiting
+  archive.payload.db.pool.once('acquire', (client) => {
+    voyage.hold = () => client.end()
+  })
+  release()
+  expect((await saving).status).toBe(409)
+  expect((await finish(ticket, output)).status).toBe(409)
+  expect(await progress(id)).toEqual(before)
+  expect(voyage.requests).toHaveLength(1)
+})
 
 it('allows writing chat, edits and pause during a held embedding', async () => {
   const chat = dashboard()
