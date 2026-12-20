@@ -97,9 +97,7 @@ function Connections({ empty }: { empty: boolean }) {
   return (
     <>
       {empty && (
-        <p role="status">
-          {t('No verified Telegram chat is connected.', 'مفيش محادثة تيليجرام موثّقة متصلة.')}
-        </p>
+        <p role="status">{t('No chat invitations to show.', 'مفيش دعوات محادثة حاليًا.')}</p>
       )}
       <small>
         {t(

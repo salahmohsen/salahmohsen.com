@@ -88,8 +88,9 @@ function Authorization({ refresh }: { refresh: () => void }) {
   const operation = useOperation()
   const time = (value: number) =>
     new Date(value).toLocaleString(ar ? 'ar-EG' : 'en', { timeZone: 'Africa/Cairo' })
-  const check = (action: 'status' | 'poll') =>
+  const check = (action: 'status' | 'poll' | 'disconnect') =>
     operation.run(async () => {
+      if (action === 'disconnect') refresh()
       const result = await provider<Status>({ action })
       setStatus(result)
       if (result.state !== 'pending') setDevice(undefined)
@@ -110,6 +111,11 @@ function Authorization({ refresh }: { refresh: () => void }) {
         <Button type="button" variant="secondary" onClick={begin}>
           {t('Authorize Trakt', 'اربط Trakt')}
         </Button>
+        {(status?.state === 'authorized' || status?.state === 'pending' || device) && (
+          <Button type="button" variant="secondary" onClick={() => check('disconnect')}>
+            {t('Disconnect locally', 'افصل الربط هنا')}
+          </Button>
+        )}
       </div>
       <small>
         {t(

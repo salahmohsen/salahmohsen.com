@@ -8,6 +8,7 @@ import { post } from './requests'
 import { CaptureForm, type Target } from './capture'
 import { Desk, Feedback, useOperation, useOwnerSession } from './desk'
 import { Library, Activity, useBrowse, BrowseWriting } from './library'
+import { Connections } from './integrations'
 import { Discoveries } from './discoveries'
 import { Review, Paths } from './paths'
 import { Reader } from './reader'
@@ -189,6 +190,8 @@ function Content({
         <Activity key={revision} choose={capture.choose} refresh={capture.refresh} />
       </>
     ),
+    conversation: <Connections view="conversation" go={state.nav.go} refresh={capture.refresh} />,
+    integrations: <Connections view="integrations" go={state.nav.go} refresh={capture.refresh} />,
     discoveries: <Discoveries />,
     review: <Review />,
     projects: <Paths section="projects" />,
@@ -205,7 +208,9 @@ function Workspace() {
       <div hidden={Boolean(book)} className="archive-stack desk-frame">
         <Heading {...nav} />
         <CurrentWriting state={state} reading={reading} point={point} />
-        {nav.view !== 'discoveries' && <Sections {...nav} />}
+        {!['discoveries', 'integrations', 'conversation'].includes(nav.view) && (
+          <Sections {...nav} />
+        )}
         <Feedback {...operation} />
         <div id="desk-content" className="archive-stack">
           <Content state={state} reading={reading} point={point} />

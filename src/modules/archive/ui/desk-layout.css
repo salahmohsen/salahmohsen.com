@@ -42,7 +42,7 @@
   background: var(--nav-fill);
   color: var(--background);
 }
-@container (width < 63rem) {
+@container (width < 76rem) {
   .desk-frame > header.desk-bar {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -54,7 +54,7 @@
     border-inline-start: 0;
   }
 }
-@container (30rem <= width < 47rem) {
+@container (30rem <= width < 59rem) {
   .desk-frame > header nav {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -62,7 +62,7 @@
   .desk-frame > header nav button:nth-child(3n + 1) {
     border-inline-start: 0;
   }
-  .desk-frame > header nav button:last-child:nth-child(5) {
+  .desk-frame > header nav button:last-child:nth-child(3n + 2) {
     grid-column: span 2;
   }
 }

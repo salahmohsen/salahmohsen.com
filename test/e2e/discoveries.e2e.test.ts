@@ -82,6 +82,9 @@ for (const ar of [false, true]) {
         expect(result.structuredContent.passage).toBe(passages[0])
         await close.click()
         await expect(row).toHaveCount(0)
+        await expect(
+          review.getByText(ar ? 'مفيش دعوات محادثة حاليًا.' : 'No chat invitations to show.'),
+        ).toBeVisible()
         await expect(relay.reader.call('invited_scope')).rejects.toThrow()
       } finally {
         await ownerPost(page.request, { action: 'revoke', agentId: agent.id }, 'invitation')

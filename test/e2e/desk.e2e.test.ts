@@ -84,6 +84,43 @@ const dashboard = async (page: Page, ar = false) => {
 
 for (const ar of [false, true]) {
   test(
+    'keeps unconfigured conversations disconnected in ' + (ar ? 'Arabic' : 'English'),
+    async ({ page }) => {
+      const desk = await dashboard(page, ar)
+      const talk = desk.getByRole('button', { name: ar ? 'محادثة' : 'Conversation', exact: true })
+      await talk.focus()
+      await page.keyboard.press('Enter')
+      const settings = desk.getByRole('button', { name: ar ? 'إدارة الصلاحيات' : 'Manage access' })
+      await expect(settings).toBeVisible()
+      await expect(desk.locator('#desk-content textarea')).toHaveCount(0)
+      await settings.press('Enter')
+      const panel = desk.locator('#desk-content')
+      await expect(
+        panel.getByText(ar ? 'مفيش إذن قراءة مستمر.' : 'No ongoing access.'),
+      ).toHaveCount(2)
+      await expect(panel.getByRole('checkbox')).toHaveCount(0)
+      for (const width of [
+        360, 390, 479, 480, 481, 640, 768, 943, 944, 945, 1024, 1215, 1216, 1217, 1280, 1440, 1536,
+        1920,
+      ]) {
+        await page.setViewportSize({ width, height: 900 })
+        expect(await desk.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+      }
+      await page.setViewportSize({ width: ar ? 390 : 1440, height: 900 })
+      await page.locator('html').evaluate((node, dark) => {
+        node.dataset.theme = dark ? 'dark' : 'light'
+        node.dataset.accent = dark ? 'blue' : 'neutral'
+      }, ar)
+      await panel.screenshot({
+        path: 'test-results/integrations-' + (ar ? 'ar-390' : 'en-1440') + '.png',
+      })
+      await panel.getByText('Google Books', { exact: true }).press('Enter')
+      await panel.getByRole('button', { name: ar ? 'حالة الاتصال' : 'Check status' }).press('Enter')
+      await expect(panel.getByText(ar ? 'غير مُعدّ' : 'Not configured')).toBeVisible()
+    },
+  )
+
+  test(
     'fits phone through wide desktop and saves dated writing in ' + (ar ? 'Arabic' : 'English'),
     async ({ page }) => {
       const leaked: string[] = []
