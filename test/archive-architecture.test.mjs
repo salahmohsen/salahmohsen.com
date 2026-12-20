@@ -12,6 +12,11 @@ const fixtures = [
   [reader, "req.payload.find({collection: 'entries'})"],
   [reader, "req['payload'].create({})"],
   ['collections/worker/job', "import '../access/trust'"],
+  ['collections/worker/job', 'const overrideAccess = true; req.payload.find({overrideAccess})'],
+  ['collections/worker/job', 'const { db } = payload'],
+  ['collections/worker/job', 'const { db: database } = req.payload'],
+  ['collections/worker/job', 'const { "db": connection } = payload'],
+  ['collections/Entries', 'payload.find({overrideAccess:true}); payload.find({overrideAccess})'],
   ['collections/mcp/tools', "import '@/modules/archive/collections/access/trust'"],
   [reader, "export * from '@/modules/archive/collections/knowledge/extraction-writes'"],
   [reader, "import('../worker/queue')"],
@@ -39,6 +44,10 @@ test('scoped interface and signed worker dependencies', () =>
   assert.deepEqual(
     violations([
       [reader, "import '../access/read'"],
+      [
+        'collections/worker/job',
+        'const { name: db } = source; req.payload.find({overrideAccess:false})',
+      ],
       [reader, "import type {PayloadRequest} from 'payload'\nreq.payload.auth({headers})"],
       ['collections/worker/reading', "import '@/modules/archive/collections/knowledge/grounded'"],
     ]),

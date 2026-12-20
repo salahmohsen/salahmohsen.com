@@ -132,6 +132,16 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
   ])
   await change('grant')
   infer = async (_, { steps, tools }) => {
+    if (!steps.length) {
+      const search = tools.find((t) => t.name === 'search_originals')
+      expect(search?.parameters.properties).toHaveProperty('offset')
+      return { call: 'page', name: 'search_originals', input: { term: 'orchard', offset: 1 } }
+    }
+    expect(steps[0]?.result).toMatchObject({ matches: [{ entryId: b.id }], nextOffset: null })
+    return { answer: 'Last page' }
+  }
+  expect((await (await ask()).json()).answer).toBe('Last page')
+  infer = async (_, { steps, tools }) => {
     expect(tools.map((t) => t.name)).toEqual([
       'browse_originals',
       'search_originals',
@@ -205,15 +215,91 @@ it.each(['dashboard', 'telegram'] as const)(
     }
     expect((await send()).status).toBe(409)
     connected = true
+    let regrant: Promise<unknown> | undefined
     infer = async () => {
-      await change('disconnect', host)
-      await change('grant', host)
+      regrant = change('disconnect', host).then(() => change('grant', host))
+      await regrant
       return { answer: 'Late' }
     }
     const result = await send()
+    expect(regrant).toBeDefined()
+    await regrant
     expect(result.status).toBe(409)
     expect(await result.text()).not.toContain('Late')
     infer = async () => ({ call: 'invalid', name: 'commit_entry_extraction', input: {} })
     expect((await send()).status).toBe(409)
+  },
+)
+
+const waiting = sql`SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+
+it('bounds a blocked source read and never sends the question to the model', async () => {
+  await change('grant')
+  const { id } = await archive.entry('Locked')
+  let calls = 0
+  infer = async () => {
+    calls++
+    return { answer: 'Unexpected' }
+  }
+  await archive.payload.db.drizzle.transaction(async (gate) => {
+    await gate.execute(sql`SELECT id FROM entries WHERE id=${id} FOR UPDATE`)
+    const response = ask()
+    await expect.poll(async () => (await gate.execute(waiting)).rows.length).toBeGreaterThan(0)
+    expect((await response).status).toBe(409)
+    expect((await gate.execute(waiting)).rows).toHaveLength(0)
+  })
+  expect(calls).toBe(0)
+  expect((await ask()).status).toBe(200)
+})
+
+it('rechecks session expiry after a source lock before sending anything to the model', async () => {
+  await change('grant')
+  const { id } = await archive.entry('Expires')
+  let calls = 0
+  infer = async () => {
+    calls++
+    return { answer: 'Unexpected' }
+  }
+  let reading: Promise<Response> | undefined
+  await archive.payload.db.drizzle.transaction(async (gate) => {
+    await gate.execute(sql`SELECT id FROM entries WHERE id=${id} FOR UPDATE`)
+    reading = ask()
+    await expect.poll(async () => (await gate.execute(waiting)).rows.length).toBeGreaterThan(0)
+    await gate.execute(sql`UPDATE users_sessions SET expires_at=now() WHERE _parent_id=${owner}`)
+  })
+  expect((await reading)?.status).toBe(409)
+  expect(calls).toBe(0)
+  cookie = await login()
+})
+
+it.each(['answer', 'search'])(
+  'cancels a blocked %s check before the disconnect can acquire its lock',
+  async (step) => {
+    await change('grant')
+    const { id } = await archive.entry('Sealed')
+    infer = async () => ({ answer: 'Prior' })
+    const { continuation } = await (await ask()).json()
+    let disconnect: Promise<unknown> | undefined
+    let calls = 0
+    await archive.payload.db.drizzle.transaction(async (gate) => {
+      infer = async () => {
+        calls++
+        await gate.execute(sql`SELECT id FROM entries WHERE id=${id} FOR UPDATE`)
+        return step === 'answer'
+          ? { answer: 'Late' }
+          : { call: 'search', name: 'search_originals', input: { term: 'Sealed' } }
+      }
+      const reading = ask(continuation)
+      await expect.poll(async () => (await gate.execute(waiting)).rows.length).toBeGreaterThan(0)
+      disconnect = change('disconnect')
+      const response = await reading
+      expect(response.status).toBe(409)
+      expect(await response.text()).not.toMatch(/Late|Sealed/)
+      expect((await gate.execute(waiting)).rows.length).toBeGreaterThan(0)
+    })
+    await disconnect
+    await change('grant')
+    expect((await ask(continuation)).status).toBe(409)
+    expect(calls).toBe(1)
   },
 )

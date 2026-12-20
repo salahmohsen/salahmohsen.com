@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { boundaries } from '../../model/partner-guide'
 import type { Environment } from '../../model/conversation'
 import { trustedRead, type Principal } from '../access/trust'
-import { searchInput, readInput, searchOriginals, rereadOriginal } from '../access/read'
+import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
 const operations = [
@@ -15,8 +15,8 @@ const operations = [
   ],
   [
     'search_originals',
-    'Find literal text. Try variants, translations and opposites. Zero hits cannot rule them out.',
-    searchInput,
+    'Find literal text. A non-null nextOffset means more matches. Repeat the same term with that offset or narrow the term. Try variants, translations and opposites. Zero hits cannot rule them out.',
+    pageInput,
   ],
   [
     'reread_original',
@@ -60,7 +60,7 @@ function execute({ rows }: Reading, call: Exclude<Decision, { answer: string }>)
       return { items, nextOffset: offset + items.length < rows.size ? offset + items.length : null }
     }
     case 'search_originals':
-      return searchOriginals(rows, searchInput.parse(call.input).term)
+      return searchPage(rows, pageInput.parse(call.input))
     case 'reread_original':
       return rereadOriginal(rows, readInput.parse(call.input))
     default:
@@ -89,6 +89,23 @@ function resume(turn: Turn, prior: Context | undefined, version: string) {
     throw new Error('Start again')
   return prior.messages.slice(-6)
 }
+
+function turnBudget(signal: AbortSignal, deadline: number) {
+  const cancelled = new Promise<never>((_, reject) => {
+    signal.onabort = () => reject(signal.reason)
+  })
+  function active() {
+    signal.throwIfAborted()
+    if (Date.now() >= deadline) throw new Error('Expired')
+  }
+  return async <T>(work: () => Promise<T>) => {
+    active()
+    const result = await Promise.race([work(), cancelled])
+    active()
+    return result
+  }
+}
+
 export class Conversations {
   private readonly contexts = new Map<Environment, Context>()
   private readonly pending = new Map<Environment, AbortController>()
@@ -111,26 +128,24 @@ export class Conversations {
     this.clear(host)
     const controller = new AbortController()
     this.pending.set(host, controller)
+    const start = Date.now()
+    const deadline = Math.min(start + 120000, turn.continuation && prior ? prior.expires : Infinity)
     const signal = AbortSignal.any([
       controller.signal,
-      AbortSignal.timeout(120000),
+      AbortSignal.timeout(Math.max(0, deadline - start)),
       ...(req.signal ? [req.signal] : []),
     ])
+    const within = turnBudget(signal, deadline)
+    const principal = { ...actor, verify: () => within(actor.verify) }
+    const read = () => within(() => trustedRead(req, principal, deadline))
     try {
-      const { version, scope } = await trustedRead(req, actor)
-      signal.throwIfAborted()
+      const { version, scope } = await read()
       const messages = resume(turn, prior, version)
       messages.push({ role: 'user', text: turn.question })
       const steps: Step[] = []
       const check = async () => {
-        signal.throwIfAborted()
-        const current = await trustedRead(req, actor)
-        signal.throwIfAborted()
-        if (
-          current.version !== version ||
-          (turn.continuation && prior && prior.expires <= Date.now())
-        )
-          throw new Error('Changed')
+        const current = await read()
+        if (current.version !== version) throw new Error('Changed')
         return current
       }
       for (let i = 0; i < 12; i++) {
@@ -145,7 +160,7 @@ export class Conversations {
         }
         if (Buffer.byteLength(JSON.stringify(input)) > 300000) throw new Error('Context full')
         await check()
-        const result = decision.parse(await infer(input, signal))
+        const result = decision.parse(await within(() => infer(input, signal)))
         const current = await check()
         if ('answer' in result) {
           const continuation = randomUUID()
@@ -165,6 +180,7 @@ export class Conversations {
       }
       throw new Error('Turn limit')
     } finally {
+      signal.onabort = null
       if (this.pending.get(host) === controller) this.pending.delete(host)
     }
   }

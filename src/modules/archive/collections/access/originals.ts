@@ -11,8 +11,13 @@ export const unavailable = (): never => {
   throw new ArchiveToolError('unavailable')
 }
 
-export const serialized = <T>(req: PayloadRequest, work: () => Promise<T>) =>
+export const serialized = <T>(req: PayloadRequest, work: () => Promise<T>, deadline?: number) =>
   inTransaction(req, async () => {
+    if (deadline !== undefined) {
+      const remaining = Math.min(2000, deadline - Date.now())
+      if (remaining <= 0) return unavailable()
+      await txRows(req, sql`SELECT set_config('statement_timeout', ${String(remaining)}, true)`)
+    }
     await txRows(req, sql`SELECT pg_advisory_xact_lock(hashtext('archive.discoveries'))`)
     return work()
   })

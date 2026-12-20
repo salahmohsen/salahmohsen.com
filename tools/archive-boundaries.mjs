@@ -93,6 +93,16 @@ function imports(source, body) {
   })
 }
 
+function accessedMember(node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+    return node.argumentExpression.text
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    const name = node.propertyName ?? node.name
+    if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text
+  }
+}
+
 function readerBypass(node) {
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
     return (
@@ -101,13 +111,11 @@ function readerBypass(node) {
     )
   if (ts.isCallExpression(node) && ['import', 'require'].includes(node.expression.getText()))
     return node.arguments[0]?.getText().slice(1, -1) === 'payload'
-  if (ts.isBindingElement(node)) return (node.propertyName ?? node.name).getText() === 'payload'
-  if (ts.isElementAccessExpression(node))
-    return node.argumentExpression.getText().slice(1, -1) === 'payload'
-  return (
+  if (accessedMember(node) !== 'payload') return false
+  return !(
     ts.isPropertyAccessExpression(node) &&
-    node.name.text === 'payload' &&
-    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === 'auth')
+    ts.isPropertyAccessExpression(node.parent) &&
+    node.parent.name.text === 'auth'
   )
 }
 
@@ -117,17 +125,13 @@ function checkPrivilege(file, body) {
   const inspect = (node) => {
     if (reader && readerBypass(node)) count++
     if (
-      ts.isPropertyAssignment(node) &&
-      node.name.getText().replaceAll(/['"]/gu, '') === 'overrideAccess' &&
-      node.initializer.kind !== ts.SyntaxKind.FalseKeyword
+      (ts.isShorthandPropertyAssignment(node) && node.name.text === 'overrideAccess') ||
+      (ts.isPropertyAssignment(node) &&
+        node.name.getText().replaceAll(/['"]/gu, '') === 'overrideAccess' &&
+        node.initializer.kind !== ts.SyntaxKind.FalseKeyword)
     )
       count++
-    if (
-      ((ts.isPropertyAccessExpression(node) && node.name.text === 'db') ||
-        (ts.isElementAccessExpression(node) &&
-          node.argumentExpression.getText().slice(1, -1) === 'db')) &&
-      !['collections/db', 'server/goodreads.cli'].includes(file)
-    )
+    if (accessedMember(node) === 'db' && !['collections/db', 'server/goodreads.cli'].includes(file))
       count++
     ts.forEachChild(node, inspect)
   }

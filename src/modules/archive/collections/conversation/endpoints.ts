@@ -149,6 +149,7 @@ function service(owner: number, broker?: Broker, pin?: string) {
     if (input.action === 'ask') return answer(req, actor, { environment: 'dashboard' }, input)
     if (input.action !== 'status') {
       const host = input.environment
+      chats.clear(host)
       const choice =
         input.action === 'grant'
           ? { scope: input.scope, destination: (await inspect({ environment: host })).binding }

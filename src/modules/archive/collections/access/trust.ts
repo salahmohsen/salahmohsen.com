@@ -84,28 +84,32 @@ export const setTrust = (
     )
   })
 
-export function trustedRead(req: PayloadRequest, actor: Principal) {
-  return serialized(req, async () => {
-    const { owner, environment: host, destination, session } = actor
-    const permission = await load(req, owner, host)
-    if (!permission || permission.destination !== destination) return unavailable()
-    const { rows: accounts } = await txRows(
-      req,
-      sql`SELECT id FROM users WHERE id=${owner} FOR SHARE`,
-    )
-    if (!accounts.length) return unavailable()
-    const access = {
-      actor: { owner },
-      workspace: 'personal',
-      environment: host,
-      purpose: 'read',
-      scope: permission.scope,
-      revision: permission.revision,
-    } as const
-    const rows = await scopedOriginals(req, access)
-    await verify(req, actor)
-    if (!permitted(permission.revision)) return unavailable()
-    const version = digest([access, session, Array.from(rows.values(), snapshot)])
-    return { version, rows, scope: permission.scope }
-  })
+export function trustedRead(req: PayloadRequest, actor: Principal, deadline: number) {
+  return serialized(
+    req,
+    async () => {
+      const { owner, environment: host, destination, session } = actor
+      const permission = await load(req, owner, host)
+      if (!permission || permission.destination !== destination) return unavailable()
+      const { rows: accounts } = await txRows(
+        req,
+        sql`SELECT id FROM users WHERE id=${owner} FOR SHARE`,
+      )
+      if (!accounts.length) return unavailable()
+      const access = {
+        actor: { owner },
+        workspace: 'personal',
+        environment: host,
+        purpose: 'read',
+        scope: permission.scope,
+        revision: permission.revision,
+      } as const
+      const rows = await scopedOriginals(req, access)
+      await verify(req, actor)
+      if (!permitted(permission.revision)) return unavailable()
+      const version = digest([access, session, Array.from(rows.values(), snapshot)])
+      return { version, rows, scope: permission.scope }
+    },
+    deadline,
+  )
 }
