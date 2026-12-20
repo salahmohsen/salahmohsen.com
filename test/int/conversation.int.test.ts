@@ -212,6 +212,33 @@ it('distinguishes a later recollection from a dated event before choosing a rere
   expect(pages).toEqual([page, page])
 })
 
+it.each([
+  ['What did the lighthouse note say?', 'Entry #987654, 2020-01-02: “A storm.”'],
+  ['أنا كتبت إيه عن الفنار؟', 'في التدوينة رقم ٩٨٧٦٥٤ يوم ٢ يناير ٢٠٢٠ كتبت «عاصفة».'],
+])('withholds invented and search-only references for %s', async (question, invented) => {
+  const entry = await archive.entry('Lighthouse. الفنار بعيد.')
+  await change('grant')
+  const send = () => post({ action: 'ask', question })
+  infer = async () => ({ answer: invented })
+  const statuses = [(await send()).status]
+  const drafts = [invented, 'Entry #' + entry.id, 'التدوينة رقم ' + entry.id]
+  for (const answer of drafts) {
+    let searched = false
+    infer = async (_, { steps }) => {
+      if (!steps.length) return { call: 's', name: 'search_originals', input: { term: 'الفنار' } }
+      searched = true
+      expect(steps[0]?.result).toMatchObject({
+        matches: expect.arrayContaining([expect.objectContaining({ entryId: entry.id })]),
+      })
+      return { answer }
+    }
+    const response = await send()
+    expect(searched).toBe(true)
+    statuses.push(response.status)
+  }
+  expect(statuses).toEqual([409, 409, 409, 409])
+})
+
 it('keeps the grant across logins and denies session, environment and revision reuse', async () => {
   await change('grant')
   infer = async () => ({ answer: 'Desk' })
