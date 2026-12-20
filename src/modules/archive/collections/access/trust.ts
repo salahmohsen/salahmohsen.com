@@ -91,7 +91,7 @@ export function trustedRead(req: PayloadRequest, actor: Principal, deadline: num
     async () => {
       const { owner, environment: host, destination, session } = actor
       const permission = await load(req, owner, host)
-      if (!permission || permission.destination !== destination)
+      if (!permission || permission.destination !== destination || !permitted(permission.revision))
         throw new ConversationError('access')
       const { rows: accounts } = await txRows(
         req,

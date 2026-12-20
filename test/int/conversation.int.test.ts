@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { handleEndpoints } from 'payload'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { revoke } from '@/modules/archive/collections/access/permits'
 import { conversationEndpoints } from '@/modules/archive/collections/conversation/endpoints'
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
 import { conversationPath, type Environment } from '@/modules/archive/model/conversation'
@@ -180,6 +181,24 @@ it('keeps the grant across logins and denies session, environment and revision r
   expect((await ask(answer.continuation)).status).toBe(409)
   await change('disconnect', 'telegram')
   expect((await ask()).status).toBe(200)
+})
+
+it('reports missing Telegram access without inference when the grant outlives its permit', async () => {
+  await change('grant', 'telegram')
+  const grant = await archive.payload.kv.get<{ revision: string }>(
+    'archive:conversation:' + owner + ':telegram',
+  )
+  await revoke(grant!.revision)
+  let calls = 0
+  infer = async () => {
+    calls++
+    return { answer: 'Unexpected' }
+  }
+  const response = await chat({ turn })
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: 'access' })
+  expect(calls).toBe(0)
+  await change('disconnect', 'telegram')
 })
 
 it('withholds answers if the authenticated session expires during inference', async () => {
