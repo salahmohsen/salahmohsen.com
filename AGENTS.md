@@ -36,6 +36,10 @@ Follow the rules in `.agents/skills/untangle-codebase/SKILL.md` for every change
 
 Run `/untangle-codebase` for a whole-codebase pass.
 
+## Archive capabilities
+
+Read [the conversation decision and worked example](docs/trusted-conversations.md) before changing archive access. Derive authority from the authenticated request and live host. Keep evidence operations in the archive domain and credentials at the adapter. Preserve Entry authorship. Verify with `pnpm test:architecture`, synthetic fixtures and `pnpm check`. Never use a personal database or live channel as a fixture.
+
 ## Design system
 
 The UI is the CILAS design system: Arc components in `src/components/arc/` on Arc's `foundation.css`, with the frontend token layers `src/shared/ui/theme/skin.css` and `public-theme.css` (the public frame, under `[data-site-frame]`). For any UI work, and on every design note from the user, read and follow `.agents/skills/design-taste/SKILL.md`, and the Arc skill at `.agents/skills/arc/SKILL.md`.
