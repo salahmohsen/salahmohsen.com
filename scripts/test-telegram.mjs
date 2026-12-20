@@ -1,0 +1,86 @@
+import { deepStrictEqual } from 'node:assert'
+import { randomUUID } from 'node:crypto'
+import { createInterface } from 'node:readline'
+import { getPayload, handleEndpoints } from 'payload'
+import { requireLocalDatabase } from '../test/local-env.test-utils.ts'
+import { plainTextToLexical } from '../src/modules/archive/model/entry-text.ts'
+import { telegramEndpoint } from '../src/modules/archive/collections/mcp/telegram.ts'
+
+requireLocalDatabase(process.env)
+if (
+  process.env.NODE_ENV !== 'test' ||
+  !new URL(process.env.DATABASE_URL).pathname.startsWith('/brain_')
+)
+  throw new Error('Use a disposable local brain_ database')
+const config = await (await import('../src/payload.config.ts')).default
+const payload = await getPayload({ config })
+const tag = randomUUID()
+const credentials = { email: tag + '@example.com', password: randomUUID() }
+const create = async (collection, data) =>
+  (await payload.create({ collection, data, overrideAccess: true })).id
+const owner = await create('users', credentials)
+const apiKey = randomUUID()
+const agent = await create('agents', { name: tag, apiKey, scopedReader: true })
+const entry = await create('entries', {
+  title: tag,
+  kind: 'diary',
+  body: plainTextToLexical('Synthetic orchard.'),
+})
+const cookie =
+  config.cookiePrefix +
+  '-token=' +
+  (await payload.login({ collection: 'users', data: credentials })).token
+const telegram = '747474'
+const origin = process.env.SERVER_URL
+const endpoint = telegramEndpoint([owner, agent, telegram].join(':'))
+config.endpoints.unshift(endpoint)
+const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
+
+async function post(path, body) {
+  const headers =
+    path === 'archive/invitation'
+      ? { origin, cookie }
+      : {
+          authorization: 'agents API-Key ' + apiKey,
+          accept: 'application/json, text/event-stream',
+        }
+  const response = await handleEndpoints({
+    config,
+    request: new Request(origin + '/api/' + path, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  })
+  return { status: response.status, data: await response.json() }
+}
+
+async function decide(action) {
+  const list = await post('archive/invitation', { action: 'chats' })
+  const item = list.data.find((row) => row.agentId === agent)
+  deepStrictEqual([item.chat, item.mode, item.entryIds], [telegram, 'read', [entry]])
+  const decision = { action, review: item.review, agentId: agent }
+  if (action === 'approve') decision.allowSuggestion = false
+  return post('archive/invitation', decision)
+}
+
+const connection = await payload.db.pool.connect()
+try {
+  await connection.query(
+    "SELECT pg_advisory_lock(hashtext('test.discovery-deletion-revokes-all-invitations'))",
+  )
+  send({ owner, agent, telegram, entry })
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { path, body } = JSON.parse(line)
+    send(path === 'decision' ? await decide(body) : await post(path, body))
+  }
+} finally {
+  connection.release(true)
+  for (const [collection, id] of [
+    ['agents', agent],
+    ['entries', entry],
+    ['users', owner],
+  ])
+    await payload.delete({ collection, id, overrideAccess: true })
+  await payload.destroy()
+}

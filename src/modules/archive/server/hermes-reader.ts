@@ -1,6 +1,4 @@
-import type { Payload } from 'payload'
 import { z } from 'zod'
-import { chatChannel } from '../collections/mcp/invitation'
 import { destination as chatDestination } from '../model/invitation'
 import { PartnerRelay } from './partner-relay'
 
@@ -18,7 +16,7 @@ const pin = z.strictObject({
 })
 
 type Host = {
-  payload: Payload
+  owner: ConstructorParameters<typeof PartnerRelay>[0]['owner']
   reader: ConstructorParameters<typeof PartnerRelay>[0]['reader']
   currentAdmission: () => unknown
 }
@@ -86,14 +84,14 @@ export function hermesReader(
   if (!result.success) throw new Error('unverified_chat')
   const target = result.data
   const verify = verification(target)
-  const { currentAdmission, reader, payload } = host
+  const { currentAdmission, reader, owner } = host
   return new PartnerRelay(
     {
       agentId: target.agentId,
       dashboard: true,
       verifiedChat: () =>
         verify.safeParse(currentAdmission()).success ? target.admission : undefined,
-      owner: chatChannel(payload, target.ownerId, target.telegramId),
+      owner,
       reader,
     },
     { entryIds, mode, knowledge: [] },

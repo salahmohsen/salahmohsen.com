@@ -29,13 +29,14 @@ export const chatModeAllowed = (value: z.infer<typeof mode>) =>
 export function boundGrant(
   value: unknown,
   input: Extract<z.output<typeof request>, { operation: string }>,
-  target?: z.infer<typeof destination>,
+  target?: Omit<z.infer<typeof destination>, 'review'>,
 ) {
   const grant = invitation.parse(value)
   const handoff = grant.handoff
   if (
     !handoff ||
-    handoff.destination?.review !== target?.review ||
+    handoff.destination?.chat !== target?.chat ||
+    handoff.destination?.ownerId !== target?.ownerId ||
     handoff.operation !== input.operation ||
     handoff.proof !== digest(input.binding)
   )
