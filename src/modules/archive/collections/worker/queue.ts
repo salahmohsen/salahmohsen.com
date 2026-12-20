@@ -1,14 +1,19 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
+import { ENV } from 'varlock/env'
 import { z } from 'zod'
 import { txRows } from '../db'
 import { serialized, unavailable } from '../access/originals'
 import { digest } from '../knowledge/engine'
 import { lockSeedScoring } from '../knowledge/scoring'
-import { packet, commit } from './reading'
+import { voyageEmbedder } from '../providers/voyage'
+import { packet, prepare, commit } from './reading'
 
 const slot = 'archive:worker'
+const dailyLimit = 8
+const attemptLimit = 3
 const permissions = {
   astra: z.boolean(),
   voyage: z.boolean(),
@@ -86,7 +91,7 @@ const status = (state: State) => ({
   voyage: state.voyage,
   day: state.day,
   used: state.used,
-  held: Object.values(state.attempts).filter((n) => n >= 3).length,
+  held: Object.values(state.attempts).filter((n) => n >= attemptLimit).length,
 })
 
 export const control = (req: PayloadRequest, input: z.infer<typeof controlInput>) =>
@@ -118,7 +123,7 @@ const issue = async (req: PayloadRequest, state: State) => {
   for (const { id, fingerprint } of entries.filter((row) => pending(state, row))) {
     const key = digest([id, fingerprint])
     const tries = state.attempts[key] ?? 0
-    if (tries >= 3) continue
+    if (tries >= attemptLimit) continue
     const work = await packet(req, id, { context })
     if (!work || work.data.focus.fingerprint !== fingerprint) continue
     if (work.data.context.some((row) => !state.done[row.id]?.includes(row.fingerprint))) continue
@@ -155,15 +160,22 @@ export const next = (req: PayloadRequest, time: number) =>
       state.day = today
       state.used = 0
     }
-    const result = state.lease || state.used >= 8 ? { idle: true } : await issue(req, state)
+    const result =
+      state.lease || state.used >= dailyLimit ? { idle: true } : await issue(req, state)
     await save(req, state)
     return result
   })
 
+const checkTime = (lease: Lease, reservedDay: string) => {
+  if (lease.expires <= Date.now() || reservedDay !== day()) return unavailable()
+}
+
 const currentLease = (state: State, ticket: string) => {
   const lease = state.lease
-  if (!lease || lease.ticket !== ticket || lease.expires <= Date.now() || state.day !== day())
-    return unavailable()
+  if (!lease || lease.ticket !== ticket) return unavailable()
+  const excluded = new Set(state.exclude)
+  if (lease.ids.some((id) => excluded.has(id))) return unavailable()
+  checkTime(lease, state.day)
   return lease
 }
 
@@ -177,21 +189,49 @@ const reserve = (req: PayloadRequest, ticket: string) =>
     return lease
   })
 
+type Embeddings = { texts: string[]; vectors: number[][] }
+
+const chargedAttempt = (state: State, focus: number, fingerprint: string) => {
+  const key = digest([focus, fingerprint])
+  const tries = state.attempts[key] ?? 0
+  if (tries < 1 || tries > attemptLimit || state.used < 1 || state.used > dailyLimit)
+    return unavailable()
+  return key
+}
+
+const finishLocked = (req: PayloadRequest, lease: Lease, output: unknown, batch?: Embeddings) =>
+  serialized(req, async () => {
+    const score = await lockSeedScoring(req)
+    const state = (await active(req)) ?? unavailable()
+    const reserved = currentLease(state, lease.ticket)
+    if (!isDeepStrictEqual(reserved, lease)) return unavailable()
+    const reading = await prepare(req, reserved, output)
+    const key = chargedAttempt(state, lease.focus, reading.focus.fingerprint)
+    checkTime(reserved, state.day)
+    if (!batch && reading.texts.length) return { texts: reading.texts, day: state.day }
+    if (batch && !isDeepStrictEqual(batch.texts, reading.texts)) return unavailable()
+    const fingerprint = await commit(req, reading, batch?.vectors ?? [], score)
+    checkTime(reserved, state.day)
+    state.done[lease.focus] = [...(state.done[lease.focus] ?? []), fingerprint]
+    delete state.attempts[key]
+    delete state.lease
+    await save(req, state)
+  })
+
 export const finish = async (req: PayloadRequest, ticket: string, output: unknown) => {
   const lease = await reserve(req, ticket)
   if (!lease) return
   try {
-    return await serialized(req, async () => {
-      const score = await lockSeedScoring(req)
-      const state = (await active(req)) ?? unavailable()
-      const reserved = currentLease(state, lease.ticket)
-      const fingerprint = await commit(req, reserved, output, score)
-      state.done[lease.focus] = [...(state.done[lease.focus] ?? []), fingerprint]
-      delete state.attempts[digest([lease.focus, fingerprint])]
-      delete state.lease
-      await save(req, state)
-      return { ok: true }
-    })
+    const request = await finishLocked(req, lease, output)
+    if (request) {
+      checkTime(lease, request.day)
+      const vectors = await voyageEmbedder({ apiKey: ENV.VOYAGE_API_KEY }, 1)(
+        request.texts,
+        'document',
+      )
+      await finishLocked(req, lease, output, { texts: request.texts, vectors })
+    }
+    return { ok: true }
   } catch (error) {
     await serialized(req, async () => {
       const state = await load(req)

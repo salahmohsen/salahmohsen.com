@@ -236,7 +236,7 @@ const priorDay = sql`UPDATE payload_kv SET data=jsonb_set(data,'{day}','"2000-01
 
 const dashboard = () => {
   const origin = process.env.SERVER_URL ?? 'http://localhost'
-  const cookie = archive.sanitized.cookiePrefix + '-token=' + fixture.owner.slice(4)
+  const cookie = archive.sanitized.cookiePrefix + '-token=' + fixture.owner.replace(/^JWT /u, '')
   const instance = randomUUID()
   const endpoints = conversationEndpoints(fixture.userId, {
     inspect: async (admission) => ({
@@ -286,8 +286,10 @@ async function duringEmbedding(ticket: string, output: object, interrupt: () => 
     expect(voyage.requests).toHaveLength(1)
     const { rows } = await archive.payload.db.drizzle.execute(sql`
       SELECT pg_try_advisory_xact_lock(hashtext('archive.discoveries')) AS available,
-        EXISTS(SELECT 1 FROM payload_kv WHERE key=${slot} FOR UPDATE SKIP LOCKED) AS unlocked`)
-    expect(rows).toEqual([{ available: true, unlocked: true }])
+        EXISTS(SELECT 1 FROM payload_kv WHERE key=${slot} FOR UPDATE SKIP LOCKED) AS unlocked,
+        EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+          AND state='idle in transaction') AS parked`)
+    expect(rows).toEqual([{ available: true, unlocked: true, parked: false }])
     await interrupt()
   } finally {
     release()
@@ -344,8 +346,8 @@ it.each([
   [
     'pause and resume',
     async () => {
-      await control('pause')
-      await control('resume', permissions)
+      expect((await control('pause')).status).toBe(200)
+      expect((await control('resume', permissions)).status).toBe(200)
     },
   ],
   ['edit', (id: number) => archive.rewrite(id, 'Changed.')],
@@ -371,6 +373,23 @@ it.each([
     expect(voyage.requests).toHaveLength(1)
   },
 )
+
+it('rejects a context revision even when its original wording returns', async () => {
+  const original = 'The lighthouse was lit.'
+  const context = await archive.entry(original)
+  await control('activate', permissions)
+  const text = 'The lighthouse went dark.'
+  const { id } = await archive.entry(text)
+  const job = await next()
+  expect(job.context).toContainEqual(expect.objectContaining({ id: context.id }))
+  const before = await progress(id)
+  const response = await duringEmbedding(job.ticket, claim(text, 'Beacon '), async () => {
+    await archive.rewrite(context.id, 'A correction.')
+    await archive.rewrite(context.id, original)
+  })
+  expect(response.status).toBe(409)
+  expect(await progress(id)).toEqual(before)
+})
 
 it('preserves the replacement lease when a superseded response arrives', async () => {
   await control('activate', permissions)
