@@ -16,7 +16,7 @@ const operations = [
   ],
   [
     'search_originals',
-    'Find literal text. A non-null nextOffset means more matches. Repeat the same term with that offset or narrow the term. Try variants, translations and opposites. Zero hits cannot rule them out.',
+    'Find literal text. For comparisons, use occurredAt, datePrecision and writtenAt to choose passages across periods. Distinguish events from later writing. A non-null nextOffset means more matches. Repeat the same term with that offset or narrow the term. Try variants, translations and opposites. Zero hits cannot rule them out.',
     pageInput,
   ],
   [
@@ -83,8 +83,16 @@ function execute({ rows }: Reading, call: Exclude<Decision, { answer: string }>)
         }))
       return { items, nextOffset: offset + items.length < rows.size ? offset + items.length : null }
     }
-    case 'search_originals':
-      return searchPage(rows, pageInput.parse(call.input))
+    case 'search_originals': {
+      const { matches, nextOffset } = searchPage(rows, pageInput.parse(call.input))
+      return {
+        matches: matches.map((match) => {
+          const { occurredAt, writtenAt, datePrecision } = rows.get(match.entryId)!
+          return { ...match, occurredAt, writtenAt, datePrecision }
+        }),
+        nextOffset,
+      }
+    }
     case 'reread_original':
       return rereadOriginal(rows, readInput.parse(call.input))
     default:
