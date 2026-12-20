@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { handleEndpoints } from 'payload'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { revoke } from '@/modules/archive/collections/access/permits'
 import { conversationEndpoints } from '@/modules/archive/collections/conversation/endpoints'
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
 import { conversationPath, type Environment } from '@/modules/archive/model/conversation'
@@ -182,6 +183,24 @@ it('keeps the grant across logins and denies session, environment and revision r
   expect((await ask()).status).toBe(200)
 })
 
+it('reports missing Telegram access without inference when the grant outlives its permit', async () => {
+  await change('grant', 'telegram')
+  const grant = await archive.payload.kv.get<{ revision: string }>(
+    'archive:conversation:' + owner + ':telegram',
+  )
+  await revoke(grant!.revision)
+  let calls = 0
+  infer = async () => {
+    calls++
+    return { answer: 'Unexpected' }
+  }
+  const response = await chat({ turn })
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: 'access' })
+  expect(calls).toBe(0)
+  await change('disconnect', 'telegram')
+})
+
 it('withholds answers if the authenticated session expires during inference', async () => {
   await change('grant')
   infer = async () => {
@@ -230,6 +249,38 @@ it.each(['dashboard', 'telegram'] as const)(
     expect((await send()).status).toBe(409)
   },
 )
+
+it('closes Telegram reads on the last step and rechecks access before release', async () => {
+  await change('grant', 'telegram')
+  const entry = await archive.entry('Synthetic orchard')
+  for (const [outcome, error] of [
+    ['read', 'limit'],
+    ['edit', 'restart'],
+    ['withdraw', 'Unavailable'],
+  ] as const) {
+    let calls = 0
+    let withdrawal: Promise<unknown> | undefined
+    infer = async (_, { tools, steps }) => {
+      calls++
+      const read = { call: String(calls), name: 'reread_original', input: { entryId: entry.id } }
+      if (tools.length) return read
+      expect(steps).toHaveLength(11)
+      if (outcome === 'read') return read
+      if (outcome === 'edit') await archive.rewrite(entry.id, 'Changed orchard')
+      else {
+        withdrawal = change('disconnect', 'telegram')
+        await withdrawal
+      }
+      return { answer: 'Late' }
+    }
+    const response = await chat({ turn })
+    if (outcome === 'withdraw') expect(withdrawal).toBeDefined()
+    await withdrawal
+    expect(calls).toBe(12)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error })
+  }
+})
 
 const waiting = sql`SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`
 

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { boundaries } from '../../model/partner-guide'
 import type { Environment } from '../../model/conversation'
 import { trustedRead, type Principal } from '../access/trust'
+import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
@@ -36,13 +37,36 @@ const guide =
 
 type Message = { role: 'user' | 'assistant'; text: string }
 type Step = { call: string; name: string; input: unknown; result: unknown }
-export type Inference = { guide: string; tools: typeof tools; messages: Message[]; steps: Step[] }
+export type Inference = ReturnType<typeof inference>
 export const decision = z.union([
-  z.strictObject({ answer: z.string().trim().min(1).max(4000) }),
+  z.strictObject({ answer: z.string().trim().min(1) }),
   z.strictObject({ call: z.string().min(1).max(200), name: z.string(), input: z.unknown() }),
 ])
 type Decision = z.infer<typeof decision>
 type Reading = Awaited<ReturnType<typeof trustedRead>>
+
+const maxSteps = 12
+
+function inference(messages: Message[], steps: Step[], scope: Reading['scope']) {
+  const reads = maxSteps - steps.length - 1
+  const instruction = reads
+    ? 'Remaining reads: ' + reads + '. Prioritize decisive passages and answer as soon as you can.'
+    : 'Answer now from verified passages only. If insufficient, say so and suggest a narrower question.'
+  const input = {
+    messages,
+    steps,
+    final: reads === 0,
+    tools: reads ? tools : [],
+    guide:
+      guide +
+      '\nAccess includes notes, reflections, poems' +
+      (scope === 'with-diaries' ? ' and diaries.' : '. Diaries excluded.') +
+      '\nState any gaps in coverage. ' +
+      instruction,
+  }
+  if (Buffer.byteLength(JSON.stringify(input)) > 300000) throw new ConversationError('limit')
+  return input
+}
 
 function execute({ rows }: Reading, call: Exclude<Decision, { answer: string }>) {
   switch (call.name) {
@@ -86,7 +110,7 @@ function resume(turn: Turn, prior: Context | undefined, version: string) {
     prior.version !== version ||
     prior.expires <= Date.now()
   )
-    throw new Error('Start again')
+    throw new ConversationError('restart')
   return prior.messages.slice(-6)
 }
 
@@ -96,7 +120,7 @@ function turnBudget(signal: AbortSignal, deadline: number) {
   })
   function active() {
     signal.throwIfAborted()
-    if (Date.now() >= deadline) throw new Error('Expired')
+    if (Date.now() >= deadline) throw new ConversationError('timeout')
   }
   return async <T>(work: () => Promise<T>) => {
     active()
@@ -130,9 +154,10 @@ export class Conversations {
     this.pending.set(host, controller)
     const start = Date.now()
     const deadline = Math.min(start + 120000, turn.continuation && prior ? prior.expires : Infinity)
+    const timeout = AbortSignal.timeout(Math.max(0, deadline - start))
     const signal = AbortSignal.any([
       controller.signal,
-      AbortSignal.timeout(Math.max(0, deadline - start)),
+      timeout,
       ...(req.signal ? [req.signal] : []),
     ])
     const within = turnBudget(signal, deadline)
@@ -145,24 +170,16 @@ export class Conversations {
       const steps: Step[] = []
       const check = async () => {
         const current = await read()
-        if (current.version !== version) throw new Error('Changed')
+        if (current.version !== version) throw new ConversationError('restart')
         return current
       }
-      for (let i = 0; i < 12; i++) {
-        const input = {
-          messages,
-          steps,
-          tools,
-          guide:
-            guide +
-            '\nAccess includes notes, reflections, poems' +
-            (scope === 'with-diaries' ? ' and diaries.' : '. Diaries excluded.'),
-        }
-        if (Buffer.byteLength(JSON.stringify(input)) > 300000) throw new Error('Context full')
+      while (steps.length < maxSteps) {
+        const input = inference(messages, steps, scope)
         await check()
         const result = decision.parse(await within(() => infer(input, signal)))
         const current = await check()
         if ('answer' in result) {
+          if (result.answer.length > 4000) throw new ConversationError('length')
           const continuation = randomUUID()
           messages.push({ role: 'assistant', text: result.answer })
           const timer = setTimeout(() => this.clear(host), lifetime)
@@ -176,9 +193,13 @@ export class Conversations {
           })
           return { answer: result.answer, continuation }
         }
+        if (input.final) break
         steps.push({ ...result, result: execute(current, result) })
       }
-      throw new Error('Turn limit')
+      throw new ConversationError('limit')
+    } catch (error) {
+      if (timeout.aborted) throw new ConversationError('timeout')
+      throw error
     } finally {
       signal.onabort = null
       if (this.pending.get(host) === controller) this.pending.delete(host)

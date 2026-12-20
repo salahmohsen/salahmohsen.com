@@ -24,6 +24,10 @@ HELP = ("Send one message of at most 3,000 characters. Use /brain question /end 
 STOP = "Stopped. Check Chat invitations and withdraw any outstanding request."
 
 
+class PrivateFailure(Exception):
+    pass
+
+
 def require(condition):
     if not condition:
         raise ValueError("Unavailable")
@@ -109,6 +113,8 @@ class Brain(TelegramAdapter):
             self.update = Update.de_json(raw, None)
             async with asyncio.timeout(600):
                 await self._handle_command(self.update, None)
+        except PrivateFailure as failure:
+            return failure
         except Exception:
             return STOP
         finally:

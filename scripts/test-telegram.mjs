@@ -26,6 +26,7 @@ const agent = await create('agents', { name: tag, apiKey, scopedReader: true })
 const entry = await create('entries', {
   title: tag,
   kind: 'diary',
+  writtenAt: '1999-12-31T00:00:00.000Z',
   body: plainTextToLexical('Synthetic orchard. Private marker ' + tag),
 })
 const cookie =
@@ -73,11 +74,24 @@ async function decide(action) {
   return post('archive/invitation', decision)
 }
 
+const samples = []
 const connection = await payload.db.pool.connect()
 try {
   await connection.query(
     "SELECT pg_advisory_lock(hashtext('test.discovery-deletion-revokes-all-invitations'))",
   )
+  if (process.env.TEST_DIALOGUE) {
+    for (let i = 1; i <= 105; i++) {
+      const weather = i % 2 ? 'Rain مطر' : 'Drought جفاف'
+      const id = await create('entries', {
+        title: tag + i,
+        kind: 'diary',
+        writtenAt: new Date(Date.UTC(2000, 0, i)).toISOString(),
+        body: plainTextToLexical(tag + ' ' + weather),
+      })
+      samples.push(id)
+    }
+  }
   send({ owner, agent, telegram, entry, tag })
   for await (const line of createInterface({ input: process.stdin })) {
     const { path, body } = JSON.parse(line)
@@ -87,6 +101,7 @@ try {
   connection.release(true)
   for (const [collection, id] of [
     ['agents', agent],
+    ...samples.map((id) => ['entries', id]),
     ['entries', entry],
     ['users', owner],
   ])

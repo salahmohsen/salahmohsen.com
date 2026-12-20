@@ -14,7 +14,7 @@ from aiohttp.test_utils import TestServer
 from telegram import Bot
 from telegram.error import RetryAfter
 
-from private_dialogue import Dialogue
+from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
 from telegram_gateway import client, completed, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy
@@ -34,6 +34,11 @@ def resume(mid, notice):
     raw["message"]["reply_to_message"] = {
         "message_id": notice, "chat": raw["message"]["chat"], "from": {"id": 12345, "is_bot": True}}
     return raw
+
+
+def message(text, phase="final_answer"):
+    return dict(type="message", role="assistant", status="completed", phase=phase,
+                content=[dict(type="output_text", text=text)])
 
 
 class Ingress(unittest.IsolatedAsyncioTestCase):
@@ -208,6 +213,46 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
         await self.proxy.task
         self.assertEqual(self.notices[-1], STOP + "\n" + RESUME)
 
+    async def test_private_interruption_timeout_and_failed_delivery(self):
+        attempts = []
+
+        async def site(path, body):
+            self.assertEqual(path, TELEGRAM)
+            attempts.append(body)
+            if len(attempts) == 1:
+                self.started.set()
+                await self.release.wait()
+            if len(attempts) == 2:
+                raise TimeoutError()
+            return dict(answer="Withheld", continuation=str(uuid4()))
+
+        async def failed(text):
+            raise RuntimeError("Sensitive")
+
+        cfg = dict(self.config, private_default=True)
+        dialogue = Dialogue(cfg, site, None)
+        brain = Brain(OWNER, None, failed, dialogue)
+        proxy = Proxy(":memory:", cfg, self.proxy.api, brain)
+        self.addCleanup(proxy.db.close)
+        self.assertFalse(await proxy.route(update(1, "Interrupted")))
+        await self.started.wait()
+        first = proxy.task
+        self.assertFalse(await proxy.route(update(2, "سؤال جديد")))
+        await proxy.task
+        self.assertTrue(first.cancelled())
+        self.assertEqual(len(self.notices), 1)
+        self.assertIn("Time ran out", self.notices[0])
+        self.assertIn("الوقت خلص", self.notices[0])
+        self.assertFalse(await proxy.route(update(3, "Try delivery")))
+        await proxy.task
+        self.assertEqual(len(attempts), 3)
+        self.assertIsNone(dialogue.continuation)
+        self.assertEqual(len(self.notices), 2)
+        self.assertIn("new message", self.notices[1])
+        for fragment in ("Sensitive", "Withheld", "Integrations", "Interrupted", "سؤال جديد"):
+            self.assertNotIn(fragment, str(self.notices))
+        self.assertFalse(self.calls)
+
     async def test_multipart_total(self):
         app = web.Application(client_max_size=2048)
         app.router.add_post("/bot{token}/{method}", self.proxy.handle)
@@ -367,6 +412,63 @@ class Provider(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.read(b":" + padding + end)
 
+    async def test_only_one_action_after_commentary(self):
+        frame = dict(messages=[], steps=[], tools=[dict(name=name) for name in OPERATIONS], guide="")
+
+        async def decide(*items):
+            async def model(body):
+                return (await self.read(self.stream(output=list(items))))["output"]
+            return await respond(model, frame)
+
+        call = dict(type="function_call", name="browse_originals", call_id="a", arguments="{}")
+        note = message("Progress", "commentary")
+        answer = message("Ready")
+        self.assertEqual((await decide(note, call))["name"], "browse_originals")
+        self.assertEqual(await decide(note, answer), dict(answer="Ready"))
+        for items in [(note,), (message("", "final_answer"),), (message("hidden", "analysis"),),
+                      (call, call), (call, answer), (answer, answer), (answer, note),
+                      (dict(note, role="user"), call), (dict(note, content=[]), call),
+                      (note, dict(call, name="write")), (dict(note, status="incomplete"), call)]:
+            with self.assertRaises(ValueError):
+                await decide(*items)
+
+    async def test_only_an_explicit_final_step_can_drop_the_read_tools(self):
+        step = dict(name="browse_originals", call="a", input={}, result=dict(items=[], nextOffset=None))
+        frame = dict(messages=[], steps=[step], tools=[], guide="", final=True)
+        calls = []
+
+        async def model(body):
+            calls.append(body["tools"])
+            return [message("Insufficient evidence")]
+
+        self.assertEqual(await respond(model, frame), dict(answer="Insufficient evidence"))
+        for change in (dict(final=False), dict(steps=[]), dict(tools=[dict(name="browse_originals")]),
+                       dict(final=False, tools=[dict(name=n) for n in [*OPERATIONS, "write"]])):
+            with self.assertRaises(ValueError):
+                await respond(model, dict(frame, **change))
+        self.assertEqual(calls, [[]])
+
+        async def another_read(body):
+            return [dict(type="function_call", name="browse_originals", call_id="b", arguments="{}")]
+
+        with self.assertRaises(ValueError):
+            await respond(another_read, frame)
+
+
+def comparison(body):
+    results = [json.loads(item["output"]) for item in body["input"]
+               if item.get("type") == "function_call_output"]
+    index = len(results)
+    if not body["tools"]:
+        return [message("راجعت خمس يوميات بس.")]
+    if index < 5:
+        name, args = "browse_originals", dict(offset=results[-1]["nextOffset"] if index else 0)
+    elif index < 10:
+        name, args = "reread_original", dict(entryId=results[index - 5]["items"][1]["entryId"])
+    else:
+        name, args = "search_originals", dict(term="مطر" if index == 10 else "جفاف")
+    return [dict(type="function_call", name=name, call_id=str(index), arguments=json.dumps(args))]
+
 
 class Site(unittest.IsolatedAsyncioTestCase):
     async def test_private_conversation(self):
@@ -392,6 +494,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
             async def site(path, body):
                 db.stdin.write(json.dumps(dict(path=path, body=body)).encode() + b"\n")
                 reply = await receive()
+                if path == TELEGRAM and reply["status"] == 409:
+                    return dict(error=reply["data"]["error"])
                 if reply["status"] != 200:
                     raise ValueError()
                 return reply["data"]
@@ -404,7 +508,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 requests.append(history)
                 self.assertFalse(body["store"])
                 if history[-1].get("content") == "Find the orchard":
-                    return [dict(type="function_call", name="search_originals", call_id="a",
+                    return [message("Progress", "commentary"),
+                            dict(type="function_call", name="search_originals", call_id="a",
                                  arguments=json.dumps(dict(term=cfg["tag"])))]
                 if history[-1].get("call_id") == "a":
                     entry = json.loads(history[-1]["output"])["matches"][0]["entryId"]
@@ -441,6 +546,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
 
             await private(1, "No grant")
             self.assertFalse(requests)
+            self.assertIn("Integrations", notices[-1])
+            self.assertIn("الربط", notices[-1])
             status = await owner("grant", environment="telegram", scope="with-diaries")
             self.assertEqual(status[1]["granted"], "with-diaries")
             await private(2, "Find the orchard")
@@ -484,9 +591,54 @@ class Site(unittest.IsolatedAsyncioTestCase):
             proxy = Proxy(path, cfg, api, brain)
             await private(904, "After restart")
             self.assertEqual(len(sent), 4)
+            frames = []
+
+            async def broad(body):
+                frames.append(body)
+                return comparison(body)
+
+            dialogue.infer = broad
+            await private(905, "قارن المطر والجفاف في البستان على مر السنين")
+            self.assertEqual(len(frames), 12)
+            self.assertTrue(all(len(frame["tools"]) == 3 for frame in frames[:-1]))
+            self.assertEqual(frames[-1]["tools"], [])
+            self.assertIn("gaps in coverage", frames[-1]["instructions"])
+            results = [json.loads(item["output"]) for item in frames[-1]["input"]
+                       if item.get("type") == "function_call_output"]
+            self.assertEqual([len(page["items"]) for page in results[:5]], [25, 25, 25, 25, 6])
+            self.assertTrue(all(r["writtenAt"] and cfg["tag"] in r["passage"] for r in results[5:10]))
+            self.assertEqual(len(results[10]["matches"]), 50)
+            self.assertEqual(sent[4:], ["راجعت خمس يوميات بس."])
+            self.assertNotIn("Progress", str(frames))
+
+            async def unfinished(body):
+                return [message("Progress", "commentary")]
+
+            dialogue.infer = unfinished
+            await private(906, "Compare periods")
+            self.assertIn("new message", notices[-1])
+            self.assertIn("رسالة جديدة", notices[-1])
+            self.assertNotIn("Integrations", notices[-1])
+            self.assertNotIn("Progress", str(notices))
+            self.assertIsNone(dialogue.continuation)
+
+            async def oversized(body):
+                return [message("🌧" * 2001)]
+
+            dialogue.infer = oversized
+            await private(907, "الأمطار")
+            self.assertIn("short summary", notices[-1])
+            self.assertIn("ملخّص", notices[-1])
+            self.assertNotIn("🌧", str(notices))
+            self.assertEqual(len(sent), 5)
+            dialogue.infer = infer
+            await private(908, "أهلا")
+            self.assertEqual(len(requests[-1]), 1)
+            self.assertEqual(len(sent), 6)
             await owner("disconnect", environment="telegram")
-            await private(905, "After revoke")
-            self.assertEqual(len(sent), 4)
+            await private(909, "After revoke")
+            self.assertIn("Integrations", notices[-1])
+            self.assertEqual(len(sent), 6)
             self.assertNotIn(cfg["tag"], str(notices))
             await owner("disconnect", environment="dashboard")
             proxy.db.close()
