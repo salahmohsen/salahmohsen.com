@@ -58,6 +58,17 @@ const locator =
 const citationMarkup =
   /[#\[\]{}【】]|^\s*>|:\s*["'“‘«]|\b(?:entryId|writtenAt|occurredAt|reread_original|search_originals|browse_originals)\b/imu
 
+const sectionHeading =
+  /(^|\n\n)#{2,3} ([A-Za-z]+(?: [A-Za-z]+)*|[ء-غف-ي]+(?: [ء-غف-ي]+)*)(?=\n\n\p{L})/gu
+const referenceHeading =
+  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes?|sources?|citations?|passages?|references?|originals?|id)\b|تدوين|يومي|(?:مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/iu
+
+function telegramProse(text: string) {
+  return text.replace(sectionHeading, (heading, gap: string, title: string) =>
+    referenceHeading.test(title) ? heading : gap + title,
+  )
+}
+
 function prose(text: string, reading: boolean) {
   const plain = text
     .normalize('NFKC')
@@ -79,7 +90,7 @@ export class Citations {
 
   private readonly limits
 
-  constructor(multipart: boolean) {
+  constructor(private readonly multipart: boolean) {
     this.limits = multipart ? { draft: 48000, answer: 32768 } : { draft: 4000, answer: 4000 }
   }
 
@@ -105,7 +116,10 @@ export class Citations {
   }
 
   release(text: string, rows: Rows, usedTools: boolean, question: string) {
-    if (!usedTools) return prose(bounded(text, this.limits.answer), false)
+    if (!usedTools) {
+      const answer = bounded(text, this.limits.answer)
+      return prose(this.multipart ? telegramProse(answer) : answer, false)
+    }
     const result = draft.parse(JSON.parse(bounded(text, this.limits.draft)))
     const arabic = /\p{Script=Arabic}/u.test(question)
     if ('insufficient' in result)

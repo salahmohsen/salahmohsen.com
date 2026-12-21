@@ -9,7 +9,7 @@ it.each([
     'Water and shade\n\nCheck the soil at 7:30.',
     'Planting\n\nTry 3 beds.',
   ],
-  ['نزرع إيه؟', 'المية والضل\n\nشوف التربة الساعة ٧.', 'الزراعة\n\nجرب يوم ١٢ أبريل.'],
+  ['نزرع إيه؟', 'المية والضل\n\nشوف التربة الساعة ٧.', 'مراجعة التجربة\n\nجرب يوم ١٢ أبريل.'],
 ])('keeps the ordinary Telegram reply to %s as plain text', (question, first, second) => {
   const text = '## ' + first + '\n\n### ' + second
   expect(telegram.release(text, new Map(), false, question)).toBe(first + '\n\n' + second)
@@ -23,8 +23,12 @@ it.each([
   '## Entry 42',
   '## التدوينة رقم ٤٢',
   '## Sources',
+  '## S\u043eurces',
   '## My diary',
   '### المصادر',
+  '## المراجع',
+  '## مراجعي',
+  '## الـمـصـادر',
   '## reread_original',
   '## entryId',
   '## Water [42]',
@@ -46,5 +50,7 @@ it('checks the original size and keeps single-message readers unchanged', () => 
   const text = '## Planting\n\nTry mint.'
   const single = new Citations(false)
   expect(() => single.release(text, new Map(), false, 'Plants?')).toThrow('Unverified citation')
-  expect(() => telegram.release(text.padEnd(32769, 'x'), new Map(), false, 'Plants?')).toThrow()
+  expect(() => telegram.release(text.padEnd(32769, 'x'), new Map(), false, 'Plants?')).toThrow(
+    'length',
+  )
 })
