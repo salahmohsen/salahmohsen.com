@@ -50,13 +50,15 @@ const visible = ({
   fingerprint,
 }: Original) => ({ id, body, kind, language, occurredAt, writtenAt, datePrecision, fingerprint })
 
+export const excludedBody = (body: string) => Buffer.byteLength(body) > 16000 || quoted(body, body)
+
 export const packet = async (
   req: PayloadRequest,
   id: number,
   scope: { context: number[] } | { ids: number[] },
 ) => {
   const focus = (await originals(req, [id])).get(id)
-  if (!focus || Buffer.byteLength(focus.body) > 16000 || quoted(focus.body, focus.body)) return
+  if (!focus || excludedBody(focus.body)) return
   const selected = 'ids' in scope ? scope.ids : [id, ...(await related(req, focus, scope.context))]
   const rows = await originals(req, selected)
   for (const [key, row] of rows) if (quoted(row.body, row.body)) rows.delete(key)

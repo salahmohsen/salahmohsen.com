@@ -2,7 +2,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { Endpoint } from 'payload'
 import { ENV } from 'varlock/env'
 import { z } from 'zod'
+import { processingPath } from '../../model/processing'
 import { ownerRequest, denied, reply } from '../owner-request'
+import { processing, savedEntry } from './processing'
 import { control, controlInput, next, finish } from './queue'
 
 const envelope = z.strictObject({
@@ -48,7 +50,15 @@ const run: Endpoint['handler'] = async (req) => {
   }
 }
 
+const entryStatus = ownerRequest(savedEntry, processing, conflict)
+
 export const workerEndpoints: Endpoint[] = [
+  {
+    path: processingPath,
+    method: 'post',
+    handler: (req) =>
+      req.headers.has('cookie') && !req.headers.has('authorization') ? entryStatus(req) : denied(),
+  },
   {
     path: '/archive/worker',
     method: 'post',

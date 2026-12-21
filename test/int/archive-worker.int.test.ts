@@ -50,8 +50,110 @@ const claim = (verbatimExcerpt: string, label: string) => ({
 })
 const slot = 'archive:worker'
 const expire = sql`UPDATE payload_kv SET data=jsonb_set(data,'{lease,expires}','0') WHERE key=${slot}`
+const processingPath = '/archive/worker/entry'
+const origin = process.env.SERVER_URL ?? 'http://localhost'
+const ownerPost = (endpoint: string, body: object, source = origin) => {
+  const cookie = archive.sanitized.cookiePrefix + '-token=' + fixture.owner.replace(/^JWT /u, '')
+  return handleEndpoints({
+    config: archive.sanitized,
+    request: new Request(origin + '/api' + endpoint, {
+      method: 'POST',
+      headers: { cookie, origin: source, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  })
+}
+const revision = async (id: number) => {
+  const { updatedAt } = await archive.payload.findByID({
+    collection: 'entries',
+    id,
+    overrideAccess: true,
+    depth: 0,
+  })
+  return { id, updatedAt }
+}
+const processing = async (input: Awaited<ReturnType<typeof revision>>) => {
+  const response = await ownerPost(processingPath, input)
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toBe('private, no-store')
+  return response.json()
+}
 afterEach(async () => {
   await archive.payload.kv.delete(slot)
+})
+
+it('reports only the saved revision to the owner, including a commit with no claims', async () => {
+  const { id } = await archive.entry('النور اتغيّر.')
+  const before = await revision(id)
+  for (const auth of [
+    '',
+    fixture.owner,
+    'agents API-Key ' + archive.agentKey,
+    'agents API-Key ' + operator.agentKey,
+  ])
+    expect((await post(before, processingPath, auth)).status).toBe(403)
+  expect((await ownerPost(processingPath, before, 'https://elsewhere.invalid')).status).toBe(403)
+  expect(await processing(before)).toEqual({ status: 'unknown' })
+  expect(await archive.payload.kv.get(slot)).toBeFalsy()
+  await control('activate', permissions)
+  expect(await processing(before)).toEqual({ status: 'excluded' })
+  await archive.rewrite(id, 'The light changed.')
+  expect(await processing(before)).toEqual({ status: 'unknown' })
+  const current = await revision(id)
+  expect(await processing(current)).toEqual({ status: 'eligible' })
+  const job = await next()
+  const reserved = await archive.payload.kv.get(slot)
+  expect(await processing(current)).toEqual({ status: 'reserved' })
+  expect(await archive.payload.kv.get(slot)).toEqual(reserved)
+  expect((await finish(job.ticket, empty)).status).toBe(200)
+  expect(await processing(current)).toEqual({ status: 'complete' })
+  expect(await archive.count('mentions', { entry: { equals: id } })).toBe(0)
+  await archive.rewrite(id, 'The light changed again.')
+  expect(await processing(current)).toEqual({ status: 'unknown' })
+  expect(await processing(await revision(id))).toEqual({ status: 'eligible' })
+  expect(voyage.requests).toHaveLength(0)
+})
+
+it('applies content exclusions without a baseline and withholds stale markers', async () => {
+  const dream = await archive.entry('حلم تجريبي.', { kind: 'dream' })
+  const large = await archive.entry('ض'.repeat(8001))
+  const quote = await archive.entry('> A quotation.')
+  for (const { id } of [dream, large, quote])
+    expect(await processing(await revision(id))).toEqual({ status: 'excluded' })
+  await control('activate', permissions)
+  const { id } = await archive.entry('Imported.')
+  const saved = await revision(id)
+  await archive.payload.db.drizzle.execute(sql`UPDATE entries
+    SET processing_import_ref=${randomUUID()} WHERE id=${id}`)
+  expect(await processing(saved)).toEqual({ status: 'excluded' })
+  await archive.payload.db.drizzle.execute(sql`UPDATE entries
+    SET processing_last_extracted_fingerprint=processing_content_fingerprint WHERE id=${id}`)
+  expect(await processing(saved)).toEqual({ status: 'unknown' })
+  await archive.payload.db.drizzle.execute(sql`UPDATE entries
+    SET processing_last_extracted_at=now(),processing_extraction_version='archive-v2',
+        body_text='Changed.' WHERE id=${id}`)
+  expect(await processing(saved)).toEqual({ status: 'unknown' })
+  await archive.trash(id)
+  expect(await processing(saved)).toEqual({ status: 'unknown' })
+})
+
+it('distinguishes a valid last reservation from a hold and never guesses failure', async () => {
+  await control('activate', permissions)
+  const { id } = await archive.entry('محاولة تانية.')
+  const saved = await revision(id)
+  await next()
+  await archive.payload.db.drizzle.execute(expire)
+  expect(await processing(saved)).toEqual({ status: 'attempted' })
+  expect((await finish((await next()).ticket, {})).status).toBe(409)
+  expect(await processing(saved)).toEqual({ status: 'attempted' })
+  await next()
+  expect(await processing(saved)).toEqual({ status: 'reserved' })
+  await control('pause')
+  expect(await processing(saved)).toEqual({ status: 'held' })
+  await archive.rewrite(id, 'A different version.')
+  expect(await processing(await revision(id))).toEqual({ status: 'paused' })
+  await control('resume', { ...permissions, exclude: [id] })
+  expect(await processing(await revision(id))).toEqual({ status: 'excluded' })
 })
 
 it('isolates the owner, chat and worker and takes one baseline even across pauses', async () => {
@@ -63,7 +165,7 @@ it('isolates the owner, chat and worker and takes one baseline even across pause
     (await post({ action: 'activate', ...permissions }, '/archive/worker', agent)).status,
   ).toBe(403)
   expect((await control('activate', { astra: true, voyage: false })).status).toBe(200)
-  await archive.entry('Dream secret.', { kind: 'dream' })
+  const dream = await archive.entry('Dream secret.', { kind: 'dream' })
   const person = await archive.make('people', { name: archive.tag })
   await archive.entry('unused', {
     kind: 'correspondence',
@@ -74,12 +176,14 @@ it('isolates the owner, chat and worker and takes one baseline even across pause
       ],
     },
   })
-  await archive.entry('> Fresh quoted line.')
+  const quote = await archive.entry('> Fresh quoted line.')
   const excluded = await archive.entry('Fresh excluded line.')
   const fresh = await archive.entry('Fresh line.')
   expect((await control('activate', permissions)).status).toBe(409)
   expect((await run(input)).status).toBe(403)
   expect((await control('resume', { ...permissions, exclude: [excluded.id] })).status).toBe(200)
+  for (const entry of [dream, quote, excluded])
+    expect(await processing(await revision(entry.id))).toEqual({ status: 'excluded' })
   for (const auth of [agent, undefined]) {
     expect((await post(signed(input), path, auth)).status).toBe(403)
   }
@@ -108,6 +212,7 @@ it('rechecks edits, lease expiry and deletion before sending any documents', asy
   const entry = await archive.entry('Before.')
   const first = await next()
   await archive.rewrite(entry.id, 'After.')
+  expect(await processing(await revision(entry.id))).toEqual({ status: 'unknown' })
   expect((await finish(first.ticket, claim('Before.', 'Stale'))).status).toBe(409)
   const second = await next()
   expect(second.focus.body).toBe('After.')
@@ -235,8 +340,6 @@ it('rejects invalid or copied evidence and holds exhausted work without starving
 const priorDay = sql`UPDATE payload_kv SET data=jsonb_set(data,'{day}','"2000-01-01"') WHERE key=${slot}`
 
 const dashboard = () => {
-  const origin = process.env.SERVER_URL ?? 'http://localhost'
-  const cookie = archive.sanitized.cookiePrefix + '-token=' + fixture.owner.replace(/^JWT /u, '')
   const instance = randomUUID()
   const endpoints = conversationEndpoints(fixture.userId, {
     inspect: async (admission) => ({
@@ -248,15 +351,7 @@ const dashboard = () => {
     infer: async () => ({ answer: 'Available' }),
   })
   archive.sanitized.endpoints.unshift(...endpoints)
-  const request = (body: object) =>
-    handleEndpoints({
-      config: archive.sanitized,
-      request: new Request(origin + '/api' + conversationPath, {
-        method: 'POST',
-        headers: { cookie, origin, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
-    })
+  const request = (body: object) => ownerPost(conversationPath, body)
   const environment = 'dashboard'
   return {
     grant: () => request({ action: 'grant', environment, scope: 'writing' }),
@@ -471,6 +566,7 @@ it('rejects a context revision even when its original wording returns', async ()
   const response = await duringEmbedding(job.ticket, claim(text, 'Beacon '), async () => {
     await archive.rewrite(context.id, 'A correction.')
     await archive.rewrite(context.id, original)
+    expect(await processing(await revision(id))).toEqual({ status: 'unknown' })
   })
   expect(response.status).toBe(409)
   expect(await progress(id)).toEqual(before)
@@ -582,6 +678,7 @@ it('reserves a bounded daily budget across pause and resume, retaining pending e
   await control('pause')
   await control('resume', permissions)
   expect(await next()).toEqual({ idle: true })
+  expect(await processing(await revision(baseline.id))).toEqual({ status: 'limit' })
   await archive.payload.db.drizzle.execute(priorDay)
   const old = await next()
   expect(await next()).toEqual({ idle: true })
