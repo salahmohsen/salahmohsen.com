@@ -60,12 +60,16 @@ const citationMarkup =
 
 const sectionHeading =
   /(^|\n\n)#{2,3} ([A-Za-z]+(?: [A-Za-z]+)*|[ء-غف-ي]+(?: [ء-غف-ي]+)*)(?=\n\n\p{L})/gu
-const referenceHeading =
-  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes?|sources?|citations?|passages?|references?|originals?|id)\b|تدوين|يومي|(?:مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/iu
+const englishReferenceHeading =
+  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes?|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?|id)\b/iu
+const arabicReferenceHeading =
+  /تدوين|يومي|بي?بليو[جغ]رافيا|(?:مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هة]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
 
 function telegramProse(text: string) {
   return text.replace(sectionHeading, (heading, gap: string, title: string) =>
-    referenceHeading.test(title) ? heading : gap + title,
+    englishReferenceHeading.test(title) || arabicReferenceHeading.test(title)
+      ? heading
+      : gap + title,
   )
 }
 
