@@ -5,11 +5,14 @@ import hmac
 import json
 import re
 import sqlite3
+import time
 import unicodedata
+from uuid import uuid4
 
 from aiohttp import FormData, web
 
-from telegram_brain import STOP, PrivateFailure, fresh, owner_message, require
+from telegram_brain import STOP, PrivateFailure, forwarded, fresh, owner_message, require
+from telegram_delivery import DeliveryUnknown, ProtectedSend
 
 RESUME = ("Ordinary chat is paused. To return to Hermes, use Reply → /brain resume "
           "on this notice. Resend any ordinary message after confirmation.")
@@ -31,6 +34,9 @@ NOTICES = {
 UNAVAILABLE = ("Private reply unavailable. Ask again in a new message.",
                "الرد الخاص مش متاح. ابعت سؤالك تاني في رسالة جديدة.")
 BLOCKED = "Message withheld. No text was forwarded to ordinary chat."
+HANDOVER = ("Reply /hermes to this notice to start ordinary Hermes here. Keep private questions in Brain.\n"
+            "رد على الرسالة دي بـ /hermes عشان تبدأ هيرمس العادي هنا. خلّي الأسئلة الخاصة في برين.")
+ORDINARY = "Ordinary Hermes is ready. هيرمس العادي جاهز."
 
 
 def private_notice(code):
@@ -55,6 +61,14 @@ def reserved(message):
         if text.lstrip().startswith("/brain"):
             return True
     return False
+
+
+def direct_text(msg, owner):
+    return (owner_message(msg, owner)
+            and msg.keys() <= {"from", "chat", "message_id", "date", "text", "entities",
+                               "link_preview_options", "has_protected_content"}
+            and isinstance(msg.get("text"), str) and msg["text"].strip()
+            and len(msg["text"].encode("utf-16-le")) <= 6000)
 
 
 def clean(value):
@@ -92,7 +106,7 @@ async def multipart(request):
 
 
 class Proxy:
-    def __init__(self, db, config, api, brain):
+    def __init__(self, db, config, api, brain, *, separate=None):
         self.db = sqlite3.connect(db)
         self.db.execute("CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, kind TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS receipts(id INTEGER PRIMARY KEY, stamp INTEGER)")
@@ -100,10 +114,27 @@ class Proxy:
         self.owner = config["telegram"]
         self.local = config["local"]
         self.bot = self.local.split(":")[0]
+        self.send = ProtectedSend(api, self.owner, self.bot)
+        self.started = int(time.time())
+        self.ordinary_after = self.challenge = None
+        self.dedicated = None
         with self.db:
+            self.hold = bool(self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='handover'").fetchone())
+            if self.hold or config.get("telegram_mode") in ("separate", "hold"):
+                require(not brain and self.db.execute("SELECT owner FROM routing").fetchall() == [(self.owner,)])
+                self.hold = True
+                self.db.execute("CREATE TABLE IF NOT EXISTS handover(bot TEXT PRIMARY KEY, epoch TEXT)")
+                if separate:
+                    self.db.execute("INSERT OR IGNORE INTO handover VALUES (?,?)", (separate, str(uuid4())))
+                    rows = self.db.execute("SELECT bot,epoch FROM handover").fetchall()
+                    require(len(rows) == 1 and rows[0][0] == separate and separate != self.bot)
+                    self.dedicated = "brain:" + separate + ":" + rows[0][1]
+                else:
+                    self.db.execute("UPDATE handover SET epoch=?", (str(uuid4()),))
             self.db.execute("INSERT OR IGNORE INTO routing VALUES (?,NULL,0)", (self.owner,))
             self.db.execute("CREATE TABLE IF NOT EXISTS private_route(owner TEXT PRIMARY KEY, bot TEXT)")
-            if config.get("private_default") is True:
+            if config.get("private_default") is True or self.hold:
                 self.db.execute("INSERT OR IGNORE INTO private_route VALUES (?,?)", (self.owner, self.bot))
             binding = self.db.execute("SELECT owner,bot FROM private_route").fetchall()
             require(not binding or binding == [(self.owner, self.bot)])
@@ -130,13 +161,13 @@ class Proxy:
     def notice(self):
         return self.db.execute("SELECT notice FROM routing WHERE owner=?", (self.owner,)).fetchone()[0]
 
-    def resume(self, update, notice):
+    def resume(self, update, notice, command="/brain resume"):
         if notice is None or notice <= 0 or not fresh(update):
             return False
         msg = update["message"].copy()
         reply = msg.pop("reply_to_message", {})
         actor = reply.get("from", {})
-        return (msg.get("text") == "/brain resume" and owner_message(msg, self.owner)
+        return (msg.get("text") == command and direct_text(msg, self.owner)
                 and msg["message_id"] > notice and reply.get("message_id") == notice
                 and actor.get("is_bot") is True and str(actor.get("id")) == self.bot
                 and reply.get("chat", {}).get("type") == "private"
@@ -145,15 +176,11 @@ class Proxy:
     async def prompt(self, reason, resumed=False):
         text = reason if resumed else (reason + "\n" if reason else "") + (PRIVATE if self.private_default else RESUME)
         try:
-            async with asyncio.timeout(10):
-                sent = await self.api("sendMessage", dict(chat_id=self.owner, text=text,
-                                                          protect_content=True))
+            mid = await self.send(text)
             if not resumed:
-                require(sent["chat"]["type"] == "private" and str(sent["chat"]["id"]) == self.owner
-                        and type(sent["message_id"]) is int and sent["message_id"] > 0)
                 with self.db:
                     self.db.execute("UPDATE routing SET notice=? WHERE owner=? AND notice=0",
-                                    (sent["message_id"], self.owner))
+                                    (mid, self.owner))
         except Exception:
             return False
         return True
@@ -166,6 +193,8 @@ class Proxy:
                 reason = STOP
             elif self.brain and reserved(msg):
                 reason = await self.brain.admit(update)
+                if isinstance(reason, DeliveryUnknown):
+                    return
         await self.prompt(reason)
 
     async def intercept(self, update, mid, notice):
@@ -227,12 +256,49 @@ class Proxy:
 
     async def chat(self, update):
         reason = await self.brain.admit(update)
-        if reason:
+        if reason and not isinstance(reason, DeliveryUnknown):
             self.serving.continuation = None
             code = str(reason) if isinstance(reason, PrivateFailure) else None
             await self.prompt(private_notice(code), True)
 
+    async def handover(self, update):
+        msg = update.get("message") or update.get("edited_message") or {}
+        mid = msg.get("message_id")
+        if (not self.dedicated or type(mid) is not int or mid <= 0 or
+                str(msg.get("chat", {}).get("id")) != self.owner):
+            return False
+        with self.db:
+            if "edited_message" not in update:
+                if not self.db.execute("UPDATE routing SET boundary=? WHERE owner=? AND boundary<?",
+                                       (mid, self.owner, mid)).rowcount:
+                    return False
+            if not self.db.execute("INSERT OR IGNORE INTO receipts VALUES (?,unixepoch())",
+                                   (update["update_id"],)).rowcount:
+                return False
+        new = fresh(update) and msg["date"] > self.started
+        plain = new and direct_text(msg, self.owner)
+        try:
+            if new and self.resume(update, self.challenge, "/hermes"):
+                self.challenge = None
+                self.ordinary_after = await self.send(ORDINARY)
+            elif plain and msg["text"] == "/hermes":
+                self.ordinary_after = self.challenge = None
+                self.challenge = await self.send(HANDOVER)
+            elif (plain and self.ordinary_after and mid > self.ordinary_after
+                  and not reserved(msg) and not msg["text"].lstrip().startswith("/hermes ")):
+                update["message"] = {k: msg[k] for k in ("from", "chat", "date", "message_id", "text")}
+                with self.db:
+                    self.remember(mid, "in")
+                return True
+            else:
+                self.ordinary_after = None
+        except DeliveryUnknown:
+            self.ordinary_after = self.challenge = None
+        return False
+
     async def route(self, update):
+        if self.hold:
+            return await self.handover(update)
         notice = self.notice
         if "callback_query" in update:
             query = update["callback_query"]
@@ -258,9 +324,11 @@ class Proxy:
                 return False
             return await self.protected(update, msg, mid, notice)
         if mid <= boundary and "message" in update:
-            return prior == "in" and not reserved(msg)
+            return prior == "in" and not reserved(msg) and not forwarded(msg)
         if reserved(msg) or notice is not None:
             await self.intercept(update, mid, notice)
+            return False
+        if forwarded(msg):
             return False
         if "edited_message" in update and prior != "in":
             return False
@@ -301,6 +369,7 @@ class Proxy:
         require(not ({"business_connection_id", "inline_message_id", "message_thread_id",
                       "direct_messages_topic_id", "from_chat_id"} & data.keys()))
         if method.startswith("edit") or method in ("deleteMessage", "setMessageReaction"):
+            require(not self.hold or self.ordinary_after and int(data["message_id"]) > self.ordinary_after)
             require(self.kind(data["message_id"]) == "out" or
                     (method == "setMessageReaction" and self.kind(data["message_id"]) == "in"))
         for key in ("reply_to_message_id", "reply_parameters"):
@@ -310,6 +379,7 @@ class Proxy:
                     params = json.loads(value) if isinstance(value, str) else value
                     require("chat_id" not in params and "quote" not in params)
                     value = params["message_id"]
+                require(not self.hold or self.ordinary_after and int(value) > self.ordinary_after)
                 require(self.kind(value) in ("in", "out"))
         payload = data
         if files:

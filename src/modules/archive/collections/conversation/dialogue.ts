@@ -109,12 +109,14 @@ function execute(
 const lifetime = 10 * 60 * 1000
 type Context = {
   version: string
+  deliveryIdentity?: string
+  deliveryDeadline: number
   messages: Message[]
   continuation: string
   expires: number
   timer: NodeJS.Timeout
 }
-type Turn = { question: string; continuation?: string }
+type Turn = { question: string; continuation?: string; deliveryIdentity?: string }
 
 function resume(turn: Turn, prior: Context | undefined, version: string) {
   if (!turn.continuation) return []
@@ -156,12 +158,28 @@ export class Conversations {
     this.contexts.delete(host)
   }
 
+  async confirm(req: PayloadRequest, actor: Principal, identity: string, continuation: string) {
+    const context = this.contexts.get(actor.environment)
+    if (context?.deliveryIdentity !== identity || context.continuation !== continuation)
+      throw new ConversationError('restart')
+    const current = await trustedRead(req, actor, context.deliveryDeadline)
+    req.signal?.throwIfAborted()
+    if (
+      this.contexts.get(actor.environment) !== context ||
+      current.version !== context.version ||
+      Date.now() >= context.deliveryDeadline
+    )
+      throw new ConversationError('restart')
+    return { approved: true }
+  }
+
   async answer(
     req: PayloadRequest,
     actor: Principal,
     turn: Turn,
     infer: (input: Inference, signal: AbortSignal) => Promise<Decision>,
   ) {
+    const { deliveryIdentity } = turn
     const host = actor.environment
     const prior = this.contexts.get(host)
     this.clear(host)
@@ -183,7 +201,7 @@ export class Conversations {
       const messages = resume(turn, prior, version)
       messages.push({ role: 'user', text: turn.question })
       const steps: Step[] = []
-      const citations = new Citations()
+      const citations = new Citations(!!deliveryIdentity)
       const check = async () => {
         const current = await read()
         if (current.version !== version) throw new ConversationError('restart')
@@ -208,6 +226,8 @@ export class Conversations {
           timer.unref()
           this.contexts.set(host, {
             version,
+            deliveryIdentity,
+            deliveryDeadline: deadline,
             messages,
             continuation,
             expires: Date.now() + lifetime,

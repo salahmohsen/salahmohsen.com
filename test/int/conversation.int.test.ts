@@ -468,6 +468,24 @@ it('keeps the grant across logins and denies session, environment and revision r
   expect((await ask()).status).toBe(200)
 })
 
+it('retains the dashboard and original broker limits without a live delivery capability', async () => {
+  await change('grant')
+  await change('grant', 'telegram')
+  infer = async () => ({ answer: '🌧'.repeat(2000) })
+  expect((await ask()).status).toBe(200)
+  expect((await chat({ turn })).status).toBe(200)
+  infer = async () => ({ answer: '🌧'.repeat(2001) })
+  const desk = await ask()
+  const original = await chat({ turn })
+  expect(desk.status).toBe(409)
+  expect(await desk.json()).toEqual({ error: 'Unavailable' })
+  expect(original.status).toBe(409)
+  expect(await original.json()).toEqual({ error: 'length' })
+  expect((await chat({ turn, multipart: true })).status).toBe(403)
+  expect((await chat({ turn, confirm: randomUUID() })).status).toBe(409)
+  await change('disconnect', 'telegram')
+})
+
 it('reports missing Telegram access without inference when the grant outlives its permit', async () => {
   await change('grant', 'telegram')
   const grant = await archive.payload.kv.get<{ revision: string }>(

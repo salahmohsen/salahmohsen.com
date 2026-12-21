@@ -16,7 +16,7 @@ import { Conversations } from './dialogue'
 import type { Admission, Broker } from './broker'
 
 const closed = () => reply({ error: 'Unavailable' }, 409)
-const event = z.strictObject({ turn: z.uuid() })
+const event = z.strictObject({ turn: z.uuid(), confirm: z.uuid().optional() })
 function refuse(): never {
   throw new Error('Unavailable')
 }
@@ -57,7 +57,7 @@ function telegramRoute(
     if (!user || !pin?.startsWith([owner, user.id, ''].join(':')) || !parsed.success)
       return denied()
     try {
-      const { turn } = parsed.data
+      const { turn, confirm } = parsed.data
       return reply(
         await answer(
           req,
@@ -76,7 +76,7 @@ function telegramRoute(
                 refuse()
             },
           },
-          { environment: 'telegram', turn },
+          { environment: 'telegram', turn, confirm },
         ),
       )
     } catch (error) {
@@ -85,9 +85,8 @@ function telegramRoute(
     }
   }
 }
-function service(owner: number, broker?: Broker, pin?: string) {
-  const chats = new Conversations()
-  const inspect = async (admission: Admission) => {
+function inspector(owner: number, broker?: Broker, pin?: string) {
+  return async (admission: Admission) => {
     if (!broker) return refuse()
     const live = await broker.inspect(admission)
     if (
@@ -100,6 +99,10 @@ function service(owner: number, broker?: Broker, pin?: string) {
       return refuse()
     return live
   }
+}
+function service(owner: number, broker?: Broker, pin?: string) {
+  const chats = new Conversations()
+  const inspect = inspector(owner, broker, pin)
   async function connection(req: PayloadRequest, actor: Principal, host: Environment) {
     const [active, live] = await Promise.all([
       status(req, actor, host),
@@ -116,7 +119,7 @@ function service(owner: number, broker?: Broker, pin?: string) {
   async function answer(
     req: PayloadRequest,
     actor: Principal,
-    admission: Admission,
+    { confirm, ...admission }: Admission & { confirm?: string },
     turn?: { question: string; continuation?: string },
   ) {
     if (!broker) throw new ConversationError('access')
@@ -132,8 +135,16 @@ function service(owner: number, broker?: Broker, pin?: string) {
         await actor.verify()
       },
     }
-    return chats.answer(req, principal, input, (details, signal) =>
-      broker.infer({ ...admission, instance: live.instance }, details, signal),
+    const multipart = admission.environment === 'telegram' && live.multipart
+    if (confirm) {
+      if (!multipart) return refuse()
+      return chats.confirm(req, principal, identity, confirm)
+    }
+    return chats.answer(
+      req,
+      principal,
+      { ...input, deliveryIdentity: multipart ? identity : undefined },
+      (details, signal) => broker.infer({ ...admission, instance: live.instance }, details, signal),
     )
   }
 

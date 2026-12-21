@@ -11,6 +11,7 @@ from uuid import uuid4
 from aiohttp import web
 
 from telegram_brain import PrivateFailure, require
+from telegram_delivery import DeliveryUnknown, parts
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
 TELEGRAM = "archive/conversation/telegram"
@@ -64,17 +65,42 @@ async def respond(infer, frame):
 
 
 class Dialogue:
-    def __init__(self, config, site, infer):
+    def __init__(self, config, site, infer, *, dedicated=None):
         self.config, self.site, self.infer = config, site, infer
+        self.dedicated = dedicated
         self.instance = str(uuid4())
         self.active = self.continuation = self.seen = None
 
-    async def ask(self, turn):
+    async def ask(self, turn, deliver):
         turn.verify()
         self.seen = time.monotonic()
+        sending = False
+        try:
+            async with asyncio.timeout(120):
+                result = await self.exchange(turn)
+                continuation = result["continuation"]
+                for chunk in parts(result["answer"]):
+                    if sending:
+                        await asyncio.sleep(1)
+                    approval = await self.exchange(turn, confirm=continuation)
+                    require(approval.get("approved") is True)
+                    turn.verify()
+                    sending = True
+                    await deliver(chunk)
+                turn.verify()
+                self.continuation = continuation
+        except Exception as error:
+            if sending:
+                raise DeliveryUnknown() from None
+            if isinstance(error, TimeoutError):
+                raise PrivateFailure("timeout") from None
+            raise
+
+    async def exchange(self, turn, **fields):
+        turn.verify()
         checks = asyncio.Queue()
         self.active = (turn, checks)
-        request = asyncio.create_task(self.site(TELEGRAM, dict(turn=turn.sid)))
+        request = asyncio.create_task(self.site(TELEGRAM, dict(turn=turn.sid, **fields)))
         pending = None
         try:
             while not request.done():
@@ -87,10 +113,7 @@ class Dialogue:
             result = request.result()
             if "error" in result:
                 raise PrivateFailure(result["error"])
-            self.continuation = result["continuation"]
-            return result["answer"]
-        except TimeoutError:
-            raise PrivateFailure("timeout") from None
+            return result
         finally:
             self.active = None
             if pending:
@@ -104,9 +127,9 @@ class Dialogue:
         if host == "dashboard":
             require(sid is None)
             return dict(live, binding="dashboard:" + cfg["host"])
-        require(host == "telegram" and cfg.get("private_default") is True)
-        live["binding"] = ":".join(map(str, (cfg["owner"], cfg["agent"], cfg["telegram"],
-                                             cfg["local"].split(":")[0])))
+        require(host == "telegram" and (self.dedicated or cfg.get("private_default") is True))
+        bot = self.dedicated or cfg["local"].split(":")[0]
+        live["binding"] = ":".join(map(str, (cfg["owner"], cfg["agent"], cfg["telegram"], bot)))
         if sid is None:
             require(self.seen is not None and time.monotonic() - self.seen < 600)
             return live
@@ -114,7 +137,7 @@ class Dialogue:
         check = asyncio.get_running_loop().create_future()
         self.active[1].put_nowait(check)
         async with asyncio.timeout(2):
-            live.update(turn=sid, question=await check)
+            live.update(turn=sid, question=await check, multipart=True)
         if self.continuation:
             live["continuation"] = self.continuation
         return live
@@ -129,7 +152,7 @@ class Dialogue:
             require(data["instance"] == self.instance and (host == "dashboard" or sid))
             result = await respond(self.infer, data["input"])
             require(await self.inspect(host, sid) == live)
-            return web.json_response(result)
+            return web.json_response(result, dumps=lambda data: json.dumps(data, ensure_ascii=False))
         except Exception:
             return web.json_response({}, status=403)
 
