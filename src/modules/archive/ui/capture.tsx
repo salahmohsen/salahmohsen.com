@@ -3,6 +3,7 @@
 import { useRef, useState, type SubmitEvent } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { Button } from '@/components/arc/button/button'
+import { Checkbox } from '@/components/arc/checkbox/checkbox'
 import { Input } from '@/components/arc/input/input'
 import { Select } from '@/components/arc/select/select'
 import { Textarea } from '@/components/arc/textarea/textarea'
@@ -33,12 +34,16 @@ const destinationFor = (target: Target | null) => {
 
 type WritingProps = {
   linked: boolean
+  log: boolean
   draft: Draft
   change: (fields: Partial<Draft>) => void
 }
 
-function useWritingDetails(draft: Draft) {
+function useWritingDetails(draft: Draft, log: boolean) {
   const { t, day } = useCopy()
+  const writingNow = t('Writing now', 'بكتب دلوقتي')
+  const encounterDate = draft.date ? day(draft.date) : t('Today in Cairo', 'اليوم في القاهرة')
+  const writingDate = draft.writtenAt === 'now' ? writingNow : day(draft.writtenAt)
   const kinds = [
     { value: 'diary', label: t('Diary', 'يوميات') },
     { value: 'note', label: t('Note', 'ملاحظة') },
@@ -49,13 +54,14 @@ function useWritingDetails(draft: Draft) {
   return {
     kinds,
     kindLabel: kinds.find((item) => item.value === draft.kind)?.label,
-    dateLabel: draft.date ? day(draft.date) : t('Today in Cairo', 'اليوم في القاهرة'),
+    writingNow,
+    dateLabel: log ? encounterDate : writingDate,
   }
 }
 
-function WritingOptions({ linked, draft, change }: WritingProps) {
+function WritingOptions({ linked, log, draft, change }: WritingProps) {
   const { ar, t } = useCopy()
-  const { kinds, kindLabel, dateLabel } = useWritingDetails(draft)
+  const { kinds, kindLabel, dateLabel, writingNow } = useWritingDetails(draft, log)
   return (
     <details>
       <summary>
@@ -71,14 +77,21 @@ function WritingOptions({ linked, draft, change }: WritingProps) {
           dir="auto"
           value={draft.title}
           onChange={(event) => change({ title: event.target.value })}
-          label={t('Title (defaults to date)', 'العنوان (التاريخ تلقائيًا)')}
+          label={t('Title (optional)', 'العنوان (اختياري)')}
         />
         <Input
           name="date"
           type="date"
           value={draft.date}
           onChange={(event) => change({ date: event.target.value })}
-          label={t('Date (today in Cairo if empty)', 'التاريخ (اليوم في القاهرة إن تركته فارغًا)')}
+          label={
+            log
+              ? t(
+                  'Encounter date (defaults to today in Cairo)',
+                  'تاريخ اللقاء (اليوم في القاهرة تلقائيًا)',
+                )
+              : t('Context date (optional)', 'تاريخ السياق (اختياري)')
+          }
         />
         {!linked && (
           <Select
@@ -91,6 +104,20 @@ function WritingOptions({ linked, draft, change }: WritingProps) {
           />
         )}
         <Language value={draft.language} onChange={(language) => change({ language })} />
+        <Checkbox
+          label={writingNow}
+          checked={draft.writtenAt === 'now'}
+          onCheckedChange={(checked) => change({ writtenAt: checked === true ? 'now' : '' })}
+        />
+        {draft.writtenAt !== 'now' && (
+          <Input
+            name="writtenAt"
+            type="date"
+            label={t('Writing date (blank if unknown)', 'تاريخ الكتابة (سيبه فاضي لو مش معروف)')}
+            value={draft.writtenAt}
+            onChange={(event) => change({ writtenAt: event.target.value })}
+          />
+        )}
       </div>
     </details>
   )
@@ -226,7 +253,7 @@ export function CaptureForm(props: CaptureProps) {
             required={!log}
             label={log ? t('Reflection (optional)', 'تأمل (اختياري)') : t('Write', 'اكتب')}
           />
-          <WritingOptions linked={!!target} draft={draft} change={change} />
+          <WritingOptions linked={!!target} log={log} draft={draft} change={change} />
         </div>
         <CaptureActions log={log} pending={operation.pending} empty={!draft.body.trim()} />
       </fieldset>

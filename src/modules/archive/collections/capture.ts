@@ -2,12 +2,13 @@ import { sql } from '@payloadcms/db-postgres'
 import type { Endpoint, PayloadRequest } from 'payload'
 import type { Entry, Source } from '@/payload-types'
 import { capturePath, captureRequest, type Capture, type Receipt } from '../model/capture'
+import { cairoDay } from '../model/correspondence'
 import { plainTextToLexical } from '../model/entry-text'
 import { shareSenderNames } from './entry-links'
 import { inTransaction, txRows } from './db'
 import { ownerRequest, reply } from './owner-request'
 
-const target = async (req: PayloadRequest, input: Capture) => {
+const target = async (req: PayloadRequest, input: Capture, now: Date) => {
   if (input.action === 'write') return {}
   if (input.action === 'reflect') {
     const { rows } = await txRows<{ source: number }>(
@@ -25,6 +26,7 @@ const target = async (req: PayloadRequest, input: Capture) => {
   if (!work) throw new Error('Missing work')
   if (input.action === 'about') return { source: input.source }
   if (work.type === 'film' || work.type === 'series') throw new Error('Use Trakt')
+  const encounterDate = input.date ?? cairoDay(now)!
   const encounter = await req.payload.create({
     collection: 'encounters',
     req,
@@ -33,18 +35,34 @@ const target = async (req: PayloadRequest, input: Capture) => {
     data: {
       source: input.source,
       activity: work.type === 'podcast' ? 'listened' : 'read',
-      occurredAt: input.date,
+      occurredAt: encounterDate,
       datePrecision: 'exact',
       origin: 'manual',
     },
   })
-  return { source: input.source, encounter: encounter.id }
+  return { source: input.source, encounter: encounter.id, encounterDate }
+}
+
+function writingDates(
+  writing: NonNullable<Capture['writing']>,
+  occurredAt: string | null,
+  now: Date,
+) {
+  const writtenAt = writing.writtenAt === 'now' ? now.toISOString() : (writing.writtenAt ?? null)
+  const fallback = writing.language.startsWith('ar') ? 'بدون عنوان' : 'Untitled'
+  return {
+    title: writing.title || (occurredAt ?? cairoDay(writtenAt) ?? fallback),
+    writtenAt,
+    occurredAt,
+    datePrecision: occurredAt ? 'exact' : 'undated',
+  } satisfies Partial<Entry>
 }
 
 const save = (req: PayloadRequest, input: Capture) =>
   inTransaction<Receipt>(req, async () => {
+    const now = new Date()
     if (input.writing) await shareSenderNames(req)
-    const { source, encounter } = await target(req, input)
+    const { source, encounter, encounterDate } = await target(req, input, now)
     const { date, writing } = input
     if (!writing) return { encounter }
     const entry = await req.payload.create({
@@ -53,13 +71,10 @@ const save = (req: PayloadRequest, input: Capture) =>
       overrideAccess: false,
       depth: 0,
       data: {
-        title: writing.title || date,
+        ...writingDates(writing, date ?? encounterDate ?? null, now),
         body: plainTextToLexical(writing.body) as Entry['body'],
         language: writing.language,
         kind: input.action === 'write' ? input.kind : 'reflection',
-        writtenAt: date,
-        occurredAt: date,
-        datePrecision: 'exact',
         encounters: encounter ? [encounter] : [],
         subjects: source ? [{ relationTo: 'sources', value: source }] : [],
       },

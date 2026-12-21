@@ -21,8 +21,8 @@ function reference(note: Library['notes'][number], entryId: number, lang: Langua
     (precision === 'circa' ? '≈ ' : '') + (event?.slice(0, lengths[precision]) || unknown)
   const span = `[0, ${Array.from(body).length})`
   return lang === 'ar'
-    ? `تدوينة ${entryId} · المقطع ${span} · الكتابة ${written ?? unknown} · الحدث ${date}`
-    : `Entry ${entryId} · passage ${span} · written ${written ?? unknown} · event ${date}`
+    ? `تدوينة ${entryId} · المقطع ${span} · الكتابة المسجلة ${written ?? unknown} · السياق ${date}`
+    : `Entry ${entryId} · passage ${span} · recorded writing ${written ?? unknown} · context ${date}`
 }
 
 function provenance(library: Library, opened: Trace['opened'], lines: string[], lang: Language) {

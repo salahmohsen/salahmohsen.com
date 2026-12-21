@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { handleEndpoints } from 'payload'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, onTestFinished } from 'vitest'
 import { revoke } from '@/modules/archive/collections/access/permits'
 import { conversationEndpoints } from '@/modules/archive/collections/conversation/endpoints'
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
@@ -16,6 +16,7 @@ let cookie: string
 const instance = randomUUID()
 const turn = randomUUID()
 let telegram = '747474'
+let telegramContinuation: string | undefined
 let connected = true
 let infer: Broker['infer'] = async () => ({ answer: 'Synthetic' })
 const pin = () => [owner, archive.agentId, '747474'].join(':')
@@ -25,7 +26,8 @@ const broker: Broker = {
     const { environment } = admission
     const binding =
       environment === 'dashboard' ? 'desk' : [owner, archive.agentId, telegram, '12345'].join(':')
-    return { ...admission, owner, binding, instance, question: 'Synthetic' }
+    const continuation = environment === 'telegram' ? telegramContinuation : undefined
+    return { ...admission, owner, binding, instance, question: 'Synthetic', continuation }
   },
   infer: (...args) => infer(...args),
 }
@@ -178,8 +180,8 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
   const answer = await (await ask()).json()
   expect(answer.answer).toBe(
     'My interpretation\nIt depends on the visit.\n\nPassages checked\n' +
-      `Entry ${a.id} · passage [21, 35) · written unknown · event unknown\n` +
-      `Entry ${b.id} · passage [2, 17) · written unknown · event unknown`,
+      `Entry ${a.id} · passage [21, 35) · recorded writing unknown · context unknown\n` +
+      `Entry ${b.id} · passage [2, 17) · recorded writing unknown · context unknown`,
   )
   expect(await signature()).toEqual(before)
   expect(
@@ -187,6 +189,77 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
   ).not.toMatch(/orchard|visit|changed/u)
   await archive.rewrite(a.id, 'Edited.')
   expect((await ask(answer.continuation)).status).toBe(409)
+})
+
+it.each(['dashboard', 'telegram'] as const)(
+  'refreshes trusted time only on a new %s turn and rejects replay',
+  async (host) => {
+    await change('grant', host)
+    onTestFinished(async () => {
+      await change('disconnect', host)
+    })
+    const send = async (continuation?: string) => {
+      if (host === 'dashboard') return ask(continuation)
+      telegramContinuation = continuation
+      try {
+        return await chat({ turn })
+      } finally {
+        telegramContinuation = undefined
+      }
+    }
+    const frames: string[] = []
+    const start = Date.now()
+    infer = async (_, { guide, messages, steps }) => {
+      expect(JSON.stringify(messages)).not.toContain('Africa/Cairo')
+      frames.push(guide.split('\n')[0]!)
+      if (!steps.length) return { call: 'list', name: 'browse_originals', input: {} }
+      return insufficient
+    }
+    const first = await (await send()).json()
+    const follow = Date.now()
+    expect(first.continuation).toBeDefined()
+    expect((await send(first.continuation)).status).toBe(200)
+    expect((await send(first.continuation)).status).toBe(409)
+    expect(frames).toEqual([frames[0], frames[0], frames[2], frames[2]])
+    const instants = frames.map((frame) => {
+      expect(frame).toContain('Africa/Cairo')
+      return Date.parse(frame.match(/\S+Z\b/u)![0])
+    })
+    expect(instants[0]).toBeGreaterThanOrEqual(start)
+    expect(instants[2]).toBeGreaterThanOrEqual(follow)
+    expect(instants[2]).toBeGreaterThan(instants[0]!)
+    expect(instants[2]).toBeLessThanOrEqual(Date.now())
+  },
+)
+
+it('keeps a historical plan separate from a mention and a later report', async () => {
+  const plan = await archive.entry('بكرة هنزرع نعناع.', {
+    writtenAt: '2025-07-03T21:30:00Z',
+    occurredAt: '2019-06-03',
+    datePrecision: 'month',
+  })
+  const mention = await archive.entry('The mint was mentioned again.', { writtenAt: null })
+  const report = await archive.entry('زرعنا النعناع فعلًا.', { writtenAt: '2025-07-08' })
+  await change('grant')
+  const dates = { writtenAt: '2025-07-04', occurredAt: '2019-06', datePrecision: 'month' }
+  infer = async (_, { guide, steps }) => {
+    expect(guide).toContain('reliable historical anchor')
+    expect(guide).toContain('A date passing never confirms a plan')
+    if (!steps.length) return { call: 'list', name: 'browse_originals', input: {} }
+    expect(steps[0]?.result).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ entryId: plan.id, ...dates })]),
+    })
+    const next = [plan, mention, report][steps.length - 1]
+    if (next) return reread(next.id)
+    expect(steps[1]?.result).toMatchObject(dates)
+    expect(steps[2]?.result).toMatchObject({ writtenAt: null, occurredAt: null })
+    const { handle } = steps[3]!.result as { handle: string }
+    return cite('التأكيد جه في رواية لاحقة.', { handle, anchor: 'زرعنا النعناع' })
+  }
+  const response = await post({ action: 'ask', question: 'هل الزرع حصل ولا كان مجرد خطة؟' })
+  expect((await response.json()).answer).toContain(
+    `تدوينة ${report.id} · المقطع [0, 13) · الكتابة المسجلة 2025-07-08 · السياق غير معروف`,
+  )
 })
 
 it('distinguishes a later recollection from a dated event before choosing a reread', async () => {
@@ -219,15 +292,15 @@ it('distinguishes a later recollection from a dated event before choosing a rere
         entryId: recollection.id,
         count: 1,
         offsets: [0],
-        occurredAt,
+        occurredAt: '2018',
         datePrecision: 'circa',
-        writtenAt,
+        writtenAt: '2025-03-11',
       },
       {
         entryId: crossing.id,
         count: 1,
         offsets: [0],
-        occurredAt: '2021-02-03T00:00:00.000Z',
+        occurredAt: '2021-02-03',
         datePrecision: 'exact',
         writtenAt: null,
       },
@@ -317,7 +390,7 @@ it('locates a unique raw Unicode phrase on a later page and retains only the del
     'قراءتي المحتملة\n' +
       reading +
       '\n\nالمقاطع اللي راجعتها\n' +
-      `تدوينة ${entry.id} · المقطع [13, 25) · الكتابة 2025-03-11 · الحدث ≈ 2018`,
+      `تدوينة ${entry.id} · المقطع [13, 25) · الكتابة المسجلة 2025-03-11 · السياق ≈ 2018`,
   )
   const follow = 'طيب، خلينا ناخد 5 دقايق.'
   infer = async (_, { messages, steps }) => {
@@ -444,7 +517,7 @@ it.each([
     }
     const { answer } = await (await ask()).json()
     expect(answer.split('\n').at(-1)).toBe(
-      `Entry ${entry.id} · passage [0, 19) · written unknown · event ${expected}`,
+      `Entry ${entry.id} · passage [0, 19) · recorded writing unknown · context ${expected}`,
     )
   },
 )

@@ -297,9 +297,61 @@ it('rejects unauthorized capture and rolls back a log if its reflection fails', 
       overrideAccess: true,
     })
     expect(saved.encounters).toEqual([watched.id])
+    expect(saved).toMatchObject({ writtenAt: null, occurredAt: date + 'T00:00:00.000Z' })
     expect(saved.subjects).toEqual([{ relationTo: 'sources', value: movie.id }])
     expect(await archive.count('encounters', { source: { equals: movie.id } })).toBe(1)
     await payload.delete({ collection: 'encounters', id: watched.id, overrideAccess: true })
+  } finally {
+    await payload.delete({ collection: 'users', id: owner.id, overrideAccess: true })
+  }
+})
+
+it('dates only new writing by server time and preserves historical and unknown dates on edits', async () => {
+  const { payload, tag } = archive
+  const data = { email: tag + '-writer@example.org', password: randomUUID() }
+  const owner = await archive.make('users', data)
+  try {
+    const jwt = 'JWT ' + (await payload.login({ collection: 'users', data })).token
+    const write = async (writtenAt: string | null, date?: string) => {
+      const writing = { body: 'بكرة ممكن نزرع نعناع.', language: 'ar-eg', title: tag, writtenAt }
+      const response = await post({ action: 'write', kind: 'note', writing, date }, jwt, '/capture')
+      expect(response.status).toBe(200)
+      const { entry } = await response.json()
+      return payload.findByID({ collection: 'entries', id: entry, overrideAccess: true })
+    }
+    const start = Date.now()
+    const fresh = await write('now')
+    expect(Date.parse(fresh.writtenAt!)).toBeGreaterThanOrEqual(start)
+    expect(Date.parse(fresh.writtenAt!)).toBeLessThanOrEqual(Date.now())
+    expect(fresh).toMatchObject({ occurredAt: null, datePrecision: 'undated' })
+    const past = await write('2020-03-12', '2016-02-01')
+    expect(past).toMatchObject({
+      writtenAt: '2020-03-12T00:00:00.000Z',
+      occurredAt: '2016-02-01T00:00:00.000Z',
+      datePrecision: 'exact',
+    })
+    const unknown = await write(null, '2015-08-01')
+    expect(unknown.writtenAt).toBeNull()
+    for (const { id, writtenAt, occurredAt } of [fresh, past, unknown]) {
+      const edited = await payload.update({
+        collection: 'entries',
+        id,
+        overrideAccess: true,
+        data: { title: tag + ' edited' },
+      })
+      expect(edited).toMatchObject({ writtenAt, occurredAt })
+    }
+    await payload.update({
+      collection: 'entries',
+      id: fresh.id,
+      overrideAccess: true,
+      data: { writtenAt: '2025-12-31T22:05:00Z' },
+    })
+    const shelf = await post({ pin: fresh.id, date: '2026-01-01' }, jwt, '/browse')
+    expect(await shelf.json()).toMatchObject({
+      items: [{ id: fresh.id, date: '2026-01-01', precision: 'exact' }],
+      years: { '2026': 1 },
+    })
   } finally {
     await payload.delete({ collection: 'users', id: owner.id, overrideAccess: true })
   }

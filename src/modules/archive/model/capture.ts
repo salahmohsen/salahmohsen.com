@@ -3,12 +3,13 @@ import { languages } from './archive-options'
 
 export const capturePath = '/archive/capture'
 const id = z.int().positive()
+const date = z.iso.date().optional()
 const writing = z.strictObject({
   body: z.string().refine((text) => text.trim().length > 0),
   title: z.string().trim(),
   language: z.enum(languages),
+  writtenAt: z.union([z.literal('now'), z.iso.date()]).nullish(),
 })
-const date = z.iso.date()
 export const captureRequest = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('write'),

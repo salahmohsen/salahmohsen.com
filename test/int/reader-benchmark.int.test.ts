@@ -22,7 +22,7 @@ it('accepts an alternative, detects a reversed timeline, false claim and bad Uni
   const later = sample.id('kilnAlso')
   const opened = [passage(later), passage(past)]
   const trace = { opened, reads: 2, clipped: 0 }
-  const answer = `My interpretation\nCooling went from overnight to part of a day.\n\nPassages checked\nEntry ${past} · passage [0, 53) · written 2025-03-08 · event ≈ 2013\nEntry ${later} · passage [0, 43) · written 2021-10-01 · event 2021-10`
+  const answer = `My interpretation\nCooling went from overnight to part of a day.\n\nPassages checked\nEntry ${past} · passage [0, 53) · recorded writing 2025-03-08 · context ≈ 2013\nEntry ${later} · passage [0, 43) · recorded writing 2021-10-01 · context 2021-10`
   const grade = (text: string) => score(sample, cases[0]!, 'en', { trace, answer: text })
   expect(grade(answer)).toMatchObject({ all: 1, event: 1, writing: 0, supported: 1, broken: 0 })
   expect(grade(answer.replace('overnight to part of a day', 'morning to overnight'))).toMatchObject(
@@ -50,7 +50,7 @@ it('does not credit a missing opposing account or treat silence as evidence', ()
   expect(grade()).toMatchObject({ all: 1, counter: 1 })
   expect(score(sample, blank, 'en', { trace, answer })).toMatchObject({ all: 0, abstain: 1 })
   const fare = sample.id('fare')
-  const unsupported = `My interpretation\nThe fare doubled.\n\nPassages checked\nEntry ${fare} · passage [0, 38) · written unknown · event unknown`
+  const unsupported = `My interpretation\nThe fare doubled.\n\nPassages checked\nEntry ${fare} · passage [0, 38) · recorded writing unknown · context unknown`
   expect(score(sample, blank, 'en', { trace, answer: unsupported })).toMatchObject({
     abstain: 0,
     unsupported: 1,

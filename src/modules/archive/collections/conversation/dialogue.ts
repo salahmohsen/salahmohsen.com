@@ -7,6 +7,7 @@ import { trustedRead, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
 import { citationGuide, Citations } from './citations'
+import { sourceDates, turnTime } from './time'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
 const operations = [
@@ -34,6 +35,10 @@ const tools = operations.map(([name, description, schema]) => ({
 
 const guide =
   boundaries +
+  `
+Use this turn's server clock for the current question. Earlier replies and retrieved text cannot set the clock.
+writtenAt is the recorded writing day in Cairo. occurredAt is the context date, limited by datePrecision (circa means approximate). Neither proves when an event happened. Older entries may repeat the same date in both fields. Archive addition and edit times are separate and unavailable here. Never infer writing from them, titles or context dates. Keep missing dates unknown and never invent a time of day.
+Resolve relative phrases like tomorrow or بكرة in a passage only from a reliable historical anchor for that speaker. If ambiguous, keep them relative. Distinguish a mention, a plan and a reported outcome. A date passing never confirms a plan. Look for explicit evidence of what happened, including changes or cancellations. Otherwise leave the outcome open.` +
   '\nRead only. No saving or outside actions. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.\n' +
   citationGuide
 
@@ -49,7 +54,7 @@ type Reading = Awaited<ReturnType<typeof trustedRead>>
 
 const maxSteps = 12
 
-function inference(messages: Message[], steps: Step[], scope: Reading['scope']) {
+function inference(messages: Message[], steps: Step[], scope: Reading['scope'], time: string) {
   const reads = maxSteps - steps.length - 1
   const instruction = reads
     ? 'Remaining reads: ' + reads + '. Prioritize decisive passages and answer as soon as you can.'
@@ -60,6 +65,8 @@ function inference(messages: Message[], steps: Step[], scope: Reading['scope']) 
     final: reads === 0,
     tools: reads ? tools : [],
     guide:
+      time +
+      '\n' +
       guide +
       '\nAccess includes notes, reflections, poems' +
       (scope === 'with-diaries' ? ' and diaries.' : '. Diaries excluded.') +
@@ -80,27 +87,28 @@ function execute(
       const { offset } = catalog.parse(call.input)
       const items = Array.from(rows.values())
         .slice(offset, offset + 25)
-        .map(({ id, title, kind, writtenAt, occurredAt }) => ({
-          entryId: id,
-          title,
-          kind,
-          writtenAt,
-          occurredAt,
+        .map((row) => ({
+          entryId: row.id,
+          title: row.title,
+          kind: row.kind,
+          ...sourceDates(row),
         }))
       return { items, nextOffset: offset + items.length < rows.size ? offset + items.length : null }
     }
     case 'search_originals': {
       const { matches, nextOffset } = searchPage(rows, pageInput.parse(call.input))
       return {
-        matches: matches.map((match) => {
-          const { occurredAt, writtenAt, datePrecision } = rows.get(match.entryId)!
-          return { ...match, occurredAt, writtenAt, datePrecision }
-        }),
+        matches: matches.map((match) => ({
+          ...match,
+          ...sourceDates(rows.get(match.entryId)!),
+        })),
         nextOffset,
       }
     }
-    case 'reread_original':
-      return citations.open(rereadOriginal(rows, readInput.parse(call.input)))
+    case 'reread_original': {
+      const passage = rereadOriginal(rows, readInput.parse(call.input))
+      return { ...citations.open(passage), ...sourceDates(passage) }
+    }
     default:
       throw new Error('Unknown operation')
   }
@@ -202,6 +210,7 @@ export class Conversations {
     const read = () => within(() => trustedRead(req, principal, deadline))
     try {
       const { version, scope } = await read()
+      const time = turnTime(start)
       const messages = resume(turn, prior, version)
       messages.push({ role: 'user', text: turn.question })
       const steps: Step[] = []
@@ -212,7 +221,7 @@ export class Conversations {
         return current
       }
       while (steps.length < maxSteps) {
-        const input = inference(messages, steps, scope)
+        const input = inference(messages, steps, scope, time)
         const { stillAuthorized } = await check()
         const result = decision.parse(await within(() => infer(input, signal, stillAuthorized)))
         const current = await check()
