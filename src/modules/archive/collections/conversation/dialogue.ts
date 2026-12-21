@@ -177,7 +177,11 @@ export class Conversations {
     req: PayloadRequest,
     actor: Principal,
     turn: Turn,
-    infer: (input: Inference, signal: AbortSignal) => Promise<Decision>,
+    infer: (
+      input: Inference,
+      signal: AbortSignal,
+      authorized: () => Promise<boolean>,
+    ) => Promise<Decision>,
   ) {
     const { deliveryIdentity } = turn
     const host = actor.environment
@@ -209,8 +213,8 @@ export class Conversations {
       }
       while (steps.length < maxSteps) {
         const input = inference(messages, steps, scope)
-        await check()
-        const result = decision.parse(await within(() => infer(input, signal)))
+        const { stillAuthorized } = await check()
+        const result = decision.parse(await within(() => infer(input, signal, stillAuthorized)))
         const current = await check()
         if ('answer' in result) {
           const answer = citations.release(

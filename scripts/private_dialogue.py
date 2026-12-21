@@ -5,12 +5,13 @@ import json
 import os
 import stat
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from aiohttp import web
 
-from telegram_brain import PrivateFailure, require
+from telegram_brain import Admission, PrivateFailure, require
 from telegram_delivery import DeliveryUnknown, parts
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
@@ -64,10 +65,54 @@ async def respond(infer, frame):
     return action(output, allowed)
 
 
+@dataclass
+class Exchange:
+    turn: Admission
+    checks: asyncio.Queue
+    generating: bool
+
+
+class Typing:
+    def __init__(self, step, request, active):
+        self.step = str(UUID(step))
+        self.transport = request.transport
+        self.inference = asyncio.current_task()
+        self.active = active
+        self.expected = 1
+        self.sending = None
+
+    def close(self):
+        if self.sending:
+            self.sending.cancel()
+
+    async def send(self, data, dialogue):
+        turn = self.active.turn
+        require(self.active is dialogue.active and turn.sid == data["turn"]
+                and turn.adapter.active is turn and not turn.task.cancelling()
+                and not self.inference.cancelling() and not self.inference.done()
+                and self.transport and not self.transport.is_closing()
+                and data["instance"] == dialogue.instance and data["step"] == self.step
+                and type(data["sequence"]) is int and data["sequence"] == self.expected
+                and type(data["expires"]) is int and 0 < data["expires"] - time.time() * 1000 <= 500
+                and self.sending is None)
+        self.sending = asyncio.current_task()
+        self.expected = None
+        try:
+            async with asyncio.timeout(1):
+                result = await dialogue.typing_api("sendChatAction",
+                                                   dict(chat_id=turn.adapter.owner, action="typing"))
+                require(result is True)
+                self.expected = data["sequence"] + 1
+        finally:
+            self.sending = None
+
+
 class Dialogue:
-    def __init__(self, config, site, infer, *, dedicated=None):
+    def __init__(self, config, site, infer, *, dedicated=None, typing_api=None):
         self.config, self.site, self.infer = config, site, infer
         self.dedicated = dedicated
+        self.typing_api = typing_api
+        self.typing = None
         self.instance = str(uuid4())
         self.active = self.continuation = self.seen = None
 
@@ -99,7 +144,7 @@ class Dialogue:
     async def exchange(self, turn, **fields):
         turn.verify()
         checks = asyncio.Queue()
-        self.active = (turn, checks)
+        self.active = Exchange(turn, checks, generating="confirm" not in fields)
         request = asyncio.create_task(self.site(TELEGRAM, dict(turn=turn.sid, **fields)))
         pending = None
         try:
@@ -116,6 +161,7 @@ class Dialogue:
             return result
         finally:
             self.active = None
+            self.stop_typing()
             if pending:
                 pending.cancel()
             request.cancel()
@@ -133,24 +179,47 @@ class Dialogue:
         if sid is None:
             require(self.seen is not None and time.monotonic() - self.seen < 600)
             return live
-        require(self.active and self.active[0].sid == sid)
+        require(self.active and self.active.turn.sid == sid)
         check = asyncio.get_running_loop().create_future()
-        self.active[1].put_nowait(check)
+        self.active.checks.put_nowait(check)
         async with asyncio.timeout(2):
             live.update(turn=sid, question=await check, multipart=True)
         if self.continuation:
             live["continuation"] = self.continuation
         return live
 
+    def stop_typing(self):
+        if self.typing:
+            self.typing.close()
+            self.typing = None
+
     async def handle(self, request):
         try:
             data = await request.json()
             host, sid = data["environment"], data.get("turn")
             live = await self.inspect(host, sid)
+            capable = (host == "telegram" and sid and self.dedicated and self.typing_api
+                       and self.active and self.active.turn.sid == sid)
+            if "sequence" in data:
+                require(capable and self.typing and "input" not in data
+                        and request.transport and not request.transport.is_closing()
+                        and not asyncio.current_task().cancelling())
+                await self.typing.send(data, self)
+                return web.json_response(True)
             if "input" not in data:
+                if capable and data.get("supportsTyping") is True:
+                    live["typing"] = True
                 return web.json_response(live)
             require(data["instance"] == self.instance and (host == "dashboard" or sid))
-            result = await respond(self.infer, data["input"])
+            indicator = None
+            if capable and "step" in data and self.active.generating:
+                require(self.typing is None)
+                indicator = self.typing = Typing(data["step"], request, self.active)
+            try:
+                result = await respond(self.infer, data["input"])
+            finally:
+                if indicator and self.typing is indicator:
+                    self.stop_typing()
             require(await self.inspect(host, sid) == live)
             return web.json_response(result, dumps=lambda data: json.dumps(data, ensure_ascii=False))
         except Exception:

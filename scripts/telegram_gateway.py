@@ -164,7 +164,8 @@ async def configure(home, cfg, enabled, api, private_api, site, model):
     proxy = Proxy(home / ".brain.sqlite", cfg, api, brain, separate=separate)
     dedicated = None
     if enabled and not shared and cfg.get("brain_socket"):
-        dialogue = Dialogue(dict(cfg, private_default=False), site, model, dedicated=proxy.dedicated)
+        dialogue = Dialogue(dict(cfg, private_default=False), site, model, dedicated=proxy.dedicated,
+                            typing_api=private_api if separate else None)
         if separate:
             dedicated = Dedicated(home, owner, separate, private_api, dialogue)
     return proxy, dialogue, dedicated

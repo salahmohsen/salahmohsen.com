@@ -2,7 +2,7 @@ import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { environment, scope, type Environment } from '../../model/conversation'
-import { txRows } from '../db'
+import { readRows, txRows } from '../db'
 import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
 import { serialized, scopedOriginals, snapshot, unavailable } from './originals'
@@ -85,6 +85,18 @@ export const setTrust = (
     )
   })
 
+async function stillAuthorized(req: PayloadRequest, actor: Principal, permission: Grant) {
+  await actor.verify()
+  const rows = await readRows(
+    req,
+    sql`
+    SELECT 1 FROM payload_kv WHERE key=${slot(actor.owner, actor.environment)}
+      AND data=${JSON.stringify(permission)}::jsonb
+      AND EXISTS (SELECT 1 FROM users WHERE id=${actor.owner})`,
+  )
+  return rows.length === 1 && permitted(permission.revision)
+}
+
 export function trustedRead(req: PayloadRequest, actor: Principal, deadline: number) {
   return serialized(
     req,
@@ -110,7 +122,13 @@ export function trustedRead(req: PayloadRequest, actor: Principal, deadline: num
       await verify(req, actor)
       if (!permitted(permission.revision)) return unavailable()
       const version = digest([access, session, Array.from(rows.values(), snapshot)])
-      return { version, rows, scope: permission.scope }
+      return {
+        version,
+        rows,
+        scope: permission.scope,
+        stillAuthorized: async () =>
+          (await stillAuthorized(req, actor, permission)) && Date.now() < deadline,
+      }
     },
     deadline,
   )

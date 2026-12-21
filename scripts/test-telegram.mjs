@@ -7,6 +7,7 @@ import { plainTextToLexical } from '../src/modules/archive/model/entry-text.ts'
 import { conversationEndpoints } from '../src/modules/archive/collections/conversation/endpoints.ts'
 import { privateBroker } from '../src/modules/archive/collections/conversation/broker.ts'
 import { telegramEndpoint } from '../src/modules/archive/collections/access/telegram.ts'
+import { revoke } from '../src/modules/archive/collections/access/permits.ts'
 
 requireLocalDatabase(process.env)
 if (
@@ -74,6 +75,16 @@ async function decide(action) {
   return post('archive/invitation', decision)
 }
 
+async function dispatch({ path, body, id }) {
+  if (path === 'decision') return send(await decide(body))
+  if (path === 'withdraw-permit') {
+    const grant = await payload.kv.get('archive:conversation:' + owner + ':telegram')
+    await revoke(grant.revision)
+    return send({ id, status: 200, data: {} })
+  }
+  send({ id, ...(await post(path, body)) })
+}
+
 const samples = []
 const connection = await payload.db.pool.connect()
 try {
@@ -93,10 +104,13 @@ try {
     }
   }
   send({ owner, agent, telegram, entry, tag })
+  const pending = new Set()
   for await (const line of createInterface({ input: process.stdin })) {
-    const { path, body } = JSON.parse(line)
-    send(path === 'decision' ? await decide(body) : await post(path, body))
+    const reply = dispatch(JSON.parse(line))
+    pending.add(reply)
+    void reply.finally(() => pending.delete(reply))
   }
+  await Promise.all(pending)
 } finally {
   connection.release(true)
   for (const [collection, id] of [
