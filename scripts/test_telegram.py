@@ -870,6 +870,10 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 entered.set()
                 try:
                     await release.wait()
+                    if mode == "replace" and len(body["input"]) == 1:
+                        release.clear()
+                        return [dict(type="function_call", name="browse_originals",
+                                     call_id="browse", arguments="{}")]
                     return [message("س" * 5000)]
                 finally:
                     stopped.set()
@@ -902,7 +906,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     async def failed():
                         raise TimeoutError()
 
-                    new.typing = {"blocked": blocked, "failed": failed}.get(mode)
+                    new.typing = {"blocked": blocked, "failed": failed, "replace": blocked}.get(mode)
                     await owner("grant", environment="telegram", scope="writing")
                     before = len(new.sent)
                     raw = update(mid, "سؤال تجريبي" if mid % 2 else "Synthetic question")
@@ -922,9 +926,18 @@ class Site(unittest.IsolatedAsyncioTestCase):
                             await asyncio.wait_for(new.actions.get(), 5)
                         self.assertFalse(stopped.is_set())
                     elif mode == "replace":
-                        await private.route(update(50, "/stop"))
-                        self.assertIsNone(dialogue.typing)
+                        new.typing = None
                         release.set()
+                        try:
+                            await asyncio.wait_for(cancelled.wait(), 2)
+                            self.assertEqual(await asyncio.wait_for(new.actions.get(), 5),
+                                             dict(action="typing", chat_id=OWNER))
+                            self.assertEqual(len(new.sent), before)
+                            stopped.clear()
+                        finally:
+                            await private.route(update(50, "/stop"))
+                            release.set()
+                        self.assertIsNone(dialogue.typing)
                         await asyncio.wait_for(stopped.wait(), 5)
                         self.assertIsNone(private.task)
                         self.assertEqual(len(new.sent), before)

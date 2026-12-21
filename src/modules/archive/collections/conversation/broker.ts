@@ -78,18 +78,22 @@ function indicate(socketPath: string, session: Session, signal: AbortSignal, typ
   const step = randomUUID()
   const done = new AbortController()
   let sequence = 0
+  const fail = () => {
+    if (signal.aborted || !done.signal.aborted) typing.stop()
+  }
   const schedule = (delay: number) =>
     setTimeout(() => {
-      void renew().catch(typing.stop)
+      void renew().catch(fail)
     }, delay)
   async function renew() {
     const active = AbortSignal.any([signal, done.signal, AbortSignal.timeout(1500)])
     active.throwIfAborted()
-    if (!(await typing.authorized())) return typing.stop()
+    if (!(await typing.authorized())) return fail()
     active.throwIfAborted()
     const pulse = { ...session, step, sequence: ++sequence, expires: Date.now() + 500 }
-    const ok = await exchange(socketPath, pulse, active)
-    if (ok !== true) return typing.stop()
+    const result = await exchange(socketPath, pulse, active)
+    if (result === 'closed') return
+    if (result !== true) return fail()
     active.throwIfAborted()
     timer = schedule(3500)
   }

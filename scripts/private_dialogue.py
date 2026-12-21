@@ -103,6 +103,11 @@ class Typing:
                                                    dict(chat_id=turn.adapter.owner, action="typing"))
                 require(result is True)
                 self.expected = data["sequence"] + 1
+                return True
+        except asyncio.CancelledError:
+            if dialogue.typing is self or dialogue.active is not self.active:
+                raise
+            return "closed"
         finally:
             self.sending = None
 
@@ -204,8 +209,7 @@ class Dialogue:
                 require(capable and self.typing and "input" not in data
                         and request.transport and not request.transport.is_closing()
                         and not asyncio.current_task().cancelling())
-                await self.typing.send(data, self)
-                return web.json_response(True)
+                return web.json_response(await self.typing.send(data, self))
             if "input" not in data:
                 if capable and data.get("supportsTyping") is True:
                     live["typing"] = True

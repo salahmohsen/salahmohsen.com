@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { chmod, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { expect, it } from 'vitest'
 import { privateBroker } from './broker'
 
@@ -25,6 +26,7 @@ it.each(['late', 'failed', 'cancelled'])(
     const stopped = gate()
     const controller = new AbortController()
     let requests = 0
+    let stops = 0
     const server = createServer((_req, res) => {
       requests++
       void release.ready.then(() => res.end(JSON.stringify({ answer: 'Synthetic' })))
@@ -44,7 +46,10 @@ it.each(['late', 'failed', 'cancelled'])(
             await permission.ready
             return true
           },
-          stop: stopped.open,
+          stop: () => {
+            stops++
+            stopped.open()
+          },
         },
       )
       await checking.ready
@@ -57,7 +62,9 @@ it.each(['late', 'failed', 'cancelled'])(
         await expect(answer).resolves.toEqual({ answer: 'Synthetic' })
       }
       permission.open()
-      await stopped.ready
+      if (mode === 'late') await setImmediate()
+      else await stopped.ready
+      expect(stops).toBe(mode === 'late' ? 0 : 1)
       expect(requests).toBe(1)
     } finally {
       release.open()
