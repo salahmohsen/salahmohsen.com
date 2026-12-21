@@ -172,7 +172,17 @@ for (const ar of [false, true]) {
 
       await desk.locator('form summary').click()
       await desk.locator('[name=title]').fill(title + String(ar))
+      const now = desk.getByRole('checkbox', { name: ar ? 'بكتب دلوقتي' : 'Writing now' })
+      await expect(now).toBeChecked()
+      await now.click()
+      const written = desk.locator('[name=writtenAt]')
+      await expect(written).toHaveValue('')
+      await written.fill('2024-07-04')
       await desk.locator('[name=date]').fill(when)
+      await desk
+        .locator('#archive-capture')
+        .screenshot({ path: test.info().outputPath('capture.png') })
+      expect(await desk.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
       await desk.locator('button[type=submit]').click()
       await expect(
         desk.getByRole('link', { name: ar ? 'افتح النص' : 'Open writing' }),
@@ -211,7 +221,8 @@ for (const ar of [false, true]) {
           kind: 'diary',
           language: ar ? 'ar-eg' : 'en',
           bodyText: body,
-          writtenAt: when + 'T00:00:00.000Z',
+          writtenAt: '2024-07-04T00:00:00.000Z',
+          occurredAt: when + 'T00:00:00.000Z',
         },
       ])
     },

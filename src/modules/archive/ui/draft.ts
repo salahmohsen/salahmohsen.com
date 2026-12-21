@@ -1,11 +1,11 @@
 import { capturePath, captureRequest, type Receipt } from '../model/capture'
-import { cairoDay } from '../model/correspondence'
 import { post } from './requests'
 export type Draft = {
   body: string
   language: string
   title: string
   date: string
+  writtenAt: string
   kind: string
 }
 
@@ -15,6 +15,7 @@ export const emptyDraft = (ar: boolean, kind: 'diary' | 'note') =>
     language: ar ? 'ar-eg' : 'en',
     title: '',
     date: '',
+    writtenAt: 'now',
     kind,
   }) satisfies Draft
 
@@ -27,13 +28,13 @@ function checkReceipt(receipt: Receipt, field: keyof Receipt, required: boolean)
 }
 
 export async function saveCapture(
-  { body, title, date, kind, language }: Draft,
+  { body, title, date, writtenAt, kind, language }: Draft,
   destination: Destination | null,
 ) {
   const input = captureRequest.parse({
     ...(destination ?? { action: 'write', kind }),
-    date: date || cairoDay(new Date()),
-    writing: body.trim() ? { body, title, language } : undefined,
+    date: date || undefined,
+    writing: body.trim() ? { body, title, language, writtenAt: writtenAt || null } : undefined,
   })
   const receipt = await post<Receipt>(capturePath, input)
   checkReceipt(receipt, 'entry', Boolean(input.writing))

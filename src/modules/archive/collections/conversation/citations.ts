@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { containsVerbatimExcerpt } from '../../model/entry-text'
 import { rereadOriginal } from '../access/read'
 import { ConversationError } from '../error'
+import { sourceDates } from './time'
 
 export const citationGuide = `Without tools, reply conversationally without archive references. Reopen evidence for each new turn.
 After any tool, return only JSON. If evidence is insufficient, return {"insufficient":true}. Otherwise return {"reading":"your interpretation","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}.
@@ -23,30 +24,13 @@ const draft = z.union([
 type Passage = ReturnType<typeof rereadOriginal>
 type Rows = Parameters<typeof rereadOriginal>[0]
 
-function eventDate(row: Passage, unknown: string) {
-  const { occurredAt, datePrecision } = row
-  if (!occurredAt || !datePrecision) return unknown
-  switch (datePrecision) {
-    case 'exact':
-      return occurredAt.slice(0, 10)
-    case 'month':
-      return occurredAt.slice(0, 7)
-    case 'year':
-      return occurredAt.slice(0, 4)
-    case 'circa':
-      return '≈ ' + occurredAt.slice(0, 4)
-    default:
-      return unknown
-  }
-}
-
 function reference(row: Passage, start: number, end: number, arabic: boolean) {
   const unknown = arabic ? 'غير معروف' : 'unknown'
-  const written = row.writtenAt?.slice(0, 10) ?? unknown
-  const event = eventDate(row, unknown)
+  const { writtenAt, occurredAt, datePrecision } = sourceDates(row)
+  const date = occurredAt && datePrecision === 'circa' ? '≈ ' + occurredAt : (occurredAt ?? unknown)
   return arabic
-    ? `تدوينة ${row.entryId} · المقطع [${start}, ${end}) · الكتابة ${written} · الحدث ${event}`
-    : `Entry ${row.entryId} · passage [${start}, ${end}) · written ${written} · event ${event}`
+    ? `تدوينة ${row.entryId} · المقطع [${start}, ${end}) · الكتابة المسجلة ${writtenAt ?? unknown} · السياق ${date}`
+    : `Entry ${row.entryId} · passage [${start}, ${end}) · recorded writing ${writtenAt ?? unknown} · context ${date}`
 }
 
 function unavailable(): never {

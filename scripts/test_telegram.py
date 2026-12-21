@@ -1013,7 +1013,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status[1]["granted"], "with-diaries")
             await private(2, "Find the orchard")
             delivered = ("My interpretation\nSynthetic answer\n\nPassages checked\n"
-                         f"Entry {cfg['entry']} · passage [0, 17) · written 1999-12-31 · event unknown")
+                         f"Entry {cfg['entry']} · passage [0, 17) · recorded writing 1999-12-31 · context unknown")
             self.assertEqual(sent, [delivered])
             await private(3, "وإيه العكس؟")
             self.assertEqual([i["content"] for i in requests[-1]],
@@ -1076,7 +1076,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sent[4].count("تدوينة "), 5)
             for passage in results[5:10]:
                 self.assertIn(f"تدوينة {passage['entryId']} ·", sent[4])
-                self.assertIn("الكتابة " + passage["writtenAt"][:10], sent[4])
+                self.assertIn("الكتابة المسجلة " + passage["writtenAt"], sent[4])
                 self.assertNotIn(passage["handle"], sent[4])
             self.assertNotIn(cfg["tag"], sent[4])
             self.assertNotIn("Progress", str(frames))
@@ -1132,6 +1132,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
             histories = []
 
             async def infer(body):
+                self.assertIn("Africa/Cairo", body["instructions"])
+                self.assertNotIn("Africa/Cairo", str(body["input"]))
                 histories.append(body["input"])
                 if answer == "sources":
                     output = comparison(body, reading)

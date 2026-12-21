@@ -111,9 +111,14 @@ async function writing(page: Page) {
     headers: { Origin: origin },
     data: {
       action: 'write',
-      date: '2024-04-12',
+      date: '2018-02-03',
       kind: 'note',
-      writing: { title, language: 'en', body: 'A ' + anchor + ' by the river.' },
+      writing: {
+        title,
+        writtenAt: '2024-04-12',
+        language: 'en',
+        body: 'A ' + anchor + ' by the river.',
+      },
     },
   })
   expect(response.status()).toBe(200)
@@ -150,7 +155,9 @@ for (const ar of [false, true]) {
       await expect(log).toContainText(reading)
       await expect(log.getByRole('article')).toBeFocused()
       await expect(log).toContainText(
-        ar ? 'الكتابة 2024-04-12 · الحدث ≈ 2018' : 'written 2024-04-12 · event ≈ 2018',
+        ar
+          ? 'الكتابة المسجلة 2024-04-12 · السياق ≈ 2018'
+          : 'recorded writing 2024-04-12 · context ≈ 2018',
       )
       await expect(log.getByText('[2, 18)', { exact: true })).toHaveAttribute('dir', 'ltr')
       await expect(log).not.toContainText(anchor)

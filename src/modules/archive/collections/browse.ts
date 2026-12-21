@@ -1,5 +1,6 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 import { normalizeArabicSearch } from '../model/arabic-search'
+import { cairoDay } from '../model/correspondence'
 import { browsePath, filters, type Shelf, type Writing } from '../model/browse'
 import { entryPhotos } from './entry-images'
 import { denied, ownerRequest, reply } from './owner-request'
@@ -9,8 +10,9 @@ type Text = Pick<
   Entry,
   'id' | 'title' | 'bodyText' | 'writtenAt' | 'occurredAt' | 'kind' | 'datePrecision'
 >
-const day = (item: Text) => item.occurredAt ?? item.writtenAt ?? null
-const order = (a: Text, b: Text) => (day(b) ?? '').localeCompare(day(a) ?? '') || b.id - a.id
+const stamp = (item: Text) => item.occurredAt ?? item.writtenAt ?? ''
+const order = (a: Text, b: Text) => stamp(b).localeCompare(stamp(a)) || b.id - a.id
+const day = (item: Text) => item.occurredAt ?? cairoDay(item.writtenAt) ?? null
 const clip = (s: string) => Array.from(s).slice(0, 160).join('')
 const opening = ({ title, bodyText, kind }: Text) => {
   if (kind === 'correspondence') return { title, excerpt: '' }
@@ -22,7 +24,7 @@ const summary: (item: Text) => Writing = (item) => ({
   id: item.id,
   kind: item.kind,
   date: day(item),
-  precision: item.datePrecision ?? null,
+  precision: !item.occurredAt && item.writtenAt ? 'exact' : (item.datePrecision ?? null),
   ...opening(item),
 })
 async function summaries(req: PayloadRequest, items: Text[], pin?: number) {
@@ -57,10 +59,10 @@ function facets(items: Text[], { date, kind }: ReturnType<typeof filters.parse>)
   const years: Shelf['years'] = {}
   const kinds: Shelf['kinds'] = {}
   for (const item of items) {
-    const stamp = day(item)
-    const year = stamp?.slice(0, 4)
+    const dateValue = day(item)
+    const year = dateValue?.slice(0, 4)
     if (year && (!kind || item.kind === kind)) years[year] = (years[year] ?? 0) + 1
-    if (!date || stamp?.startsWith(date)) kinds[item.kind] = (kinds[item.kind] ?? 0) + 1
+    if (!date || dateValue?.startsWith(date)) kinds[item.kind] = (kinds[item.kind] ?? 0) + 1
   }
   return { years, kinds }
 }
