@@ -7,6 +7,8 @@ import time
 import os
 import sqlite3
 import unittest
+from contextlib import aclosing
+from pathlib import Path
 from uuid import uuid4
 
 from aiohttp import ClientSession, FormData, web
@@ -16,7 +18,8 @@ from telegram.error import RetryAfter
 
 from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
-from telegram_gateway import client, completed, telegram_result
+from telegram_delivery import DeliveryUnknown, ProtectedSend, parts
+from telegram_gateway import client, completed, configure, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy
 
 OWNER = "747474"
@@ -36,9 +39,79 @@ def resume(mid, notice):
     return raw
 
 
+def receipt(mid, text, bot=12345):
+    msg = update(mid, text)["message"]
+    msg["from"] = dict(id=bot, is_bot=True)
+    msg["has_protected_content"] = True
+    return msg
+
+
 def message(text, phase="final_answer"):
     return dict(type="message", role="assistant", status="completed", phase=phase,
                 content=[dict(type="output_text", text=text)])
+
+
+class Telegram:
+    def __init__(self, bot):
+        self.bot = bot
+        self.sent = []
+        self.updates = asyncio.Queue()
+        self.polling = asyncio.Queue()
+
+    async def __call__(self, method, data):
+        if method == "getMe":
+            return dict(id=self.bot, is_bot=True)
+        if method == "getUpdates":
+            self.polling.put_nowait(data["offset"])
+            return await self.updates.get()
+        if method != "sendMessage":
+            raise AssertionError(method)
+        self.sent.append(data)
+        return receipt(800 + len(self.sent), data["text"], self.bot)
+
+
+class Delivery(unittest.IsolatedAsyncioTestCase):
+    def test_plain_text_boundaries(self):
+        for text in ("🌧" * 2001, "a" * 4096, "🌧" * 4096):
+            self.assertEqual(parts(text), [text])
+        for cluster in ("وَ", "👨‍👩‍👧‍👧", "🇪🇬", "👍🏾"):
+            first = "q" * 4095
+            self.assertEqual(parts(first + cluster), [first, cluster])
+        line = "ع" * 3850 + "\n"
+        url = "https://example.invalid/" + "a" * 375
+        self.assertEqual(parts(line + url), [line, url])
+        for text in ("x" * 4097, "سؤال مهم. " * 3200, "🌧" * 16384):
+            chunks = parts(text)
+            self.assertEqual("".join(chunks), text)
+            self.assertTrue(all(0 < len(chunk) <= 4096 for chunk in chunks))
+        for text in ("x" * 32769, "x" + "\u0301" * 4096):
+            with self.assertRaises(ValueError):
+                parts(text)
+
+    async def test_only_a_verified_receipt_counts(self):
+        api = Telegram(12345)
+        text = "https://example.invalid/ مثال"
+        self.assertEqual(await ProtectedSend(api, OWNER, "12345")(text), 801)
+        self.assertEqual(api.sent, [dict(chat_id=OWNER, text=text, protect_content=True,
+                                         link_preview_options={"is_disabled": True})])
+        valid = receipt(17, text)
+        for bad in (None, {}, dict(valid, chat={}), dict(valid, chat=dict(id=1, type="private")),
+                    dict(valid, chat=dict(id=int(OWNER), type="group")), receipt(17, text, 67890),
+                    dict(valid, message_id=True), dict(valid, message_id=0), dict(valid, text="other"),
+                    dict(valid, has_protected_content=False), dict(valid, link_preview_options={})):
+            async def invalid(method, data):
+                return bad
+            with self.assertRaises(DeliveryUnknown):
+                await ProtectedSend(invalid, OWNER, "12345")(text)
+
+    async def test_single_use_answer_is_never_split(self):
+        api = Telegram(12345)
+        async def partner(turn, ids, question, send):
+            return "🌧" * int(question)
+        brain = Brain(OWNER, partner, ProtectedSend(api, OWNER, "12345"))
+        self.assertIsNone(await brain.admit(update(1, "/brain 4096 /end")))
+        self.assertEqual(await brain.admit(update(2, "/brain 4097 /end")), STOP)
+        self.assertEqual([m["text"] for m in api.sent], ["🌧" * 4096])
 
 
 class Ingress(unittest.IsolatedAsyncioTestCase):
@@ -54,7 +127,7 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
             if method == "sendMessage" and data.get("protect_content"):
                 self.notices.append(data["text"])
                 self.turns.append((self.brain.active, self.brain.update))
-                return update(800 + len(self.notices))["message"]
+                return receipt(800 + len(self.notices), data["text"])
             self.calls.append(method)
             if method == "getMe":
                 return dict(id=12345, is_bot=True, first_name="Test", username="test_bot")
@@ -103,6 +176,10 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent, [])
 
     async def test_no_private_edit_quote_or_proxy_admission(self):
+        for mid, field in enumerate(("forward_origin", "forward_from", "forward_date"), 1):
+            forwarded = update(mid, "forwarded")
+            forwarded["message"][field] = {}
+            self.assertFalse(await self.proxy.route(forwarded))
         await self.proxy.route(update(11))
         self.assertFalse(await self.proxy.route({"edited_message": update(11, "changed")["message"]}))
         reply = update(12, "answer")
@@ -224,6 +301,8 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
                 await self.release.wait()
             if len(attempts) == 2:
                 raise TimeoutError()
+            if "confirm" in body:
+                return dict(approved=True)
             return dict(answer="Withheld", continuation=str(uuid4()))
 
         async def failed(text):
@@ -243,12 +322,13 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.notices), 1)
         self.assertIn("Time ran out", self.notices[0])
         self.assertIn("الوقت خلص", self.notices[0])
+        before_delivery = self.notices.copy()
         self.assertFalse(await proxy.route(update(3, "Try delivery")))
         await proxy.task
-        self.assertEqual(len(attempts), 3)
+        self.assertEqual(len(attempts), 4)
+        self.assertIn("confirm", attempts[-1])
         self.assertIsNone(dialogue.continuation)
-        self.assertEqual(len(self.notices), 2)
-        self.assertIn("new message", self.notices[1])
+        self.assertEqual(self.notices, before_delivery)
         for fragment in ("Sensitive", "Withheld", "Integrations", "Interrupted", "سؤال جديد"):
             self.assertNotIn(fragment, str(self.notices))
         self.assertFalse(self.calls)
@@ -327,6 +407,186 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
         await self.proxy.stop()
         self.assertIsNone(self.brain.active)
         self.assertNotIn("private result", self.sent)
+
+
+def separate(cfg):
+    return dict(cfg, private_default=False, telegram_mode="separate",
+                brain_bot_id="56789", brain_bot="56789:dummy")
+
+
+class Routing(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.old, self.new = Telegram(12345), Telegram(56789)
+        self.cfg = dict(telegram=OWNER, local="12345:test", private_default=True,
+                        owner=1, agent=2, host="fixture.invalid", brain_socket="fixture")
+        legacy = Proxy(self.home / ".brain.sqlite", self.cfg, self.old, None)
+        with legacy.db:
+            legacy.remember(4, "in")
+        legacy.db.close()
+
+    async def start(self, cfg, enabled=True, site=None):
+        proxy, dialogue, dedicated = await configure(
+            self.home, cfg, enabled, self.old, self.new, site, None)
+        self.addCleanup(proxy.db.close)
+        proxy.started -= 1
+        if dedicated:
+            self.addCleanup(dedicated.db.close)
+            self.addAsyncCleanup(dedicated.stop)
+            dedicated.started -= 1
+        return proxy, dialogue, dedicated
+
+    async def test_identity_and_sticky_rollback(self):
+        cfg = separate(self.cfg)
+        for change in (dict(brain_bot_id="12345", brain_bot="12345:dummy"),
+                       dict(brain_bot_id="55555"), dict(private_default=True),
+                       dict(telegram_mode="typo")):
+            with self.assertRaises(ValueError):
+                await self.start(dict(cfg, **change))
+        for bot in (self.old, self.new):
+            bot.bot += 1
+            with self.assertRaises(ValueError):
+                await self.start(cfg)
+            bot.bot -= 1
+        legacy, _, only = await self.start(self.cfg)
+        self.assertIsNone(only)
+        self.assertFalse(legacy.hold)
+        legacy.db.close()
+        first, _, _ = await self.start(cfg)
+        first.db.close()
+        for mode, enabled in ((cfg, False), (dict(self.cfg, telegram_mode="hold"), True)):
+            locked, desk, only = await self.start(mode, enabled)
+            self.assertIsNone(only)
+            self.assertFalse(await locked.route(update(5, "private")))
+            self.assertFalse(await locked.route(update(6, "/hermes")))
+            self.assertIsNone(locked.brain)
+            if desk:
+                self.assertEqual((await desk.inspect("dashboard", None))["binding"], "dashboard:fixture.invalid")
+                with self.assertRaises(ValueError):
+                    await desk.inspect("telegram", None)
+            locked.db.close()
+        restored, _, _ = await self.start(cfg)
+        self.assertNotEqual(restored.dedicated, first.dedicated)
+        self.assertIsNone(restored.ordinary_after)
+        self.assertFalse(self.old.sent or self.new.sent)
+
+    async def test_owner_challenge_and_quarantine(self):
+        proxy, _, _ = await self.start(separate(self.cfg))
+        queued = update(3, "/hermes")
+        queued["message"]["date"] = proxy.started
+        self.assertFalse(await proxy.route(queued))
+        self.assertFalse(self.old.sent)
+        self.assertFalse(await proxy.route(update(5, "pending private text")))
+        self.assertFalse(await proxy.route(resume(6, 4)))
+        self.assertFalse(await proxy.route(update(7, "/hermes")))
+        forged = resume(802, proxy.challenge)
+        forged["message"]["text"] = "/hermes"
+        forged["message"]["reply_to_message"]["from"]["id"] += 1
+        self.assertFalse(await proxy.route(forged))
+        self.assertIsNone(proxy.ordinary_after)
+        self.assertFalse(await proxy.route(update(803, "suffix")))
+        for i, attrs in enumerate(({"reply_to_message": receipt(4, "old")},
+                                   {"quote": {"text": "old"}}, {"external_reply": {}},
+                                   {"forward_origin": {}}, {"forward_from_chat": {}},
+                                   {"text": "/brain split"}, {"text": "x" * 4096},
+                                   {"text": "/hermes old /send"}, {"edit_date": 1})):
+            mid = 1000 + i * 10
+            self.assertFalse(await proxy.route(update(mid, "/hermes")))
+            confirm = resume(mid + 1, proxy.challenge)
+            confirm["message"]["text"] = "/hermes"
+            self.assertFalse(await proxy.route(confirm))
+            self.assertIsNotNone(proxy.ordinary_after)
+            with self.assertRaises(ValueError):
+                await proxy.ordinary("sendMessage", dict(chat_id=OWNER, reply_to_message_id=4), [])
+            good = update(mid + 2, "ordinary")
+            self.assertTrue(await proxy.route(good))
+            self.assertFalse(await proxy.route(good))
+            bad = update(mid + 3, "private")
+            bad["message"].update(attrs)
+            if "edit_date" in attrs:
+                bad["edited_message"] = bad.pop("message")
+            self.assertFalse(await proxy.route(bad))
+            self.assertFalse(await proxy.route(update(mid + 4, "tail")))
+            self.assertFalse(await proxy.route(confirm))
+            self.assertFalse(await proxy.route(update(mid + 5, "tail")))
+        self.assertFalse(self.new.sent)
+        self.assertNotIn("pending private", str(self.old.sent))
+        self.assertNotIn("suffix", "".join(proxy.db.iterdump()))
+
+    async def test_independent_poll_interruption_and_replay(self):
+        calls, started = [], asyncio.Event()
+
+        async def site(path, body):
+            calls.append(body)
+            started.set()
+            await asyncio.Future()
+
+        cfg = separate(self.cfg)
+        proxy, dialogue, private = await self.start(cfg, site=site)
+        with self.assertRaises(ValueError):
+            await dialogue.inspect("telegram", None)
+        for i, change in enumerate(({"from": dict(id=1, is_bot=False)}, {"sender_chat": {}},
+                                    {"chat": dict(id=int(OWNER), type="group")}, {"date": 0},
+                                    {"message_thread_id": 3}, {"via_bot": {}}, {"forward_origin": {}},
+                                    {"quote": {}}, {"business_connection_id": "business"},
+                                    {"text": "/hermes private /send"}, {"text": "/brain read 1 a /end"}), 1):
+            raw = update(i, "question")
+            raw["message"].update(change)
+            await private.route(raw)
+            self.assertIsNone(private.task)
+        accepted = update(100, "سؤال")
+        self.new.updates.put_nowait([accepted, accepted])
+        async with asyncio.timeout(5):
+            async with aclosing(private.serve(None)) as service:
+                await anext(service)
+                await started.wait()
+                self.assertIsNone(proxy.task)
+                self.assertEqual(await self.new.polling.get(), 0)
+                self.assertEqual(await self.new.polling.get(), 201)
+                self.assertEqual(len(calls), 1)
+                task = private.task
+                await private.route(update(101, "/stop"))
+                self.assertTrue(task.cancelled())
+        proxy.db.close()
+        _, _, again = await self.start(cfg, site=site)
+        await again.route(accepted)
+        self.assertIsNone(again.task)
+        self.assertFalse(self.old.sent or self.new.sent)
+
+
+    async def test_interrupted_send_is_not_replayed_after_restart(self):
+        sending = asyncio.Event()
+        attempts = []
+
+        async def site(path, body):
+            if "confirm" in body:
+                return dict(approved=True)
+            return dict(answer="a" * 8000, continuation=str(uuid4()))
+
+        async def interrupt(method, data):
+            attempts.append(method)
+            sending.set()
+            await asyncio.Future()
+
+        cfg = separate(self.cfg)
+        proxy, dialogue, private = await self.start(cfg, site=site)
+        private.send.api = interrupt
+        first = update(22, "question")
+        await private.route(first)
+        async with asyncio.timeout(5):
+            await sending.wait()
+        await private.stop()
+        self.assertIsNone(dialogue.continuation)
+        private.db.close()
+        proxy.db.close()
+        _, restarted, again = await self.start(cfg, site=site)
+        await again.route(first)
+        self.assertIsNone(again.task)
+        self.assertIsNone(restarted.continuation)
+        self.assertEqual(attempts, ["sendMessage"])
+        self.assertFalse(self.old.sent or self.new.sent)
 
 
 class Provider(unittest.IsolatedAsyncioTestCase):
@@ -458,15 +718,15 @@ class Provider(unittest.IsolatedAsyncioTestCase):
 def grounded(reading, *passages):
     return message(json.dumps(dict(
         reading=reading,
-        sources=[dict(handle=p["handle"], anchor=anchor) for p, anchor in passages])))
+        sources=[dict(handle=p["handle"], anchor=anchor) for p, anchor in passages]), ensure_ascii=False))
 
 
-def comparison(body):
+def comparison(body, reading="راجعت خمس يوميات بس."):
     results = [json.loads(item["output"]) for item in body["input"]
                if item.get("type") == "function_call_output"]
     index = len(results)
     if not body["tools"]:
-        return [grounded("راجعت خمس يوميات بس.",
+        return [grounded(reading,
                          *((p, "Rain مطر" if "Rain" in p["passage"] else "Drought جفاف")
                            for p in results[5:10]))]
     if index < 5:
@@ -479,37 +739,41 @@ def comparison(body):
 
 
 class Site(unittest.IsolatedAsyncioTestCase):
+    async def site_fixture(self, folder):
+        socket = folder + "/reader.sock"
+        db = await asyncio.create_subprocess_exec(
+            "node", "--import", "tsx", "scripts/test-telegram.mjs",
+            env=dict(os.environ, TEST_DIALOGUE=socket), stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, limit=1024 * 1024)
+        self.addAsyncCleanup(db.wait)
+        self.addCleanup(db.stdin.close)
+
+        async def receive():
+            while line := await db.stdout.readline():
+                if line.startswith(b"{"):
+                    return json.loads(line)
+            self.fail("Site fixture stopped")
+
+        cfg = await receive()
+        cfg.update(brain_socket=socket, host="fixture.invalid", local="12345:test", private_default=True)
+
+        async def site(path, body):
+            db.stdin.write(json.dumps(dict(path=path, body=body)).encode() + b"\n")
+            reply = await receive()
+            if path == TELEGRAM and reply["status"] == 409:
+                return dict(error=reply["data"]["error"])
+            if reply["status"] != 200:
+                raise ValueError()
+            return reply["data"]
+
+        async def owner(action, **fields):
+            return await site("archive/conversation", dict(action=action, **fields))
+        return cfg, site, owner
+
     async def test_private_conversation(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
-            socket = folder + "/reader.sock"
-            db = await asyncio.create_subprocess_exec(
-                "node", "--import", "tsx", "scripts/test-telegram.mjs",
-                env=dict(os.environ, TEST_DIALOGUE=socket), stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, limit=1024 * 1024)
-            self.addAsyncCleanup(db.wait)
-            self.addCleanup(db.stdin.close)
-
-            async def receive():
-                while line := await db.stdout.readline():
-                    if line.startswith(b"{"):
-                        return json.loads(line)
-                self.fail("Site fixture stopped")
-
-            cfg = await receive()
-            cfg.update(brain_socket=socket, host="fixture.invalid", local="12345:test", private_default=True)
+            cfg, site, owner = await self.site_fixture(folder)
             sent, requests, notices = [], [], []
-
-            async def site(path, body):
-                db.stdin.write(json.dumps(dict(path=path, body=body)).encode() + b"\n")
-                reply = await receive()
-                if path == TELEGRAM and reply["status"] == 409:
-                    return dict(error=reply["data"]["error"])
-                if reply["status"] != 200:
-                    raise ValueError()
-                return reply["data"]
-
-            async def owner(action, **fields):
-                return await site("archive/conversation", dict(action=action, **fields))
 
             async def infer(body):
                 history = body["input"]
@@ -535,7 +799,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
             async def api(method, data):
                 self.assertEqual(method, "sendMessage")
                 notices.append(data["text"])
-                return update(800 + len(notices))["message"]
+                return receipt(800 + len(notices), data["text"])
 
             dialogue = Dialogue(cfg, site, infer)
             listener = dialogue.serve(None)
@@ -654,7 +918,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(dialogue.continuation)
 
             async def oversized(body):
-                return [message("🌧" * 2001)]
+                return [message("🌧" * 16385)]
 
             dialogue.infer = oversized
             await private(908, "الأمطار")
@@ -673,6 +937,106 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(cfg["tag"], str(notices))
             await owner("disconnect", environment="dashboard")
             proxy.db.close()
+
+    async def test_shared_then_dedicated_delivery(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            cfg, site, owner = await self.site_fixture(folder)
+            old, new = Telegram(12345), Telegram(56789)
+            histories = []
+
+            async def infer(body):
+                histories.append(body["input"])
+                if answer == "sources":
+                    output = comparison(body, reading)
+                    if not body["tools"]:
+                        self.assertGreater(len(output[0]["content"][0]["text"]), 4000)
+                    return output
+                return [message(answer)]
+
+            for config, api in ((cfg, old), (separate(cfg), new)):
+                proxy, dialogue, dedicated = await configure(
+                    Path(folder), config, True, old, new, site, infer)
+                route = dedicated or proxy
+                route.started -= 1
+                async with aclosing(dialogue.serve(None)) as listener:
+                    await anext(listener)
+
+                    async def ask(mid, text):
+                        before = len(api.sent)
+                        await route.route(update(mid, text))
+                        await route.task
+                        batch = api.sent[before:]
+                        for item in batch:
+                            self.assertEqual(item["chat_id"], OWNER)
+                            self.assertTrue(item["protect_content"])
+                            self.assertEqual(item["link_preview_options"], {"is_disabled": True})
+                        return [item["text"] for item in batch]
+
+                    histories.clear()
+                    answer = "Synthetic"
+                    self.assertFalse((await owner("status"))[1]["available"])
+                    self.assertIn("Integrations", (await ask(1, "Hello"))[0])
+                    self.assertFalse(histories)
+                    if dedicated:
+                        self.assertFalse((await owner("status"))[1]["available"])
+                        await owner("disconnect", environment="telegram")
+                    await owner("grant", environment="telegram", scope="writing")
+                    answer = "🌧" * 2001
+                    self.assertEqual(await ask(2, "What changed?"), [answer])
+                    self.assertEqual(len(histories[0]), 1)
+                    previous, answer = answer, "فيه احتمال تاني."
+                    self.assertEqual(await ask(3, "وإيه العكس؟"), [answer])
+                    self.assertEqual([m["content"] for m in histories[-1]], ["What changed?", previous, "وإيه العكس؟"])
+                    for mid, size in enumerate((4096, 4097, 11800), 4):
+                        answer = "https://example.invalid/\n".ljust(size, "س")
+                        chunks = await ask(mid, "Check length")
+                        self.assertEqual(len(chunks), (size + 4095) // 4096)
+                        self.assertEqual("".join(chunks), answer)
+                    await owner("disconnect", environment="telegram")
+                    await owner("grant", environment="telegram", scope="with-diaries")
+                    self.assertIn("expired", (await ask(7, "Previous scope"))[0])
+                    self.assertIsNone(dialogue.continuation)
+                    answer = "sources"
+                    for mid, repeats in ((8, 305), (9, 800)):
+                        reading = "حدود المعنى " * repeats
+                        chunks = await ask(mid, "قارن المطر والجفاف")
+                        rendered = "".join(chunks)
+                        self.assertTrue(rendered.startswith("قراءتي المحتملة\n" + reading.strip()), (mid, len(rendered)))
+                        self.assertEqual(rendered.count("تدوينة "), 5)
+                        self.assertNotIn(cfg["tag"], rendered)
+                        self.assertEqual(len(chunks), 1 if mid == 8 else 3)
+                    await self.check_interrupted_parts(route, dialogue, api, owner, ask)
+                    if dedicated:
+                        self.assertEqual(len(old.sent), old_count)
+                    else:
+                        await owner("grant", environment="telegram", scope="with-diaries")
+                    old_count = len(old.sent)
+                    await route.stop()
+                    if dedicated:
+                        dedicated.db.close()
+                    proxy.db.close()
+
+    async def check_interrupted_parts(self, route, dialogue, api, owner, ask):
+        async def lengthy(body):
+            return [message("z" * 9500)]
+
+        dialogue.infer = lengthy
+        for mid, failure in ((10, "ambiguous"), (11, "withdraw")):
+            before = len(api.sent)
+
+            async def interrupt(method, data):
+                result = await api(method, data)
+                if failure == "withdraw":
+                    await owner("disconnect", environment="telegram")
+                elif len(api.sent) == before + 2:
+                    raise TimeoutError()
+                return result
+
+            route.brain.deliver.api = interrupt
+            expected = 1 if failure == "withdraw" else 2
+            self.assertEqual(await ask(mid, "Long answer"), ["z" * 4096] * expected)
+            self.assertIsNone(dialogue.continuation)
+            self.assertFalse(await ask(mid, "Retry"))
 
     async def test_approved_question_and_withdrawal(self):
         db = await asyncio.create_subprocess_exec("node", "--import", "tsx", "scripts/test-telegram.mjs",

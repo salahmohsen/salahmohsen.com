@@ -69,13 +69,19 @@ function prose(text: string, reading: boolean) {
   return text
 }
 
-function bounded(text: string) {
-  if (text.length > 4000) throw new ConversationError('length')
+function bounded(text: string, limit: number) {
+  if (text.length > limit) throw new ConversationError('length')
   return text
 }
 
 export class Citations {
   private readonly opened = new Map<string, Passage>()
+
+  private readonly limits
+
+  constructor(multipart: boolean) {
+    this.limits = multipart ? { draft: 48000, answer: 32768 } : { draft: 4000, answer: 4000 }
+  }
 
   open(passage: Passage) {
     if (!passage.passage.trim()) return passage
@@ -99,8 +105,8 @@ export class Citations {
   }
 
   release(text: string, rows: Rows, usedTools: boolean, question: string) {
-    if (!usedTools) return prose(bounded(text), false)
-    const result = draft.parse(JSON.parse(bounded(text)))
+    if (!usedTools) return prose(bounded(text, this.limits.answer), false)
+    const result = draft.parse(JSON.parse(bounded(text, this.limits.draft)))
     const arabic = /\p{Script=Arabic}/u.test(question)
     if ('insufficient' in result)
       return arabic
@@ -118,6 +124,6 @@ export class Citations {
       (arabic ? 'قراءتي المحتملة' : 'My interpretation') + '\n' + reading,
       (arabic ? 'المقاطع اللي راجعتها' : 'Passages checked') + '\n' + sources.join('\n'),
     ].join('\n\n')
-    return bounded(answer)
+    return bounded(answer, this.limits.answer)
   }
 }

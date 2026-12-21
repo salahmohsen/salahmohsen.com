@@ -13,6 +13,7 @@ export const contact = z.strictObject({
   turn: z.uuid().optional(),
   question: question.optional(),
   continuation: z.uuid().optional(),
+  multipart: z.literal(true).optional(),
 })
 
 export type Admission = { environment: Environment; turn?: string }

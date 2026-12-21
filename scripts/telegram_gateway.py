@@ -12,6 +12,8 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, FormData, web
 from archive_worker import CODEX, subscription
 from telegram_brain import Brain, Partner, STOP, require
 from private_dialogue import Dialogue, TELEGRAM
+from telegram_dedicated import Dedicated
+from telegram_delivery import ProtectedSend, is_bot
 from telegram_proxy import Proxy, RateLimit
 
 
@@ -124,15 +126,7 @@ async def telegram_result(response, *, download=False):
     return result["result"]
 
 
-async def gateway(enabled):
-    home = Path.home()
-    cfg = json.loads((home / ".brain.json").read_text())
-    bot, owner = cfg["bot"], cfg["telegram"]
-    require(re.fullmatch(r"[1-9]\d{0,19}", owner) and re.fullmatch(r"[1-9]\d+:[\w-]+", bot)
-            and re.fullmatch(bot.split(":")[0] + ":[0-9a-f]{64}", cfg["local"])
-            and bot != cfg["local"] and re.fullmatch(r"[a-z0-9.-]+", cfg["host"]))
-    http = client()
-
+def telegram_api(http, bot):
     async def api(method, data):
         root = "https://api.telegram.org/"
         if method == "file":
@@ -143,6 +137,47 @@ async def gateway(enabled):
         async with http.post(root + "bot" + bot + "/" + method, allow_redirects=False,
                              **kwargs) as r:
             return await telegram_result(r)
+
+    return api
+
+
+async def configure(home, cfg, enabled, api, private_api, site, model):
+    owner, bot = cfg["telegram"], cfg["local"].split(":")[0]
+    mode = cfg.get("telegram_mode", "shared")
+    require(mode in ("shared", "separate", "hold"))
+    separate = None
+    if enabled and mode == "separate":
+        separate = cfg["brain_bot_id"]
+        require(cfg.get("private_default", False) is False and cfg["brain_socket"]
+                and re.fullmatch(r"[1-9][0-9]+", separate) and separate != bot
+                and re.fullmatch(separate + ":[A-Za-z0-9_-]+", cfg["brain_bot"])
+                and is_bot(await api("getMe", {}), bot)
+                and is_bot(await private_api("getMe", {}), separate))
+    shared = enabled and mode == "shared"
+    dialogue = None
+    brain = None
+    if shared:
+        if cfg.get("brain_socket"):
+            dialogue = Dialogue(cfg, site, model)
+        brain = Brain(owner, Partner(cfg, site, model), ProtectedSend(api, owner, bot),
+                      dialogue if cfg.get("private_default") is True else None)
+    proxy = Proxy(home / ".brain.sqlite", cfg, api, brain, separate=separate)
+    dedicated = None
+    if enabled and not shared and cfg.get("brain_socket"):
+        dialogue = Dialogue(dict(cfg, private_default=False), site, model, dedicated=proxy.dedicated)
+        if separate:
+            dedicated = Dedicated(home, owner, separate, private_api, dialogue)
+    return proxy, dialogue, dedicated
+
+
+async def gateway(enabled):
+    home = Path.home()
+    cfg = json.loads((home / ".brain.json").read_text())
+    bot, owner = cfg["bot"], cfg["telegram"]
+    require(re.fullmatch(r"[1-9]\d{0,19}", owner) and re.fullmatch(r"[1-9]\d+:[\w-]+", bot)
+            and re.fullmatch(bot.split(":")[0] + ":[0-9a-f]{64}", cfg["local"])
+            and bot != cfg["local"] and re.fullmatch(r"[a-z0-9.-]+", cfg["host"]))
+    http = client()
 
     async def site(path, body):
         headers = {"Authorization": "agents API-Key " + cfg["reader"],
@@ -157,17 +192,17 @@ async def gateway(enabled):
     async def model(body):
         return (await infer(http, body))["output"]
 
-    async def deliver(text):
-        await api("sendMessage", dict(chat_id=owner, text=text, protect_content=True,
-                                      link_preview_options={"is_disabled": True}))
-
-    dialogue = Dialogue(cfg, site, model) if enabled and cfg.get("brain_socket") else None
-    private = dialogue if cfg.get("private_default") is True else None
-    brain = Brain(owner, Partner(cfg, site, model), deliver, private) if enabled else None
-    proxy = Proxy(home / ".brain.sqlite", cfg, api, brain)
+    try:
+        proxy, dialogue, dedicated = await configure(
+            home, cfg, enabled, telegram_api(http, bot),
+            telegram_api(http, cfg["brain_bot"]) if enabled and cfg.get("telegram_mode") == "separate" else None,
+            site, model)
+    except BaseException:
+        await http.close()
+        raise
 
     async def start(app):
-        if proxy.notice == 0:
+        if not proxy.hold and proxy.notice == 0:
             await proxy.prompt("" if proxy.private_default else STOP)
 
     async def shutdown(app):
@@ -180,6 +215,8 @@ async def gateway(enabled):
     app.router.add_get("/file/bot{token}/{method:.+}", proxy.handle, allow_head=False)
     if dialogue:
         app.cleanup_ctx.append(dialogue.serve)
+    if dedicated:
+        app.cleanup_ctx.append(dedicated.serve)
     app.on_startup.append(start)
     app.on_cleanup.append(shutdown)
     return app

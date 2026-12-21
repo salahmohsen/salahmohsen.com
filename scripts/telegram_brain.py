@@ -14,6 +14,7 @@ from gateway.session import build_session_key
 from gateway.session_context import bound_session_env, clear_session_vars, set_session_vars
 from plugins.platforms.telegram.adapter import TelegramAdapter
 from telegram import Update
+from telegram_delivery import DeliveryUnknown
 
 PROFILE = "brain"
 FIELDS = ("ACTOR_ID CHAT_ID PLATFORM PROFILE KEY ID CHAT_TYPE THREAD_ID PARENT_CHAT_ID SCOPE_ID").split()
@@ -33,12 +34,17 @@ def require(condition):
         raise ValueError("Unavailable")
 
 
+def forwarded(message):
+    return any(k.startswith("forward_") or k == "is_automatic_forward" for k in message)
+
+
 def owner_message(message, owner):
     actor, chat = message.get("from", {}), message.get("chat", {})
-    return (chat.get("type") == "private" and str(chat.get("id")) == owner
+    return (chat.get("type") == "private" and type(chat.get("id")) is int and str(chat["id"]) == owner
+            and type(actor.get("id")) is int and not forwarded(message)
             and str(actor.get("id")) == owner and actor.get("is_bot") is False
             and not any(k in message for k in (
-                "sender_chat", "via_bot", "forward_origin", "forward_date", "is_automatic_forward",
+                "sender_chat", "via_bot", "direct_messages_topic", "reply_to_story", "guest_bot",
                 "message_thread_id", "business_connection_id", "sender_business_bot",
                 "is_topic_message", "reply_to_message", "external_reply", "quote", "edit_date")))
 
@@ -47,7 +53,8 @@ def fresh(update):
     msg = update.get("message", {})
     return (set(update) == {"update_id", "message"} and type(update["update_id"]) is int
             and update["update_id"] >= 0 and type(msg.get("message_id")) is int
-            and msg["message_id"] > 0 and abs(time.time() - msg.get("date", 0)) < 120)
+            and msg["message_id"] > 0 and type(msg.get("date")) is int
+            and abs(time.time() - msg["date"]) < 120)
 
 
 def source_fields(source):
@@ -113,7 +120,7 @@ class Brain(TelegramAdapter):
             self.update = Update.de_json(raw, None)
             async with asyncio.timeout(600):
                 await self._handle_command(self.update, None)
-        except PrivateFailure as failure:
+        except (PrivateFailure, DeliveryUnknown) as failure:
             return failure
         except Exception:
             return STOP
@@ -132,10 +139,7 @@ class Brain(TelegramAdapter):
             turn.verify()
             if self.dialogue and not turn.text.startswith("/"):
                 try:
-                    result = await self.dialogue.ask(turn)
-                    turn.verify()
-                    require(result and len(result.encode("utf-16-le")) <= 8000)
-                    return await self.deliver(result)
+                    return await self.dialogue.ask(turn, self.deliver)
                 except BaseException:
                     self.dialogue.continuation = None
                     raise
@@ -149,7 +153,7 @@ class Brain(TelegramAdapter):
             require(len(set(ids)) == len(ids) and question.strip())
             result = await self.partner(turn, ids, question, self.deliver)
             turn.verify()
-            require(result and len(result.encode("utf-16-le")) <= 8000)
+            require(result and len(result) <= 4096)
             await self.deliver(result)
         finally:
             clear_session_vars(tokens)
