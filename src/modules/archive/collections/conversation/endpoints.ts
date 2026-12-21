@@ -100,6 +100,21 @@ function inspector(owner: number, broker?: Broker, pin?: string) {
     return live
   }
 }
+function inferenceFor(
+  broker: Broker,
+  admission: Admission,
+  live: Awaited<ReturnType<Broker['inspect']>>,
+) {
+  const session = { ...admission, instance: live.instance }
+  let typing = admission.environment === 'telegram' && live.typing
+  const stop = () => {
+    typing = false
+  }
+  const infer: Parameters<Conversations['answer']>[3] = (details, signal, authorized) =>
+    broker.infer(session, details, signal, typing ? { authorized, stop } : undefined)
+  return infer
+}
+
 function service(owner: number, broker?: Broker, pin?: string) {
   const chats = new Conversations()
   const inspect = inspector(owner, broker, pin)
@@ -144,7 +159,7 @@ function service(owner: number, broker?: Broker, pin?: string) {
       req,
       principal,
       { ...input, deliveryIdentity: multipart ? identity : undefined },
-      (details, signal) => broker.infer({ ...admission, instance: live.instance }, details, signal),
+      inferenceFor(broker, admission, live),
     )
   }
 

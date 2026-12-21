@@ -11,7 +11,7 @@ from contextlib import aclosing
 from pathlib import Path
 from uuid import uuid4
 
-from aiohttp import ClientSession, FormData, web
+from aiohttp import ClientSession, FormData, UnixConnector, web
 from aiohttp.test_utils import TestServer
 from telegram import Bot
 from telegram.error import RetryAfter
@@ -55,6 +55,8 @@ class Telegram:
     def __init__(self, bot):
         self.bot = bot
         self.sent = []
+        self.actions = asyncio.Queue()
+        self.typing = None
         self.updates = asyncio.Queue()
         self.polling = asyncio.Queue()
 
@@ -64,6 +66,9 @@ class Telegram:
         if method == "getUpdates":
             self.polling.put_nowait(data["offset"])
             return await self.updates.get()
+        if method == "sendChatAction":
+            self.actions.put_nowait(data)
+            return await self.typing() if self.typing else True
         if method != "sendMessage":
             raise AssertionError(method)
         self.sent.append(data)
@@ -471,6 +476,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(restored.dedicated, first.dedicated)
         self.assertIsNone(restored.ordinary_after)
         self.assertFalse(self.old.sent or self.new.sent)
+        self.assertTrue(self.old.actions.empty() and self.new.actions.empty())
 
     async def test_owner_challenge_and_quarantine(self):
         proxy, _, _ = await self.start(separate(self.cfg))
@@ -554,6 +560,82 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         await again.route(accepted)
         self.assertIsNone(again.task)
         self.assertFalse(self.old.sent or self.new.sent)
+        self.assertTrue(self.old.actions.empty() and self.new.actions.empty())
+
+    async def test_only_current_step_can_signal_and_shutdown_cancels_in_flight(self):
+        entered, release, cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        turns = asyncio.Queue()
+
+        async def site(path, body):
+            turns.put_nowait(body["turn"])
+            await asyncio.Future()
+
+        async def infer(body):
+            entered.set()
+            await release.wait()
+            return [message("Synthetic answer")]
+
+        async def blocked():
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            cfg = dict(separate(self.cfg), brain_socket=folder + "/reader.sock")
+            _, dialogue, private = await self.start(cfg, site=site)
+            dialogue.infer = infer
+            async with aclosing(dialogue.serve(None)) as listener:
+                await anext(listener)
+                async with ClientSession(connector=UnixConnector(path=cfg["brain_socket"])) as http:
+                    async def post(data):
+                        async with http.post("http://localhost/conversation", json=data) as reply:
+                            return reply.status, await reply.json()
+
+                    await private.route(update(80, "سؤال"))
+                    first = await asyncio.wait_for(turns.get(), 2)
+                    who = dict(environment="telegram", turn=first, instance=dialogue.instance)
+                    self.assertNotIn("typing", (await post(who))[1])
+                    self.assertTrue((await post(dict(who, supportsTyping=True)))[1]["typing"])
+                    frame = dict(guide="Synthetic", messages=[], steps=[],
+                                 tools=[dict(name=n) for n in OPERATIONS])
+                    step = str(uuid4())
+                    work = asyncio.create_task(post(dict(who, step=step, input=frame)))
+                    await asyncio.wait_for(entered.wait(), 2)
+
+                    def signal(**fields):
+                        data = dict(who, step=step, sequence=1, expires=int(time.time() * 1000) + 400)
+                        return dict(data, **fields)
+
+                    for change in (dict(step=str(uuid4())), dict(turn=str(uuid4())),
+                                   dict(instance=str(uuid4())), dict(expires=0), dict(sequence=2)):
+                        self.assertEqual((await post(signal(**change)))[0], 403)
+                    self.assertTrue(self.new.actions.empty())
+                    self.assertEqual(await post(signal()), (200, True))
+                    self.assertEqual((await post(signal()))[0], 403)
+                    self.assertEqual(self.new.actions.get_nowait(), dict(action="typing", chat_id=OWNER))
+                    release.set()
+                    self.assertEqual((await work)[0], 200)
+                    self.assertEqual((await post(signal(sequence=2)))[0], 403)
+
+                    await private.route(update(81, "Next question"))
+                    turn = await asyncio.wait_for(turns.get(), 2)
+                    entered.clear()
+                    release.clear()
+                    second = str(uuid4())
+                    work = asyncio.create_task(post(dict(who, turn=turn, step=second, input=frame)))
+                    await asyncio.wait_for(entered.wait(), 2)
+                    self.assertEqual((await post(signal(sequence=2)))[0], 403)
+                    self.assertTrue(self.new.actions.empty())
+                    self.new.typing = blocked
+                    sending = asyncio.create_task(post(signal(turn=turn, step=second)))
+                    await asyncio.wait_for(self.new.actions.get(), 2)
+                    await private.stop()
+                    await asyncio.wait_for(cancelled.wait(), 2)
+                    release.set()
+                    await asyncio.gather(work, sending, return_exceptions=True)
+                    self.assertFalse(self.new.sent or self.old.sent)
+                    self.assertTrue(self.old.actions.empty() and self.new.actions.empty())
 
 
     async def test_interrupted_send_is_not_replayed_after_restart(self):
@@ -756,10 +838,18 @@ class Site(unittest.IsolatedAsyncioTestCase):
 
         cfg = await receive()
         cfg.update(brain_socket=socket, host="fixture.invalid", local="12345:test", private_default=True)
+        replies = {}
+        reading = asyncio.Lock()
 
         async def site(path, body):
-            db.stdin.write(json.dumps(dict(path=path, body=body)).encode() + b"\n")
-            reply = await receive()
+            key = str(uuid4())
+            db.stdin.write(json.dumps(dict(path=path, body=body, id=key)).encode() + b"\n")
+            while key not in replies:
+                async with reading:
+                    if key not in replies:
+                        result = await receive()
+                        replies[result["id"]] = result
+            reply = replies.pop(key)
             if path == TELEGRAM and reply["status"] == 409:
                 return dict(error=reply["data"]["error"])
             if reply["status"] != 200:
@@ -769,6 +859,103 @@ class Site(unittest.IsolatedAsyncioTestCase):
         async def owner(action, **fields):
             return await site("archive/conversation", dict(action=action, **fields))
         return cfg, site, owner
+
+    async def test_dedicated_typing_while_inference_is_held(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            cfg, site, owner = await self.site_fixture(folder)
+            old, new = Telegram(12345), Telegram(56789)
+            entered, release, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+            async def infer(body):
+                entered.set()
+                try:
+                    await release.wait()
+                    if mode == "replace" and len(body["input"]) == 1:
+                        release.clear()
+                        return [dict(type="function_call", name="browse_originals",
+                                     call_id="browse", arguments="{}")]
+                    return [message("س" * 5000)]
+                finally:
+                    stopped.set()
+
+            Proxy(Path(folder) / ".brain.sqlite", cfg, old, None).db.close()
+            proxy, dialogue, private = await configure(
+                Path(folder), separate(cfg), True, old, new, site, infer)
+            self.addCleanup(proxy.db.close)
+            self.addCleanup(private.db.close)
+            self.addAsyncCleanup(private.stop)
+            private.started -= 1
+            async with aclosing(dialogue.serve(None)) as listener:
+                await anext(listener)
+                await private.route(update(1, "Before permission"))
+                await private.task
+                self.assertFalse(entered.is_set())
+                self.assertTrue(new.actions.empty())
+                for mid, mode in enumerate(("disconnect", "permit", "blocked", "failed", "replace"), 2):
+                    entered.clear()
+                    release.clear()
+                    stopped.clear()
+                    cancelled = asyncio.Event()
+
+                    async def blocked():
+                        try:
+                            await asyncio.Future()
+                        finally:
+                            cancelled.set()
+
+                    async def failed():
+                        raise TimeoutError()
+
+                    new.typing = {"blocked": blocked, "failed": failed, "replace": blocked}.get(mode)
+                    await owner("grant", environment="telegram", scope="writing")
+                    before = len(new.sent)
+                    raw = update(mid, "سؤال تجريبي" if mid % 2 else "Synthetic question")
+                    await private.route(raw)
+                    await asyncio.wait_for(entered.wait(), 5)
+                    await private.route(raw)
+                    for _ in range(3 if mode in ("disconnect", "permit") else 1):
+                        self.assertEqual(await asyncio.wait_for(new.actions.get(), 5),
+                                         dict(action="typing", chat_id=OWNER))
+                    self.assertEqual(len(new.sent), before)
+                    if mode == "disconnect":
+                        await owner("disconnect", environment="telegram")
+                        await asyncio.wait_for(stopped.wait(), 5)
+                    elif mode == "permit":
+                        await site("withdraw-permit", {})
+                        with self.assertRaises(TimeoutError):
+                            await asyncio.wait_for(new.actions.get(), 5)
+                        self.assertFalse(stopped.is_set())
+                    elif mode == "replace":
+                        new.typing = None
+                        release.set()
+                        try:
+                            await asyncio.wait_for(cancelled.wait(), 2)
+                            self.assertEqual(await asyncio.wait_for(new.actions.get(), 5),
+                                             dict(action="typing", chat_id=OWNER))
+                            self.assertEqual(len(new.sent), before)
+                            stopped.clear()
+                        finally:
+                            await private.route(update(50, "/stop"))
+                            release.set()
+                        self.assertIsNone(dialogue.typing)
+                        await asyncio.wait_for(stopped.wait(), 5)
+                        self.assertIsNone(private.task)
+                        self.assertEqual(len(new.sent), before)
+                        break
+                    release.set()
+                    await asyncio.wait_for(private.task, 5)
+                    if mode == "blocked":
+                        await asyncio.wait_for(cancelled.wait(), 2)
+                    sent = [m["text"] for m in new.sent[before:]]
+                    if mode in ("failed", "blocked"):
+                        self.assertEqual(sent, ["س" * 4096, "س" * 904])
+                    else:
+                        self.assertEqual(len(sent), 1)
+                        self.assertNotIn("سس", sent[0])
+                    self.assertTrue(new.actions.empty())
+                    await private.route(update(50 + mid, "/stop"))
+                self.assertTrue(old.actions.empty() and new.actions.empty())
+                self.assertFalse(old.sent)
 
     async def test_private_conversation(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
@@ -1022,6 +1209,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     if dedicated:
                         self.assertEqual(len(old.sent), old_count)
                     else:
+                        self.assertTrue(old.actions.empty())
                         await owner("grant", environment="telegram", scope="with-diaries")
                     old_count = len(old.sent)
                     await route.stop()

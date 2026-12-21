@@ -11,9 +11,9 @@ import { lockSeedScoring } from '../knowledge/scoring'
 import { voyageEmbedder } from '../providers/voyage'
 import { packet, prepare, commit } from './reading'
 
-const slot = 'archive:worker'
-const dailyLimit = 8
-const attemptLimit = 3
+export const slot = 'archive:worker'
+export const dailyLimit = 8
+export const attemptLimit = 3
 const permissions = {
   astra: z.boolean(),
   voyage: z.boolean(),
@@ -23,18 +23,25 @@ export const controlInput = z.union([
   z.strictObject({ action: z.enum(['activate', 'resume']), ...permissions }),
   z.strictObject({ action: z.enum(['status', 'pause']) }),
 ])
-type Lease = { ticket: string; expires: number; focus: number; ids: number[]; revision: string }
-type State = {
-  exclude: number[]
-  astra: boolean
-  voyage: boolean
-  done: Record<string, string[]>
-  attempts: Record<string, number>
-  day: string
-  used: number
-  last: number
-  lease?: Lease
-}
+const leaseSchema = z.object({
+  ticket: z.uuid(),
+  expires: z.int(),
+  focus: z.int().positive(),
+  ids: z.array(z.int().positive()).min(1),
+  revision: z.string().min(1),
+})
+export const workerState = z.object({
+  ...permissions,
+  exclude: permissions.exclude.unwrap(),
+  done: z.record(z.string(), z.array(z.string())),
+  attempts: z.record(z.string(), z.int().positive().max(attemptLimit)),
+  day: z.iso.date(),
+  used: z.int().min(0).max(dailyLimit),
+  last: z.int(),
+  lease: leaseSchema.optional(),
+})
+type Lease = z.infer<typeof leaseSchema>
+type State = z.infer<typeof workerState>
 
 const load = async (req: PayloadRequest) => {
   const { rows } = await txRows<{ data: State }>(
@@ -52,6 +59,8 @@ const save = async (req: PayloadRequest, state: State) => {
   )
 }
 
+export const automaticEntry = sql`deleted_at IS NULL AND kind IN ('diary','reflection','note','poem') AND btrim(body_text)<>''`
+
 const fingerprints = async (req: PayloadRequest) => {
   const { rows } = await txRows<{
     id: number
@@ -62,14 +71,14 @@ const fingerprints = async (req: PayloadRequest) => {
     req,
     sql`
  SELECT id,processing_content_fingerprint AS fingerprint,processing_import_ref IS NOT NULL AS imported,
- (deleted_at IS NULL AND kind IN ('diary','reflection','note','poem') AND btrim(body_text)<>''
+ (${automaticEntry}
  AND processing_last_extracted_fingerprint IS DISTINCT FROM processing_content_fingerprint) AS eligible
  FROM entries WHERE processing_content_fingerprint IS NOT NULL ORDER BY updated_at,id`,
   )
   return rows
 }
 
-const day = () => new Date().toISOString().slice(0, 10)
+export const day = () => new Date().toISOString().slice(0, 10)
 const baseline = async (req: PayloadRequest) => {
   const rows = await fingerprints(req)
   return {
@@ -116,11 +125,16 @@ const pending = (
   { id, fingerprint, eligible, imported }: Awaited<ReturnType<typeof fingerprints>>[number],
 ) => eligible && !state.done[id]?.includes(fingerprint) && (!imported || state.done[id])
 
-const issue = async (req: PayloadRequest, state: State) => {
+export const candidates = async (req: PayloadRequest, state: State) => {
   const excluded = new Set(state.exclude)
   const entries = (await fingerprints(req)).filter((r) => !excluded.has(r.id))
   const context = entries.filter((r) => state.done[r.id]?.includes(r.fingerprint)).map((r) => r.id)
-  for (const { id, fingerprint } of entries.filter((row) => pending(state, row))) {
+  return { context, entries: entries.filter((row) => pending(state, row)) }
+}
+
+const issue = async (req: PayloadRequest, state: State) => {
+  const { context, entries } = await candidates(req, state)
+  for (const { id, fingerprint } of entries) {
     const key = digest([id, fingerprint])
     const tries = state.attempts[key] ?? 0
     if (tries >= attemptLimit) continue
@@ -166,15 +180,22 @@ export const next = (req: PayloadRequest, time: number) =>
     return result
   })
 
+export const expired = (lease: Lease, reservedDay: string) =>
+  lease.expires <= Date.now() || reservedDay !== day()
+
 const checkTime = (lease: Lease, reservedDay: string) => {
-  if (lease.expires <= Date.now() || reservedDay !== day()) return unavailable()
+  if (expired(lease, reservedDay)) return unavailable()
+}
+
+export const excludedLease = (state: State, lease: Lease) => {
+  const excluded = new Set(state.exclude)
+  return lease.ids.some((id) => excluded.has(id))
 }
 
 const currentLease = (state: State, ticket: string) => {
   const lease = state.lease
   if (!lease || lease.ticket !== ticket) return unavailable()
-  const excluded = new Set(state.exclude)
-  if (lease.ids.some((id) => excluded.has(id))) return unavailable()
+  if (excludedLease(state, lease)) return unavailable()
   checkTime(lease, state.day)
   return lease
 }

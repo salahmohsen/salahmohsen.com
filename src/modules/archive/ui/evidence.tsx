@@ -1,5 +1,6 @@
 'use client'
 import { Passage } from './passage'
+import { EntryProcessing } from './entry-processing'
 import { recordUrl } from './requests'
 import {
   useDocumentInfo,
@@ -247,6 +248,7 @@ function ContextPanel() {
   const seed = collectionSlug === 'creative-seeds'
   return (
     <Desk>
+      {collectionSlug === 'entries' && <EntryProcessing />}
       <details onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
           {t('Claims and evidence in saved context', 'الأفكار والأدلة في سياقها المحفوظ')}
