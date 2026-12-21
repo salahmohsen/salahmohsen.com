@@ -20,7 +20,7 @@ from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
 from telegram_delivery import DeliveryUnknown, ProtectedSend, parts
 from telegram_gateway import client, completed, configure, telegram_result
-from telegram_proxy import BLOCKED, RESUME, Proxy
+from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
 
 OWNER = "747474"
 
@@ -1005,6 +1005,19 @@ class Site(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(rendered.count("تدوينة "), 5)
                         self.assertNotIn(cfg["tag"], rendered)
                         self.assertEqual(len(chunks), 1 if mid == 8 else 3)
+                    reading = "## المية والضل\n\n" + "هنحتاج نشوف التربة. " * 220
+                    self.assertEqual(await ask(10, "قارن تاني"), [private_notice(None)])
+                    first = "Water and shade\n\nCheck the soil at 7:30."
+                    second = "الزراعة\n\n" + "نجرّب حوضين الأول. " * 230 + "وبعدين نقارن."
+                    answer = "## " + first + "\n\n### " + second
+                    chunks = await ask(11, "نرتب الجنينة إزاي؟")
+                    self.assertEqual(len(chunks), 2)
+                    delivered = first + "\n\n" + second
+                    self.assertEqual("".join(chunks), delivered)
+                    answer += "\n\nتدوينة رقم ٤٢"
+                    self.assertEqual(await ask(12, "كمان؟"), [private_notice(None)])
+                    self.assertEqual(histories[-1][-2]["content"], delivered)
+                    self.assertIsNone(dialogue.continuation)
                     await self.check_interrupted_parts(route, dialogue, api, owner, ask)
                     if dedicated:
                         self.assertEqual(len(old.sent), old_count)
@@ -1021,7 +1034,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
             return [message("z" * 9500)]
 
         dialogue.infer = lengthy
-        for mid, failure in ((10, "ambiguous"), (11, "withdraw")):
+        for mid, failure in ((13, "ambiguous"), (14, "withdraw")):
             before = len(api.sent)
 
             async def interrupt(method, data):
