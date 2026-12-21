@@ -1,96 +1,224 @@
 'use client'
-import { useState } from 'react'
+import { useAuth } from '@payloadcms/ui'
+import { ArrowUp, LockKeyhole, SquarePen } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Textarea } from '@/components/arc/textarea/textarea'
-import { conversationPath, type Answer } from '../model/conversation'
-import { useCopy, useOperation } from './desk'
-import { post } from './requests'
+import { useCopy } from './desk'
+import { useConversation } from './use-conversation'
+import './conversation.css'
 
-type Exchange = Answer & { question: string }
-
-function Replies({ messages }: { messages: Exchange[] }) {
+function AnswerLine({ text }: { text: string }) {
+  if (!/\[\d+, \d+\)/u.test(text)) return text
+  const parts: React.ReactNode[] = []
+  let start = 0
+  for (const part of text.matchAll(/\[\d+, \d+\)|≈ \d{4}|\d+(?:-\d+)*/gu)) {
+    parts.push(
+      text.slice(start, part.index),
+      <bdi dir="ltr" key={part.index}>
+        {part[0]}
+      </bdi>,
+    )
+    start = part.index + part[0].length
+  }
   return (
-    <div role="log" className="archive-stack">
-      {messages.map((m) => (
-        <div key={m.continuation} className="archive-line archive-stack">
-          <blockquote dir="auto">{m.question}</blockquote>
-          <p dir="auto">{m.answer}</p>
-        </div>
-      ))}
-    </div>
+    <span className="conversation-location" dir="auto">
+      {parts}
+      {text.slice(start)}
+    </span>
   )
 }
-export function Conversation() {
-  const { t } = useCopy()
-  const [messages, set] = useState<Exchange[]>([])
-  const [draft, write] = useState('')
-  const op = useOperation()
-  const ask = () =>
-    op.run(async () => {
-      const question = draft.trim()
-      const reply = await post<Answer>(conversationPath, {
-        action: 'ask',
-        question,
-        continuation: messages.at(-1)?.continuation,
-      })
-      set([...messages.slice(-3), { question, ...reply }])
-      write('')
-    })
+
+function Reply({ answer }: { answer: string }) {
   return (
-    <section className="archive-stack">
-      <h2>{t('Private conversation', 'محادثة خاصة')}</h2>
-      <small>
-        {t(
-          'Follow up for ten minutes. ChatGPT receives your question and the passages it reads. Nothing is added to your archive.',
-          'تقدر تكمّل خلال عشر دقايق. سؤالك والمقاطع المقروءة بتوصل لـ ChatGPT. مفيش حاجة بتتضاف للأرشيف.',
-        )}
-      </small>
-      <Replies messages={op.failed ? [] : messages} />
-      {op.failed && (
-        <p role="alert">
-          {t(
-            'The answer was withheld. Check access or start a new conversation.',
-            'الرد اتوقف. راجع الصلاحيات أو ابدأ محادثة جديدة.',
-          )}
-        </p>
+    <p dir="auto">
+      {Array.from(answer.matchAll(/[^\n]+|\n+/gu), (line) => (
+        <AnswerLine key={line.index} text={line[0]} />
+      ))}
+    </p>
+  )
+}
+
+const limit = 3000
+
+function SessionNote() {
+  const { t } = useCopy()
+  return (
+    <small>
+      {t(
+        'You have up to ten minutes after each reply to follow up. Leaving or starting over clears this panel.',
+        'تقدر تكمّل خلال عشر دقايق من آخر رد. لو خرجت أو بدأت من جديد، الكلام هيختفي من هنا.',
       )}
-      <form
-        className="archive-stack"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (draft.trim() && !op.pending && !op.failed) ask()
-        }}
-      >
+    </small>
+  )
+}
+
+function showReply(reply: Element | null | undefined) {
+  if (!(reply instanceof HTMLElement)) return
+  reply.focus({ preventScroll: true })
+  reply.scrollIntoView({ block: 'start' })
+}
+
+function useComposerFocus(
+  { messages, ended, reset, phase }: ReturnType<typeof useConversation>,
+  log: React.RefObject<HTMLDivElement | null>,
+) {
+  const latest = messages.at(-1)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const fresh = useRef<HTMLButtonElement>(null)
+  const restarting = useRef(false)
+
+  useLayoutEffect(() => {
+    if (phase === 'checking' || phase === 'waiting') return
+    if (ended) {
+      restarting.current = false
+      fresh.current?.focus()
+    } else if (restarting.current) {
+      restarting.current = false
+      input.current?.focus()
+    } else if (latest && input.current?.form?.contains(document.activeElement)) {
+      showReply(log.current?.lastElementChild)
+    }
+  }, [latest, ended, messages, log, phase])
+
+  const restart = () => {
+    restarting.current = true
+    reset()
+  }
+  return { input, fresh, restart }
+}
+
+function sendShortcut(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+  if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing)
+    return
+  event.preventDefault()
+  if (!event.repeat) event.currentTarget.form?.requestSubmit()
+}
+
+function Composer({
+  chat,
+  log,
+}: {
+  chat: ReturnType<typeof useConversation>
+  log: React.RefObject<HTMLDivElement | null>
+}) {
+  const { t, n } = useCopy()
+  const { messages, draft, write, phase, ask, ended } = chat
+  const waiting = phase === 'waiting'
+  const latest = messages.at(-1)
+  const { input, fresh, restart } = useComposerFocus(chat, log)
+  return (
+    <form
+      className="archive-stack"
+      onSubmit={(event) => {
+        event.preventDefault()
+        input.current?.focus({ preventScroll: true })
+        void ask()
+      }}
+    >
+      {!ended && (
         <Textarea
-          label={t('Your question', 'سؤالك')}
+          ref={input}
+          label={latest ? t('Follow-up question', 'سؤال تاني') : t('Your question', 'سؤالك')}
           dir="auto"
           autoComplete="off"
           value={draft}
-          maxLength={3000}
-          readOnly={op.pending}
+          rows={3}
+          maxLength={limit}
+          readOnly={waiting}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          onKeyDown={sendShortcut}
           onChange={(event) => write(event.target.value)}
         />
-        <div className="archive-row">
-          <Button type="submit" disabled={op.pending || op.failed || !draft.trim()}>
-            {t('Ask', 'اسأل')}
+      )}
+      <div className="archive-row">
+        {!ended && (
+          <Button type="submit" loading={waiting} disabled={!draft.trim()}>
+            <ArrowUp size={16} aria-hidden />
+            {t('Send', 'ابعت')}
           </Button>
-          {op.pending && <small role="status">{t('Reading…', 'باقرأ…')}</small>}
-          {!op.pending && (op.failed || messages.length > 0) && (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() =>
-                op.run(async () => {
-                  set([])
-                  write('')
-                })
-              }
-            >
-              {t('New conversation', 'محادثة جديدة')}
-            </Button>
+        )}
+        {waiting && <small role="status">{t('Waiting for a reply…', 'مستنيين الرد…')}</small>}
+        {(latest !== undefined || waiting || ended) && (
+          <Button
+            ref={fresh}
+            type="button"
+            loading={phase === 'checking'}
+            size="sm"
+            variant={ended ? 'primary' : 'ghost'}
+            onClick={restart}
+          >
+            <SquarePen size={16} aria-hidden />
+            {t('New conversation', 'محادثة جديدة')}
+          </Button>
+        )}
+        {phase === 'ready' && (
+          <small className="conversation-hint">
+            <span>
+              <bdi dir="ltr">Ctrl + Enter</bdi> {t('or', 'أو')} <bdi dir="ltr">⌘ + Enter</bdi>
+            </span>
+            {draft.length > 0 && (
+              <bdi dir="ltr">
+                {n(draft.length)} / {n(limit)}
+              </bdi>
+            )}
+          </small>
+        )}
+      </div>
+      {!ended && <SessionNote />}
+    </form>
+  )
+}
+
+function Thread() {
+  const { t } = useCopy()
+  const chat = useConversation()
+  const { messages, phase } = chat
+  const log = useRef<HTMLDivElement>(null)
+  return (
+    <section className="archive-stack desk-conversation">
+      <header>
+        <h2>{t('Private conversation', 'محادثة خاصة')}</h2>
+        <small>
+          <LockKeyhole size={14} aria-hidden />
+          {t(
+            'ChatGPT receives your question, recent exchanges and selected titles and passages. Nothing is added to your archive.',
+            'سؤالك وآخر جزء من المحادثة والعناوين والمقاطع المختارة بيوصلوا لـ ChatGPT. مفيش حاجة بتتضاف لأرشيفك.',
           )}
-        </div>
-      </form>
+        </small>
+      </header>
+      <div role="log" aria-label={t('Conversation', 'المحادثة')} ref={log}>
+        {messages.map(({ question, answer, continuation }) => (
+          <article key={continuation} tabIndex={-1} className="archive-stack">
+            <blockquote dir="auto">{question}</blockquote>
+            <Reply answer={answer} />
+          </article>
+        ))}
+      </div>
+      {phase === 'checking' && (
+        <small role="status">{t('Checking access…', 'بنتأكد من إذن القراءة…')}</small>
+      )}
+      {(phase === 'failed' || phase === 'expired') && (
+        <p role="alert">
+          {phase === 'expired'
+            ? t(
+                'The ten minutes for follow-ups have passed. Start a new conversation.',
+                'عدّت عشر دقايق على آخر رد. ابدأ محادثة جديدة.',
+              )
+            : t(
+                'No reply is available. Start a new conversation or check access in Integrations.',
+                'مفيش رد متاح. ابدأ محادثة جديدة أو راجع إذن القراءة في الربط.',
+              )}
+        </p>
+      )}
+      <Composer chat={chat} log={log} />
     </section>
   )
+}
+
+export function Conversation() {
+  const { user } = useAuth()
+  if (!user) return null
+  const session = '_sid' in user && typeof user._sid === 'string' ? user._sid : user.id
+  return <Thread key={session} />
 }

@@ -1,0 +1,70 @@
+.desk-conversation {
+  justify-self: center;
+  inline-size: min(100%, 46rem);
+  gap: var(--space-6);
+}
+.desk-conversation header {
+  display: grid;
+  gap: var(--space-2);
+}
+.archive-desk .desk-conversation header small {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.desk-conversation header svg {
+  flex: none;
+  align-self: start;
+  margin-block-start: var(--space-1);
+}
+.desk-conversation [role='log']:empty {
+  position: absolute;
+}
+.desk-conversation article {
+  border-block-start: var(--rule);
+  padding-block-start: var(--space-6);
+  scroll-margin-block-start: var(--space-6);
+}
+.desk-conversation article + article {
+  margin-block-start: var(--space-6);
+}
+.archive-desk .desk-conversation blockquote {
+  font-weight: 500;
+  border-inline-start-color: var(--foreground);
+}
+.desk-conversation article p {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  font-size: var(--text-base);
+  line-height: 1.85;
+}
+.conversation-location {
+  display: inline-block;
+  inline-size: 100%;
+  text-align: start;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.conversation-location bdi {
+  display: inline-block;
+  max-inline-size: 100%;
+}
+.desk-conversation form {
+  gap: var(--space-3);
+}
+.archive-desk .desk-conversation .conversation-hint {
+  margin-inline-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.conversation-hint span {
+  display: none;
+}
+@media (pointer: fine) {
+  @container (width >= 36rem) {
+    .conversation-hint span {
+      display: inline;
+    }
+  }
+}

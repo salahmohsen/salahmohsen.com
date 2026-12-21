@@ -5,9 +5,10 @@ import { providerPath, providerRequest, type ProviderRequest } from '../model/pr
 export const recordUrl = (collection: CollectionSlug, id: number | 'create') =>
   '/admin/collections/' + collection + '/' + id
 
-export async function post<T>(path: string, input: unknown) {
+export async function post<T>(path: string, input: unknown, signal?: AbortSignal) {
   const response = await fetch('/api' + path, {
     method: 'POST',
+    signal,
     cache: 'no-store',
     redirect: 'error',
     credentials: 'same-origin',
