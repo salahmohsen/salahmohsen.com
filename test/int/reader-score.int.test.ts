@@ -67,11 +67,11 @@ describe.each(['en', 'ar'] as const)('%s plain reader citations', (lang) => {
       ],
     })
   const answer = pair(night, [morning])
+  const compact = release({
+    claims: [{ text: kiln[lang][3], sources: [source(early), source(late)] }],
+  })
 
   it('keeps compact answers and both abstention outcomes separate', () => {
-    const compact = release({
-      claims: [{ text: kiln[lang][3], sources: [source(early), source(late)] }],
-    })
     const single = score(library, kiln, lang, { trace, answer: compact })
     expect(single).toMatchObject({ supported: 1, citations: 2, broken: 0 })
     const run = { trace, answer: release({ insufficient: true }) }
@@ -86,6 +86,27 @@ describe.each(['en', 'ar'] as const)('%s plain reader citations', (lang) => {
       abstain: 0,
       missed: 1,
     })
+  })
+
+  it('assigns both whole passages to an explicit single point', () => {
+    const passages = [
+      { entryId: early, start: 0, end: 53 },
+      { entryId: late, start: 0, end: 46 },
+    ]
+    const text = kiln[lang][3]
+    expect(grade(compact, [{ text, passages }])).toMatchObject({ supported: 1, broken: 0 })
+    expect(grade(compact, [{ text, passages: [before, after] }])).toMatchObject({
+      unsupported: 1,
+      broken: 0,
+    })
+  })
+
+  it('checks the entire reference list after the first heading', () => {
+    const heading = lang === 'ar' ? 'المقاطع اللي راجعتها' : 'Passages checked'
+    const suffix = `\n\n${heading}\ninvalid`
+    const repeated = score(library, kiln, lang, { trace, answer: compact + suffix })
+    expect(repeated).toMatchObject({ broken: 3, citations: 5 })
+    expect(grade(answer + suffix)).toMatchObject({ unsupported: 1, broken: 4, citations: 5 })
   })
 
   it('scores the exact passages attached to each point', () => {

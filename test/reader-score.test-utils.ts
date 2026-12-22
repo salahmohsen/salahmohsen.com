@@ -63,25 +63,33 @@ function linkPoints(paragraphs: string[], references: Map<string, Passage | unde
   return { points, linked }
 }
 
+function splitAnswer(answer: string, lang: Language) {
+  const heading = lang === 'ar' ? '\n\nالمقاطع اللي راجعتها\n' : '\n\nPassages checked\n'
+  const index = answer.indexOf(heading)
+  if (index < 0) return { reading: answer, lines: [] }
+  return {
+    reading: answer.slice(0, index),
+    lines: answer.slice(index + heading.length).split('\n'),
+  }
+}
+
 function provenance(library: Library, available: Set<number>, answer: string, lang: Language) {
-  const [heading, locale] =
-    lang === 'ar' ? ['المقاطع اللي راجعتها', 'ar-EG'] : ['Passages checked', 'en']
-  const [reading, section] = answer.split(`\n\n${heading}\n`)
-  const lines = section?.split('\n') ?? []
-  const paragraphs = reading!.split('\n\n')
+  const { reading, lines } = splitAnswer(answer, lang)
+  const paragraphs = reading.split('\n\n')
   const numbered = paragraphs.length > 1
+  const locale = lang === 'ar' ? 'ar-EG' : 'en'
   const references = new Map<string, Passage | undefined>()
-  const cited = new Set<number>()
-  let broken = 0
+  const passages: Passage[] = []
   for (const [index, line] of lines.entries()) {
     const mark = numbered ? '[' + (index + 1).toLocaleString(locale) + ']' : ''
     const passage = verify(line, library, available, lang, mark)
     if (numbered) references.set(mark, passage)
-    if (passage) cited.add(passage.entryId)
-    else broken++
+    if (passage) passages.push(passage)
   }
+  const cited = new Set(passages.map((passage) => passage.entryId))
+  const broken = lines.length - passages.length
   if (!numbered) {
-    return { cited, broken, points: [{ text: reading!, passages: [] }], citations: lines.length }
+    return { cited, broken, points: [{ text: reading, passages }], citations: lines.length }
   }
   const { points, linked } = linkPoints(paragraphs, references)
   return { cited, broken: broken + Number(!linked), points, citations: lines.length }
