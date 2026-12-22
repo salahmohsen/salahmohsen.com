@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto'
 import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { boundaries } from '../../model/partner-guide'
-import type { Environment } from '../../model/conversation'
+import { visibleTurns, type CitedOriginal, type Environment } from '../../model/conversation'
+import type { Location } from './sources'
 import { trustedRead, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
 import { citationGuide, Citations } from './citations'
-import { sourceDates, turnTime } from './time'
+import { sourceDates, turnBudget, turnTime } from './time'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
 const operations = [
@@ -120,14 +121,20 @@ type Context = {
   deliveryIdentity?: string
   deliveryDeadline: number
   messages: Message[]
+  locations: Location[][]
   continuation: string
   expires: number
   timer: NodeJS.Timeout
 }
-type Turn = { question: string; continuation?: string; deliveryIdentity?: string }
+type Turn = {
+  question: string
+  continuation?: string
+  deliveryIdentity?: string
+  sourceLinks?: boolean
+}
 
 function resume(turn: Turn, prior: Context | undefined, version: string) {
-  if (!turn.continuation) return []
+  if (!turn.continuation) return { messages: [], locations: [] }
   if (
     !prior ||
     prior.continuation !== turn.continuation ||
@@ -135,24 +142,7 @@ function resume(turn: Turn, prior: Context | undefined, version: string) {
     prior.expires <= Date.now()
   )
     throw new ConversationError('restart')
-  return prior.messages.slice(-6)
-}
-
-function turnBudget(signal: AbortSignal, deadline: number) {
-  const cancelled = new Promise<never>((_, reject) => {
-    signal.onabort = () => reject(signal.reason)
-  })
-  function active() {
-    signal.throwIfAborted()
-    if (Date.now() >= deadline) throw new ConversationError('timeout')
-  }
-  async function within<T>(work: () => Promise<T>) {
-    active()
-    const result = await Promise.race([work(), cancelled])
-    active()
-    return result
-  }
-  return { within, active }
+  return { messages: prior.messages.slice(-6), locations: prior.locations.slice(1 - visibleTurns) }
 }
 
 export class Conversations {
@@ -164,6 +154,36 @@ export class Conversations {
     this.pending.delete(host)
     clearTimeout(this.contexts.get(host)?.timer)
     this.contexts.delete(host)
+  }
+
+  async source(
+    req: PayloadRequest,
+    key: string,
+    principal: (host: Environment) => Promise<Principal>,
+  ) {
+    for (const [host, context] of this.contexts) {
+      const location = context.locations.flat().find((item) => item.key === key)
+      if (!location || context.expires <= Date.now()) continue
+      const actor = await principal(host)
+      const current = await trustedRead(req, actor, context.expires)
+      req.signal?.throwIfAborted()
+      const row = current.rows.get(location.entryId)
+      const remaining = context.expires - Date.now()
+      if (
+        this.contexts.get(host) !== context ||
+        current.version !== context.version ||
+        remaining <= 0 ||
+        !row
+      )
+        break
+      return {
+        title: row.title,
+        body: row.body,
+        ranges: location.ranges,
+        remaining,
+      } satisfies CitedOriginal
+    }
+    throw new ConversationError('restart')
   }
 
   async confirm(req: PayloadRequest, actor: Principal, identity: string, continuation: string) {
@@ -179,6 +199,23 @@ export class Conversations {
     )
       throw new ConversationError('restart')
     return { approved: true }
+  }
+
+  private remember(
+    host: Environment,
+    context: Omit<Context, 'timer' | 'expires' | 'continuation'>,
+    released: ReturnType<Citations['release']>,
+    sourceLinks?: boolean,
+  ) {
+    const linked = host === 'dashboard' || sourceLinks
+    const answer = sourceLinks && released.grouped ? released.grouped : released.answer
+    const continuation = randomUUID()
+    context.messages.push({ role: 'assistant', text: answer })
+    context.locations.push(linked ? (released.locations ?? []) : [])
+    const timer = setTimeout(() => this.clear(host), lifetime)
+    timer.unref()
+    this.contexts.set(host, { ...context, continuation, expires: Date.now() + lifetime, timer })
+    return { answer, continuation, evidence: linked ? released.evidence : undefined }
   }
 
   async answer(
@@ -211,7 +248,7 @@ export class Conversations {
     try {
       const { version, scope } = await read()
       const time = turnTime(start)
-      const messages = resume(turn, prior, version)
+      const { messages, locations } = resume(turn, prior, version)
       messages.push({ role: 'user', text: turn.question })
       const steps: Step[] = []
       const citations = new Citations(!!deliveryIdentity)
@@ -226,27 +263,19 @@ export class Conversations {
         const result = decision.parse(await within(() => infer(input, signal, stillAuthorized)))
         const current = await check()
         if ('answer' in result) {
-          const answer = citations.release(
+          const released = citations.release(
             result.answer,
             current.rows,
             steps.length > 0,
             turn.question,
           )
           active()
-          const continuation = randomUUID()
-          messages.push({ role: 'assistant', text: answer })
-          const timer = setTimeout(() => this.clear(host), lifetime)
-          timer.unref()
-          this.contexts.set(host, {
-            version,
-            deliveryIdentity,
-            deliveryDeadline: deadline,
-            messages,
-            continuation,
-            expires: Date.now() + lifetime,
-            timer,
-          })
-          return { answer, continuation }
+          return this.remember(
+            host,
+            { version, deliveryIdentity, deliveryDeadline: deadline, messages, locations },
+            released,
+            turn.sourceLinks,
+          )
         }
         if (input.final) break
         steps.push({ ...result, result: execute(current, result, citations) })

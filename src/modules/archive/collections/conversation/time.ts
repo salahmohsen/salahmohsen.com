@@ -1,4 +1,5 @@
 import { cairoDay } from '../../model/correspondence'
+import { ConversationError } from '../error'
 
 const zone = 'Africa/Cairo'
 const clock = new Intl.DateTimeFormat('en-US', {
@@ -9,6 +10,23 @@ const clock = new Intl.DateTimeFormat('en-US', {
   second: '2-digit',
   timeZoneName: 'longOffset',
 })
+
+export function turnBudget(signal: AbortSignal, deadline: number) {
+  const cancelled = new Promise<never>((_, reject) => {
+    signal.onabort = () => reject(signal.reason)
+  })
+  function active() {
+    signal.throwIfAborted()
+    if (Date.now() >= deadline) throw new ConversationError('timeout')
+  }
+  async function within<T>(work: () => Promise<T>) {
+    active()
+    const result = await Promise.race([work(), cancelled])
+    active()
+    return result
+  }
+  return { within, active }
+}
 
 export function turnTime(start: number) {
   const instant = new Date(start)

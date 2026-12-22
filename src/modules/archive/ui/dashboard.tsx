@@ -13,6 +13,7 @@ import { Connections } from './integrations'
 import { Discoveries } from './discoveries'
 import { Review, Paths } from './paths'
 import { Reader } from './reader'
+import { SourceReader } from './source-reader'
 import { Lead, EmptyWriting, WritingRows, type Reading } from './writing'
 
 function focusWithoutScroll(target?: Element | null) {
@@ -229,9 +230,7 @@ function Workspace() {
 }
 export function WritingDesk() {
   const owner = useOwnerSession()
-  return owner ? (
-    <Desk>
-      <Workspace />
-    </Desk>
-  ) : null
+  if (!owner) return null
+  const source = new URLSearchParams(window.location.search).get('read') === 'source'
+  return <Desk>{source ? <SourceReader /> : <Workspace />}</Desk>
 }

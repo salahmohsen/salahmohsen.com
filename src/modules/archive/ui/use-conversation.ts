@@ -1,11 +1,19 @@
+import { useAuth } from '@payloadcms/ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
-import { conversationPath, type Answer, type Connection } from '../model/conversation'
+import {
+  conversationPath,
+  evidence,
+  visibleTurns,
+  type Answer,
+  type Connection,
+} from '../model/conversation'
 import { post } from './requests'
 
 const reply = z.strictObject({
   answer: z.string().max(4000).regex(/\S/),
   continuation: z.uuid(),
+  evidence: evidence.optional(),
 }) satisfies z.ZodType<Answer>
 
 type Exchange = Answer & { question: string }
@@ -22,7 +30,13 @@ const expired = (expires?: number) => expires !== undefined && Date.now() >= exp
 async function followUp(messages: Exchange[], question: string, signal: AbortSignal) {
   const input = { action: 'ask', question, continuation: messages.at(-1)?.continuation }
   const result = reply.parse(await post<unknown>(conversationPath, input, signal))
-  return [...messages.slice(-3), { question, ...result }]
+  return [...messages.slice(1 - visibleTurns), { question, ...result }]
+}
+
+export function useConversationSession() {
+  const { user } = useAuth()
+  if (!user) return null
+  return '_sid' in user && typeof user._sid === 'string' ? user._sid : user.id
 }
 
 export function useConversation() {

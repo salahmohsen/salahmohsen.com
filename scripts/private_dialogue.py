@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from aiohttp import web
 
 from telegram_brain import Admission, PrivateFailure, require
-from telegram_delivery import DeliveryUnknown, parts
+from telegram_delivery import DeliveryUnknown, parts, source_keyboard
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
 TELEGRAM = "archive/conversation/telegram"
@@ -129,14 +129,21 @@ class Dialogue:
             async with asyncio.timeout(120):
                 result = await self.exchange(turn)
                 continuation = result["continuation"]
-                for chunk in parts(result["answer"]):
+                chunks = parts(result["answer"])
+                keyboard = None
+                if self.dedicated and "evidence" in result:
+                    keyboard = source_keyboard(self.config["host"], result["evidence"])
+                for index, chunk in enumerate(chunks):
                     if sending:
                         await asyncio.sleep(1)
                     approval = await self.exchange(turn, confirm=continuation)
                     require(approval.get("approved") is True)
                     turn.verify()
                     sending = True
-                    await deliver(chunk)
+                    if keyboard and index == len(chunks) - 1:
+                        await deliver(chunk, keyboard=keyboard)
+                    else:
+                        await deliver(chunk)
                 turn.verify()
                 self.continuation = continuation
         except Exception as error:
@@ -213,6 +220,8 @@ class Dialogue:
             if "input" not in data:
                 if capable and data.get("supportsTyping") is True:
                     live["typing"] = True
+                if capable and data.get("supportsSourceLinks") is True:
+                    live["sourceLinks"] = True
                 return web.json_response(live)
             require(data["instance"] == self.instance and (host == "dashboard" or sid))
             indicator = None

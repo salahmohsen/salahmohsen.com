@@ -12,7 +12,7 @@ it.each([
   ['نزرع إيه؟', 'المية والضل\n\nشوف التربة الساعة ٧.', 'مراجعة التجربة\n\nجرب يوم ١٢ أبريل.'],
 ])('keeps the ordinary Telegram reply to %s as plain text', (question, first, second) => {
   const text = '## ' + first + '\n\n### ' + second
-  expect(telegram.release(text, new Map(), false, question)).toBe(first + '\n\n' + second)
+  expect(telegram.release(text, new Map(), false, question).answer).toBe(first + '\n\n' + second)
 })
 
 it.each([

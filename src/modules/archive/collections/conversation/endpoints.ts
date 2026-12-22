@@ -66,6 +66,7 @@ function telegramRoute(
             environment: 'telegram',
             destination: pin,
             session: pin,
+            reader: user.id,
             verify: async () => {
               const { user: current } = await req.payload.auth({ headers: req.headers })
               if (
@@ -115,6 +116,25 @@ function inferenceFor(
   return infer
 }
 
+function sourcePrincipal(actor: Principal, inspect: ReturnType<typeof inspector>, pin?: string) {
+  return async (environment: Environment) => {
+    const live = await inspect({ environment })
+    const telegram = environment === 'telegram'
+    return {
+      owner: actor.owner,
+      environment,
+      destination: live.binding,
+      session: digest([telegram ? pin : actor.session, live.instance]),
+      reader: telegram ? Number(pin?.split(':')[1]) : undefined,
+      verify: async () => {
+        await actor.verify()
+        const current = await inspect({ environment })
+        if (current.instance !== live.instance || current.binding !== live.binding) refuse()
+      },
+    }
+  }
+}
+
 function service(owner: number, broker?: Broker, pin?: string) {
   const chats = new Conversations()
   const inspect = inspector(owner, broker, pin)
@@ -158,7 +178,11 @@ function service(owner: number, broker?: Broker, pin?: string) {
     return chats.answer(
       req,
       principal,
-      { ...input, deliveryIdentity: multipart ? identity : undefined },
+      {
+        ...input,
+        deliveryIdentity: multipart ? identity : undefined,
+        sourceLinks: multipart && live.sourceLinks,
+      },
       inferenceFor(broker, admission, live),
     )
   }
@@ -174,6 +198,8 @@ function service(owner: number, broker?: Broker, pin?: string) {
       }))
     }
     const actor = dashboard(req, owner)
+    if (input.action === 'source')
+      return chats.source(req, input.key, sourcePrincipal(actor, inspect, pin))
     if (input.action === 'ask') return answer(req, actor, { environment: 'dashboard' }, input)
     if (input.action !== 'status') {
       const host = input.environment
