@@ -67,7 +67,7 @@ export function score(
     (lang === 'ar'
       ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
       : 'I couldn’t find enough evidence to answer. Could we narrow the question?')
-  const [, claim, , , ...lines] = run.answer.split('\n')
+  const [claim, , , ...lines] = run.answer.split('\n')
   const { cited, broken } = provenance(library, opened, lines, lang)
   const useful = new Set(groups.flat())
   const missing = groups.length === 0

@@ -5,9 +5,12 @@ import { rereadOriginal } from '../access/read'
 import { ConversationError } from '../error'
 import { references } from './sources'
 
-export const citationGuide = `Without tools, reply conversationally without archive references. Reopen evidence for each new turn.
-After any tool, return only JSON. If evidence is insufficient, return {"insufficient":true}. Otherwise return {"reading":"your interpretation","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}.
-Copy a short unique phrase verbatim (up to 240 characters) from each cited passage. Never cite search or browse results. The site locates the phrase and adds references and dates. In reading use only your own plain words with simple punctuation, no quotes, references, digits, dates, markup or copied text. State uncertainty and gaps, including unknown speakers.`
+const maxSources = 11
+
+export const citationGuide = `Use plain conversation without tools for ordinary turns, including follow-ups that need no archive claims. Never make archive claims or supply references in that mode. Reopen evidence this turn even for a follow-up about an earlier reading.
+After any tool, answer only with JSON. If insufficient, return {"insufficient":true}. Otherwise return {"claims":[{"text":"one point in your own words","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}]}.
+Lead with a direct answer. Give each substantial point its own short paragraph without line breaks and just the passages that bear on it. Write as a conversation, without labels. Attribute reports, distinguish a quoted speaker from the writer and leave unknown speakers unknown. Signal your own interpretation and say what remains open. Preserve conditions, changes of mind and contrary accounts with their own evidence. Don't invent agreement or infer a negative from silence. A nearby mention is not support. Narrow or omit unsupported points.
+Use at most ${maxSources} source pairs in total. Copy a short unique phrase verbatim (up to 240 characters) from each relevant passage. Never cite search or browse results. The site adds references and dates. In text use plain words and simple punctuation, no quotes, references, digits, dates, links, markup or copied text.`
 
 const source = z.strictObject({
   handle: z.uuid(),
@@ -16,9 +19,13 @@ const source = z.strictObject({
     .max(240)
     .regex(/[\p{L}\p{N}]/u),
 })
+const claim = z.strictObject({
+  text: z.string().trim().min(1),
+  sources: z.array(source).min(1).max(maxSources),
+})
 const draft = z.union([
   z.strictObject({ insufficient: z.literal(true) }),
-  z.strictObject({ reading: z.string().trim().min(1), sources: z.array(source).min(1).max(11) }),
+  z.strictObject({ claims: z.array(claim).min(1).max(maxSources) }),
 ])
 
 type Passage = ReturnType<typeof rereadOriginal>
@@ -54,7 +61,13 @@ function prose(text: string, reading: boolean) {
     .replace(/[\p{Cf}\p{M}ـ]/gu, '')
     .replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
   if (locator.test(plain) || citationMarkup.test(plain)) return unavailable()
-  if (reading && (!/^[\p{L}\s.,!?،؛؟…–—-]+$/u.test(plain) || /\p{Bidi_Control}/u.test(text)))
+  if (
+    reading &&
+    (!/^[\p{L}\p{Zs}.,!?،؛؟…–—-]+$/u.test(plain) ||
+      !/\p{L}/u.test(plain) ||
+      /\p{L}\.\p{L}{2}/u.test(plain) ||
+      /\p{Bidi_Control}/u.test(text))
+  )
     return unavailable()
   return text
 }
@@ -108,24 +121,31 @@ export class Citations {
           ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
           : 'I couldn’t find enough evidence to answer. Could we narrow the question?',
       }
-    const reading = prose(result.reading, true)
-    if (result.sources.some(({ anchor }) => containsVerbatimExcerpt(reading, anchor)))
-      return unavailable()
-    const located = result.sources.map((ref) => this.locate(ref, rows))
-    for (const { passage } of this.opened.values()) {
-      if (containsVerbatimExcerpt(reading, passage) || containsVerbatimExcerpt(passage, reading))
-        return unavailable()
-    }
-    return this.format(located, reading, locale)
+    return this.format(this.verify(result.claims, rows), locale)
   }
 
-  private format(located: Parameters<typeof references>[0], reading: string, locale: 'ar' | 'en') {
+  private verify(claims: z.infer<typeof claim>[], rows: Rows) {
+    const sources = claims.flatMap((claim) => claim.sources)
+    if (sources.length > maxSources) return unavailable()
+    const reading = claims.map(({ text }) => prose(text, true)).join(' ')
+    if (sources.some(({ anchor }) => containsVerbatimExcerpt(reading, anchor))) return unavailable()
+    for (const { passage } of this.opened.values()) {
+      if (
+        containsVerbatimExcerpt(reading, passage) ||
+        claims.some(({ text }) => containsVerbatimExcerpt(passage, text))
+      )
+        return unavailable()
+    }
+    return claims.map(({ text, sources }) => ({
+      text,
+      sources: sources.map((ref) => this.locate(ref, rows)),
+    }))
+  }
+
+  private format(claims: Parameters<typeof references>[0], locale: 'ar' | 'en') {
     const arabic = locale === 'ar'
-    const { lines, sources, locations } = references(located, arabic)
-    const intro = [
-      (arabic ? 'قراءتي المحتملة' : 'My interpretation') + '\n' + reading,
-      arabic ? 'المقاطع اللي راجعتها' : 'Passages checked',
-    ].join('\n\n')
+    const { reading, lines, sources, locations } = references(claims, arabic)
+    const intro = [reading, arabic ? 'المقاطع اللي راجعتها' : 'Passages checked'].join('\n\n')
     const answer = bounded([intro, ...lines].join('\n'), this.limits.answer)
     const grouped = [intro, ...sources.map((s) => s.label + '\n' + s.detail)].join('\n')
     if (grouped.length > this.limits.answer) return { answer }

@@ -8,6 +8,8 @@ In **Library**, Trakt disconnect deletes the local authorization, leaving import
 
 ## Opening a source
 
+When a reply makes several points, match the number beside a point to the same number beside a passage range. One point can cite both sides of a disagreement. A single point uses the whole list below it. The site checks that each passage came from an original opened on this turn. Read the surrounding text to judge who was speaking and how much the passage supports the point.
+
 In Conversation, open a source in a new tab to keep your draft. In the dedicated Telegram chat, use the buttons on the last part of the reply. The private desk shows the original text and marks one verified passage at a time. Previous and Next step through distinct ranges in citation order. If a boundary splits a displayed character, the desk leaves the text intact and shows the offsets instead.
 
 Links cover the last four replies on the same surface. They expire after ten idle minutes. Reading a source does not extend the conversation. Sign in as the owner and reopen the link. A dashboard link needs the same login session. A Telegram link needs the Telegram grant independently of the dashboard grant. A new conversation, a changed grant, an edit to any eligible entry or a service restart can invalidate a link. If a link no longer works, use the reference in the reply or ask again.

@@ -807,10 +807,12 @@ class Provider(unittest.IsolatedAsyncioTestCase):
             await respond(another_read, frame)
 
 
-def grounded(reading, *passages):
-    return message(json.dumps(dict(
-        reading=reading,
-        sources=[dict(handle=p["handle"], anchor=anchor) for p, anchor in passages]), ensure_ascii=False))
+def claim(text, *passages):
+    return dict(text=text, sources=[dict(handle=p["handle"], anchor=anchor) for p, anchor in passages])
+
+
+def grounded(*claims):
+    return message(json.dumps(dict(claims=claims), ensure_ascii=False))
 
 
 def comparison(body, reading="راجعت خمس يوميات بس."):
@@ -818,9 +820,9 @@ def comparison(body, reading="راجعت خمس يوميات بس."):
                if item.get("type") == "function_call_output"]
     index = len(results)
     if not body["tools"]:
-        return [grounded(reading,
-                         *((p, "Rain مطر" if "Rain" in p["passage"] else "Drought جفاف")
-                           for p in results[5:10]))]
+        passages = [(p, "Rain مطر" if "Rain" in p["passage"] else "Drought جفاف")
+                    for p in results[5:10]]
+        return [grounded(claim(reading, *passages))]
     if index < 5:
         name, args = "browse_originals", dict(offset=results[-1]["nextOffset"] if index else 0)
     elif index < 10:
@@ -882,7 +884,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     return [dict(type="function_call", name="reread_original", call_id="one",
                                  arguments=json.dumps(dict(entryId=cfg["entry"])))]
                 garden = opened[0], "Synthetic orchard"
-                return [grounded(reading, garden, garden, (opened[0], "Private marker"))]
+                return [grounded(claim(reading, garden, garden),
+                                 claim(limit, (opened[0], "Private marker")))]
 
             Proxy(Path(folder) / ".brain.sqlite", cfg, old, None).db.close()
             proxy, dialogue, private = await configure(Path(folder), separate(cfg), True, old, new, site, infer)
@@ -893,15 +896,18 @@ class Site(unittest.IsolatedAsyncioTestCase):
             async with aclosing(dialogue.serve(None)) as listener:
                 await anext(listener)
 
-                async def submit(mid):
-                    await private.route(update(mid, "What changed?"))
+                async def submit(mid, question="What changed?"):
+                    await private.route(update(mid, question))
                     await private.task
 
                 await submit(1)
                 await owner("grant", environment="telegram", scope="with-diaries")
                 reading = "Possibly a change of season."
+                limit = "The label alone cannot tell us when."
                 await submit(2)
                 sent = new.sent[-1]
+                self.assertTrue(sent["text"].startswith(reading + " [1]\n\n" + limit + " [2]"))
+                self.assertIn("[1] [0, 17) [2] [19, 33)", sent["text"])
                 self.assertTrue(sent["protect_content"])
                 self.assertTrue(sent["link_preview_options"]["is_disabled"])
                 self.assertNotIn(cfg["tag"], str(sent))
@@ -914,6 +920,18 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 source = await owner("source", key=key)
                 self.assertIn(cfg["tag"], source["body"])
                 self.assertEqual(source["ranges"], [dict(start=0, end=17), dict(start=19, end=33)])
+                reading, limit = "يمكن الموسم اتغير.", "العلامة لوحدها مش بتقول إمتى."
+                await submit(3, "وإيه الاحتمال التاني؟")
+                arabic = new.sent[-1]
+                self.assertTrue(arabic["protect_content"] and arabic["link_preview_options"]["is_disabled"])
+                self.assertTrue(arabic["text"].startswith(reading + " [١]\n\n" + limit + " [٢]"))
+                self.assertIn("[١] [0, 17)", arabic["text"])
+                self.assertIn("[٢] [19, 33)", arabic["text"])
+                ((link,),) = arabic["reply_markup"]["inline_keyboard"]
+                root = "https://fixture.invalid/admin?read=source&locale=ar#source="
+                self.assertTrue(link["url"].startswith(root))
+                reopened = await owner("source", key=link["url"].removeprefix(root))
+                self.assertEqual(reopened["ranges"], source["ranges"])
 
                 async def interrupt(method, data):
                     result = await new(method, data)
@@ -925,7 +943,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     return result
 
                 private.send.api = interrupt
-                for mid, mode in [(3, "wrong receipt"), (4, "withdraw")]:
+                reading, limit = "Maybe the season changed.", "The timing is unclear."
+                for mid, mode in [(4, "wrong receipt"), (5, "withdraw")]:
                     before = len(new.sent)
                     if mode == "withdraw":
                         reading = "Weather matters. " * 600
@@ -933,7 +952,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(dialogue.continuation)
                     await submit(mid)
                     self.assertEqual(len(new.sent), before + 1)
-                    self.assertIn("My interpretation", new.sent[-1]["text"])
+                    self.assertTrue(new.sent[-1]["text"].startswith(reading[:100]))
                 self.assertNotIn("reply_markup", new.sent[-1])
                 with self.assertRaises(ValueError):
                     await owner("source", key=key)
@@ -1055,7 +1074,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 if history[-1].get("call_id") == "b":
                     opened = json.loads(history[-1]["output"])
                     self.assertIn(cfg["tag"], opened["passage"])
-                    return [grounded("Synthetic answer", (opened, "Synthetic orchard"))]
+                    return [grounded(claim("Synthetic answer", (opened, "Synthetic orchard")))]
                 return [dict(type="message", content=[dict(type="output_text", text="Synthetic answer")])]
 
             async def deliver(text):
@@ -1090,7 +1109,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
             status = await owner("grant", environment="telegram", scope="with-diaries")
             self.assertEqual(status[1]["granted"], "with-diaries")
             await private(2, "Find the orchard")
-            delivered = ("My interpretation\nSynthetic answer\n\nPassages checked\n"
+            delivered = ("Synthetic answer\n\nPassages checked\n"
                          f"Entry {cfg['entry']} · passage [0, 17) · recorded writing 1999-12-31 · context unknown")
             self.assertEqual(sent, [delivered])
             await private(3, "وإيه العكس؟")
@@ -1150,7 +1169,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(r["writtenAt"] and cfg["tag"] in r["passage"] for r in results[5:10]))
             self.assertEqual(len(results[10]["matches"]), 50)
             self.assertEqual(len(sent), 5)
-            self.assertTrue(sent[4].startswith("قراءتي المحتملة\nراجعت خمس يوميات بس.\n\nالمقاطع اللي راجعتها\n"))
+            self.assertTrue(sent[4].startswith("راجعت خمس يوميات بس.\n\nالمقاطع اللي راجعتها\n"))
             self.assertEqual(sent[4].count("تدوينة "), 5)
             for passage in results[5:10]:
                 self.assertIn(f"تدوينة {passage['entryId']} ·", sent[4])
@@ -1268,7 +1287,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
                         reading = "حدود المعنى " * repeats
                         chunks = await ask(mid, "قارن المطر والجفاف")
                         rendered = "".join(chunks)
-                        self.assertTrue(rendered.startswith("قراءتي المحتملة\n" + reading.strip()), (mid, len(rendered)))
+                        self.assertTrue(rendered.startswith(reading.strip() + "\n\nالمقاطع اللي راجعتها\n"), (mid, len(rendered)))
                         if dedicated:
                             self.assertEqual(rendered.count("يوميات "), 5)
                             self.assertTrue(all("reply_markup" not in item for item in api.sent[-len(chunks):-1]))
