@@ -1,11 +1,11 @@
 'use client'
-import { useAuth } from '@payloadcms/ui'
-import { ArrowUp, LockKeyhole, SquarePen } from 'lucide-react'
+import { ArrowUp, ExternalLink, LockKeyhole, SquarePen } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Textarea } from '@/components/arc/textarea/textarea'
+import type { Answer } from '../model/conversation'
 import { useCopy } from './desk'
-import { useConversation } from './use-conversation'
+import { useConversation, useConversationSession } from './use-conversation'
 import './conversation.css'
 
 function AnswerLine({ text }: { text: string }) {
@@ -29,7 +29,37 @@ function AnswerLine({ text }: { text: string }) {
   )
 }
 
-function Reply({ answer }: { answer: string }) {
+function Reply({ answer, evidence }: Pick<Answer, 'answer' | 'evidence'>) {
+  const { t } = useCopy()
+  if (evidence)
+    return (
+      <div
+        className="conversation-sources"
+        lang={evidence.locale}
+        dir={evidence.locale === 'ar' ? 'rtl' : 'ltr'}
+      >
+        <p dir="auto">{evidence.intro}</p>
+        {evidence.sources.map(({ key, label, detail }) => (
+          <div key={key}>
+            <a
+              href={`/admin?read=source&locale=${evidence.locale}#source=${key}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {label}
+              <ExternalLink size={14} aria-hidden />
+            </a>
+            <AnswerLine text={detail} />
+          </div>
+        ))}
+        <small dir="auto">
+          {t(
+            'Links open in a new tab and expire with the conversation.',
+            'الروابط بتفتح في تبويب جديد وبتنتهي مع المحادثة.',
+          )}
+        </small>
+      </div>
+    )
   return (
     <p dir="auto">
       {Array.from(answer.matchAll(/[^\n]+|\n+/gu), (line) => (
@@ -188,10 +218,10 @@ function Thread() {
         </small>
       </header>
       <div role="log" aria-label={t('Conversation', 'المحادثة')} ref={log}>
-        {messages.map(({ question, answer, continuation }) => (
+        {messages.map(({ question, answer, continuation, evidence }) => (
           <article key={continuation} tabIndex={-1} className="archive-stack">
             <blockquote dir="auto">{question}</blockquote>
-            <Reply answer={answer} />
+            <Reply answer={answer} evidence={evidence} />
           </article>
         ))}
       </div>
@@ -217,8 +247,6 @@ function Thread() {
 }
 
 export function Conversation() {
-  const { user } = useAuth()
-  if (!user) return null
-  const session = '_sid' in user && typeof user._sid === 'string' ? user._sid : user.id
-  return <Thread key={session} />
+  const session = useConversationSession()
+  return session === null ? null : <Thread key={session} />
 }

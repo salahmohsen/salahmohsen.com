@@ -18,7 +18,7 @@ from telegram.error import RetryAfter
 
 from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
-from telegram_delivery import DeliveryUnknown, ProtectedSend, parts
+from telegram_delivery import DeliveryUnknown, ProtectedSend, parts, source_keyboard
 from telegram_gateway import client, completed, configure, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
 
@@ -72,7 +72,10 @@ class Telegram:
         if method != "sendMessage":
             raise AssertionError(method)
         self.sent.append(data)
-        return receipt(800 + len(self.sent), data["text"], self.bot)
+        sent = receipt(800 + len(self.sent), data["text"], self.bot)
+        if "reply_markup" in data:
+            sent["reply_markup"] = data["reply_markup"]
+        return sent
 
 
 class Delivery(unittest.IsolatedAsyncioTestCase):
@@ -108,6 +111,13 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
                 return bad
             with self.assertRaises(DeliveryUnknown):
                 await ProtectedSend(invalid, OWNER, "12345")(text)
+
+    def test_source_buttons_reject_supplied_destinations(self):
+        source = dict(key=str(uuid4()), label="Note", detail="unknown")
+        for invalid in (dict(source, url="https://other.invalid"), dict(source, key="https://other.invalid"),
+                        dict(source, key=source["key"] + "?token=x")):
+            with self.assertRaises(ValueError):
+                source_keyboard("fixture.invalid", dict(locale="en", sources=[invalid]))
 
     async def test_single_use_answer_is_never_split(self):
         api = Telegram(12345)
@@ -860,6 +870,74 @@ class Site(unittest.IsolatedAsyncioTestCase):
             return await site("archive/conversation", dict(action=action, **fields))
         return cfg, site, owner
 
+    async def test_dedicated_sources_open_only_while_authorized_and_never_replay(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            cfg, site, owner = await self.site_fixture(folder)
+            old, new = Telegram(12345), Telegram(56789)
+
+            async def infer(body):
+                opened = [json.loads(item["output"]) for item in body["input"]
+                          if item.get("type") == "function_call_output"]
+                if not opened:
+                    return [dict(type="function_call", name="reread_original", call_id="one",
+                                 arguments=json.dumps(dict(entryId=cfg["entry"])))]
+                garden = opened[0], "Synthetic orchard"
+                return [grounded(reading, garden, garden, (opened[0], "Private marker"))]
+
+            Proxy(Path(folder) / ".brain.sqlite", cfg, old, None).db.close()
+            proxy, dialogue, private = await configure(Path(folder), separate(cfg), True, old, new, site, infer)
+            self.addCleanup(proxy.db.close)
+            self.addCleanup(private.db.close)
+            self.addAsyncCleanup(private.stop)
+            private.started -= 1
+            async with aclosing(dialogue.serve(None)) as listener:
+                await anext(listener)
+
+                async def submit(mid):
+                    await private.route(update(mid, "What changed?"))
+                    await private.task
+
+                await submit(1)
+                await owner("grant", environment="telegram", scope="with-diaries")
+                reading = "Possibly a change of season."
+                await submit(2)
+                sent = new.sent[-1]
+                self.assertTrue(sent["protect_content"])
+                self.assertTrue(sent["link_preview_options"]["is_disabled"])
+                self.assertNotIn(cfg["tag"], str(sent))
+                ((button,),) = sent["reply_markup"]["inline_keyboard"]
+                self.assertEqual(button["text"], f"Diary {cfg['entry']} · 2 passages")
+                self.assertIn(button["text"], sent["text"])
+                prefix = "https://fixture.invalid/admin?read=source&locale=en#source="
+                self.assertTrue(button["url"].startswith(prefix))
+                key = button["url"].removeprefix(prefix)
+                source = await owner("source", key=key)
+                self.assertIn(cfg["tag"], source["body"])
+                self.assertEqual(source["ranges"], [dict(start=0, end=17), dict(start=19, end=33)])
+
+                async def interrupt(method, data):
+                    result = await new(method, data)
+                    if method == "sendMessage":
+                        if mode == "wrong receipt":
+                            result.pop("reply_markup")
+                        else:
+                            await owner("disconnect", environment="telegram")
+                    return result
+
+                private.send.api = interrupt
+                for mid, mode in [(3, "wrong receipt"), (4, "withdraw")]:
+                    before = len(new.sent)
+                    if mode == "withdraw":
+                        reading = "Weather matters. " * 600
+                    await submit(mid)
+                    self.assertIsNone(dialogue.continuation)
+                    await submit(mid)
+                    self.assertEqual(len(new.sent), before + 1)
+                    self.assertIn("My interpretation", new.sent[-1]["text"])
+                self.assertNotIn("reply_markup", new.sent[-1])
+                with self.assertRaises(ValueError):
+                    await owner("source", key=key)
+
     async def test_dedicated_typing_while_inference_is_held(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
             cfg, site, owner = await self.site_fixture(folder)
@@ -1191,7 +1269,18 @@ class Site(unittest.IsolatedAsyncioTestCase):
                         chunks = await ask(mid, "قارن المطر والجفاف")
                         rendered = "".join(chunks)
                         self.assertTrue(rendered.startswith("قراءتي المحتملة\n" + reading.strip()), (mid, len(rendered)))
-                        self.assertEqual(rendered.count("تدوينة "), 5)
+                        if dedicated:
+                            self.assertEqual(rendered.count("يوميات "), 5)
+                            self.assertTrue(all("reply_markup" not in item for item in api.sent[-len(chunks):-1]))
+                            buttons = api.sent[-1]["reply_markup"]["inline_keyboard"]
+                            self.assertEqual(len(buttons), 5)
+                            for (button,) in buttons:
+                                self.assertIn(button["text"], rendered)
+                                self.assertRegex(button["url"], r"^https://fixture\.invalid/admin\?read=source&locale=ar#source=[a-f0-9-]{36}$")
+                                self.assertNotIn(button["url"], str(histories))
+                        else:
+                            self.assertEqual(rendered.count("تدوينة "), 5)
+                            self.assertNotIn("reply_markup", api.sent[-1])
                         self.assertNotIn(cfg["tag"], rendered)
                         self.assertEqual(len(chunks), 1 if mid == 8 else 3)
                     reading = "## المية والضل\n\n" + "هنحتاج نشوف التربة. " * 220

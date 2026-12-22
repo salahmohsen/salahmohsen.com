@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { handleEndpoints } from 'payload'
-import { afterAll, beforeAll, expect, it, onTestFinished } from 'vitest'
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { revoke } from '@/modules/archive/collections/access/permits'
 import { conversationEndpoints } from '@/modules/archive/collections/conversation/endpoints'
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
@@ -18,6 +18,7 @@ const turn = randomUUID()
 let telegram = '747474'
 let telegramContinuation: string | undefined
 let connected = true
+let dedicated = false
 let infer: Broker['infer'] = async () => ({ answer: 'Synthetic' })
 const pin = () => [owner, archive.agentId, '747474'].join(':')
 const broker: Broker = {
@@ -27,7 +28,17 @@ const broker: Broker = {
     const binding =
       environment === 'dashboard' ? 'desk' : [owner, archive.agentId, telegram, '12345'].join(':')
     const continuation = environment === 'telegram' ? telegramContinuation : undefined
-    return { ...admission, owner, binding, instance, question: 'Synthetic', continuation }
+    const features =
+      dedicated && admission.turn ? { multipart: true as const, sourceLinks: true as const } : {}
+    return {
+      ...admission,
+      ...features,
+      owner,
+      binding,
+      instance,
+      question: 'Synthetic',
+      continuation,
+    }
   },
   infer: (...args) => infer(...args),
 }
@@ -183,6 +194,15 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
       `Entry ${a.id} · passage [21, 35) · recorded writing unknown · context unknown\n` +
       `Entry ${b.id} · passage [2, 17) · recorded writing unknown · context unknown`,
   )
+  expect(answer.evidence.sources.map((s: { label: string }) => s.label)).toEqual([
+    'Diary ' + a.id,
+    'Reflection ' + b.id,
+  ])
+  const second = await post({ action: 'source', key: answer.evidence.sources[1].key })
+  expect(await second.json()).toMatchObject({
+    body: 'I preferred noise in the orchard.',
+    ranges: [{ start: 2, end: 17 }],
+  })
   expect(await signature()).toEqual(before)
   expect(
     JSON.stringify(await archive.payload.kv.get('archive:conversation:' + owner + ':dashboard')),
@@ -465,6 +485,13 @@ it('withholds unopened, altered and inline evidence before creating a continuati
     (handle: string) => cite(reading, { handle, anchor: anchor.normalize('NFD') }),
     (handle: string) => cite(reading, { handle, anchor: 'xxx' }),
     (handle: string) => cite(reading, { handle, anchor }, { handle, anchor: hidden }),
+    (handle: string) => cite('[visit](https://example.invalid)', { handle, anchor }),
+    (handle: string) => ({
+      answer: JSON.stringify({
+        reading,
+        sources: [{ handle, anchor, url: 'https://example.invalid' }],
+      }),
+    }),
     (handle: string) => cite('Entry 92 backs that up.', { handle, anchor }),
     (handle: string) => cite('يوم ١٢ مايو كتبت «واضح».', { handle, anchor }),
     (handle: string) => cite('You wrote “no”.', { handle, anchor }),
@@ -515,12 +542,140 @@ it.each([
       const { handle } = steps[0]!.result as { handle: string }
       return cite('It might have been dark.', { handle, anchor })
     }
-    const { answer } = await (await ask()).json()
+    const { answer, evidence } = await (await ask()).json()
+    expect(evidence.sources[0].detail).toBe(
+      `recorded writing unknown · context ${expected} · [0, 19)`,
+    )
     expect(answer.split('\n').at(-1)).toBe(
       `Entry ${entry.id} · passage [0, 19) · recorded writing unknown · context ${expected}`,
     )
   },
 )
+
+async function linkedEntry() {
+  const body = '🌿 زهرة. Quiet mornings and bright skies.'
+  const entry = await archive.entry(body, { kind: 'poem' })
+  await change('grant')
+  infer = async (_, { steps }) => {
+    if (!steps.length) return reread(entry.id, 2)
+    const { handle } = steps[0]!.result as { handle: string }
+    return cite(
+      'Maybe the weather mattered.',
+      ...['زهرة', 'Quiet mornings', 'زهرة', 'mornings'].map((anchor) => ({ handle, anchor })),
+    )
+  }
+  const reply = await (await ask()).json()
+  const { key } = reply.evidence.sources[0]
+  return { body, entry, reply, source: { action: 'source', key } }
+}
+
+it('opens only verified ranges on the original session across follow-ups and retires old links', async () => {
+  const { body, entry, reply, source } = await linkedEntry()
+  expect(reply.evidence.sources).toEqual([
+    {
+      key: source.key,
+      label: 'Poem ' + entry.id + ' · 3 passages',
+      detail: 'recorded writing unknown · context unknown · [2, 6) [8, 22) [14, 22)',
+    },
+  ])
+  expect(source.key).not.toBe(reply.continuation)
+  expect(JSON.stringify(reply)).not.toContain('زهرة')
+  expect((await post(source, { origin })).status).toBe(403)
+  expect((await post(source, { origin, cookie: await login() })).status).toBe(409)
+  expect((await post({ ...source, entryId: entry.id })).status).toBe(400)
+  expect((await post({ ...source, key: reply.continuation })).status).toBe(409)
+  expect((await post({ ...source, key: randomUUID() })).status).toBe(409)
+  infer = async (_, { messages }) => {
+    expect(JSON.stringify(messages)).not.toContain(source.key)
+    return { answer: 'Ordinary reply.' }
+  }
+  let token = reply.continuation
+  for (let i = 0; i < 4; i++) {
+    const response = await post(source)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect(await response.json()).toMatchObject({
+      body,
+      ranges: [
+        { start: 2, end: 6 },
+        { start: 8, end: 22 },
+        { start: 14, end: 22 },
+      ],
+    })
+    const next = await ask(token)
+    expect(next.status).toBe(200)
+    token = (await next.json()).continuation
+  }
+  expect((await post(source)).status).toBe(409)
+})
+
+it('does not prolong the idle deadline on a source read', async () => {
+  const { source } = await linkedEntry()
+  const start = Date.now()
+  try {
+    vi.setSystemTime(start + 9 * 60000)
+    expect((await post(source)).status).toBe(200)
+    vi.setSystemTime(start + 10 * 60000)
+    expect((await post(source)).status).toBe(409)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(['edit', 'delete', 'regrant', 'withdraw', 'disconnect', 'offline', 'fresh turn'])(
+  'closes a released link after %s without returning the original',
+  async (reason) => {
+    const { entry, source, body } = await linkedEntry()
+    if (reason === 'edit') await archive.rewrite(entry.id, 'Earlier. ' + body)
+    if (reason === 'delete') await archive.trash(entry.id)
+    if (reason === 'regrant') await change('grant')
+    if (reason === 'disconnect') await change('disconnect')
+    if (reason === 'fresh turn') expect((await ask()).status).toBe(200)
+    if (reason === 'withdraw') {
+      const grant = await archive.payload.kv.get<{ revision: string }>(
+        'archive:conversation:' + owner + ':dashboard',
+      )
+      await revoke(grant!.revision)
+    }
+    connected = reason !== 'offline'
+    onTestFinished(() => {
+      connected = true
+    })
+    const response = await post(source)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'Unavailable' })
+  },
+)
+
+it('requires the issuing Telegram grant, reader and live binding independently of dashboard access', async () => {
+  const { source } = await linkedEntry()
+  await change('grant', 'telegram')
+  onTestFinished(async () => {
+    dedicated = false
+    telegram = '747474'
+    await change('disconnect', 'telegram')
+  })
+  expect((await (await chat({ turn })).json()).evidence).toBeUndefined()
+  dedicated = true
+  const result = await (await chat({ turn })).json()
+  const target = { action: 'source', key: result.evidence.sources[0].key }
+  expect((await post(source)).status).toBe(200)
+  await change('disconnect')
+  expect((await post(source)).status).toBe(409)
+  expect((await post(target, { origin })).status).toBe(403)
+  expect((await post(target, { origin, cookie: await login() })).status).toBe(200)
+  telegram = '123'
+  expect((await post(target)).status).toBe(409)
+  telegram = '747474'
+  await archive.payload.db.drizzle.execute(
+    sql`UPDATE agents SET name=name WHERE id=${archive.agentId}`,
+  )
+  expect((await post(target)).status).toBe(409)
+  const next = await (await chat({ turn })).json()
+  target.key = next.evidence.sources[0].key
+  expect((await post(target)).status).toBe(200)
+  await change('disconnect', 'telegram')
+  expect((await post(target)).status).toBe(409)
+})
 
 it('keeps the grant across logins and denies session, environment and revision reuse', async () => {
   await change('grant')

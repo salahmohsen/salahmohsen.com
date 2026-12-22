@@ -6,6 +6,14 @@ Reading covers current and future live notes, poems and reflections. Diaries req
 
 In **Library**, Trakt disconnect deletes the local authorization, leaving imported records and checkpoints in place. Revoke separately at Trakt to end provider-side access. Disabling Google Books blocks external book lookup and selection while retaining local search. [Library setup](archive-providers.md) and the [signed worker](archive-worker.md) remain independent.
 
+## Opening a source
+
+In Conversation, open a source in a new tab to keep your draft. In the dedicated Telegram chat, use the buttons on the last part of the reply. The private desk shows the original text and marks one verified passage at a time. Previous and Next step through distinct ranges in citation order. If a boundary splits a displayed character, the desk leaves the text intact and shows the offsets instead.
+
+Links cover the last four replies on the same surface. They expire after ten idle minutes. Reading a source does not extend the conversation. Sign in as the owner and reopen the link. A dashboard link needs the same login session. A Telegram link needs the Telegram grant independently of the dashboard grant. A new conversation, a changed grant, an edit to any eligible entry or a service restart can invalidate a link. If a link no longer works, use the reference in the reply or ask again.
+
+The fragment identifies an in-memory group. It grants no access. The owner request rechecks the issuing surface, broker, grant and evidence before returning the original. Older brokers and the shared bot keep plain references. Reverting the site restores plain citations without a migration. Keep the broker, routing protections and grants in place.
+
 ## Decision and extension example
 
 - The personal workspace has one owner. Authority comes from a verified actor, environment, purpose, scope and grant revision. Authorship and observations describe evidence and never authorize an action. The owner alone supplies Entry prose.

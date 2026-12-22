@@ -17,6 +17,8 @@ const url = origin + '/api' + conversationPath
 const user = { email: randomUUID() + '@example.org', password: randomUUID() }
 const instance = randomUUID()
 const anchor = 'synthetic garden'
+const originalText =
+  'A ' + anchor + ' ' + 'Sunflowers. '.repeat(180) + '🌳 جنب النهر by the river. فُلك'
 const title = randomUUID()
 let owner: number
 let routes: ReturnType<typeof conversationEndpoints>
@@ -71,7 +73,7 @@ test.beforeEach(async ({ page }) => {
   asks.length = 0
   expect((await page.request.post(origin + '/api/users/login', { data: user })).status()).toBe(200)
   await access(page, 'grant')
-  await page.route(url, async (route) => {
+  await page.context().route(url, async (route) => {
     const req = route.request()
     const body = control.parse(req.postDataJSON())
     if (body.action === 'ask') asks.push(body)
@@ -117,7 +119,7 @@ async function writing(page: Page) {
         title,
         writtenAt: '2024-04-12',
         language: 'en',
-        body: 'A ' + anchor + ' by the river.',
+        body: originalText,
       },
     },
   })
@@ -133,6 +135,28 @@ async function writing(page: Page) {
   return entry
 }
 
+async function readSource(page: Page, ar: boolean) {
+  const popup = page.waitForEvent('popup')
+  await page.keyboard.press('Enter')
+  const reader = await popup
+  const body = reader.locator('.desk-body')
+  await expect(body).toHaveText(originalText)
+  await expect(reader.locator('mark')).toHaveText(anchor)
+  await expect(reader.locator('.archive-desk')).toHaveAttribute('dir', ar ? 'rtl' : 'ltr')
+  const next = reader.getByRole('button', { name: ar ? 'التالي' : 'Next', exact: true })
+  await next.press('Enter')
+  await expect(reader.locator('mark')).toHaveText('جنب النهر')
+  await expect(reader.locator('mark')).toBeInViewport()
+  await expect(body).toHaveText(originalText)
+  for (const width of [360, 390, 640, 768, 1024, 1280, 1440, 1536, 1920]) {
+    await reader.setViewportSize({ width, height: 844 })
+    expect(await body.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  }
+  await reader.getByRole('button', { name: ar ? 'السابق' : 'Previous', exact: true }).press('Enter')
+  await expect(reader.locator('mark')).toHaveText(anchor)
+  await reader.close()
+}
+
 for (const ar of [false, true]) {
   test(
     'keeps the released reading and dates intact in ' + (ar ? 'Arabic' : 'English'),
@@ -144,7 +168,16 @@ for (const ar of [false, true]) {
       infer = async (_, { steps }) => {
         if (!steps.length) return { call: 'one', name: 'reread_original', input: { entryId } }
         const { handle } = z.object({ handle: z.uuid() }).parse(steps[0]?.result)
-        return { answer: JSON.stringify({ reading, sources: [{ handle, anchor }] }) }
+        return {
+          answer: JSON.stringify({
+            reading,
+            sources: [
+              { handle, anchor },
+              { handle, anchor: 'جنب النهر' },
+              { handle, anchor },
+            ],
+          }),
+        }
       }
       const { panel, field, log, desk } = await openPanel(page, ar)
       const question = ar
@@ -161,10 +194,23 @@ for (const ar of [false, true]) {
       )
       await expect(log.getByText('[2, 18)', { exact: true })).toHaveAttribute('dir', 'ltr')
       await expect(log).not.toContainText(anchor)
-      await expect(log.getByRole('link')).toHaveCount(0)
+      const link = log.getByRole('link')
+      await expect(link).toHaveCount(1)
+      await expect(link).toContainText(ar ? 'مقطعين' : '2 passages')
+      await expect(link).toHaveAttribute(
+        'href',
+        /^\/admin\?read=source&locale=(ar|en)#source=[0-9a-f-]{36}$/u,
+      )
       await expect(field).toHaveValue('')
       await page.keyboard.press('Tab')
+      await expect(link).toBeFocused()
+      await page.keyboard.press('Tab')
       await expect(field).toBeFocused()
+      await field.fill('Unsent follow-up')
+      await page.keyboard.press('Shift+Tab')
+      await readSource(page, ar)
+      await expect(field).toHaveValue('Unsent follow-up')
+      await expect(log).toContainText(reading)
       for (const width of [320, 360, 390, 575, 576, 577, 640, 768, 1024, 1280, 1440, 1536, 1920]) {
         await page.setViewportSize({ width, height: 900 })
         expect(await desk.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -189,10 +235,63 @@ for (const ar of [false, true]) {
   )
 }
 
+test('requires login and withholds the original after a changed locator or withdrawal', async ({
+  page,
+  browser,
+}) => {
+  const entryId = await writing(page)
+  infer = async (_, { steps }) => {
+    if (!steps.length) return { call: 'open', name: 'reread_original', input: { entryId } }
+    const { handle } = z.object({ handle: z.uuid() }).parse(steps[0]?.result)
+    return {
+      answer: JSON.stringify({
+        reading: 'Maybe the land changed.',
+        sources: [
+          { handle, anchor },
+          { handle, anchor: 'ف' },
+        ],
+      }),
+    }
+  }
+  const { field, log } = await openPanel(page)
+  await field.fill('What did I say?')
+  await field.press('Control+Enter')
+  const link = log.getByRole('link')
+  const path = await link.getAttribute('href')
+  const guest = await browser.newPage()
+  await guest.goto(origin + path)
+  await expect(guest).toHaveURL(/\/admin\/login/u)
+  await expect(guest.locator('body')).not.toContainText(anchor)
+  await guest.close()
+  const popup = page.waitForEvent('popup')
+  await link.click()
+  const reader = await popup
+  await expect(reader.locator('mark')).toHaveText(anchor)
+  await reader.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(reader.locator('.desk-body')).toHaveText(originalText)
+  await expect(reader.locator('mark')).toHaveCount(0)
+  await expect(reader.locator('.conversation-original')).toContainText('without a highlight')
+  await reader.evaluate((id) => {
+    window.location.hash = 'source=' + id
+  }, randomUUID())
+  await expect(reader.getByRole('alert')).toContainText('expired')
+  await expect(reader.locator('body')).not.toContainText(anchor)
+  await access(page, 'disconnect')
+  const refused = reader.waitForResponse(
+    (response) => response.url() === url && response.status() === 409,
+  )
+  await reader.goto(origin + path)
+  await refused
+  await expect(reader.getByRole('alert')).toContainText('expired')
+  await expect(reader.locator('body')).not.toContainText(anchor)
+  await reader.close()
+})
+
 test('uses only the latest continuation, then clears an idle conversation', async ({ page }) => {
   await page.clock.install()
   const { field, log, panel, fresh } = await openPanel(page)
-  const prose = 'Passages checked\nTry 3 themes on 2026-01-15. Source material might help.'
+  const prose =
+    'Passages checked\nTry 3 themes on 2026-01-15. Source material might help. <a href="https://example.invalid/">Read</a>'
   infer = async () => ({ answer: prose })
   await field.fill('First line')
   await field.press('Enter')

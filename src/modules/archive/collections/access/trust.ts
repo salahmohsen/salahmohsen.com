@@ -2,7 +2,7 @@ import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { environment, scope, type Environment } from '../../model/conversation'
-import { readRows, txRows } from '../db'
+import { inOrder, readRows, txRows } from '../db'
 import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
 import { serialized, scopedOriginals, snapshot, unavailable } from './originals'
@@ -21,6 +21,7 @@ export type Principal = {
   environment: Environment
   destination: string
   session: string
+  reader?: number
   verify: () => Promise<void>
 }
 const slot = (owner: number, host: Environment) => 'archive:conversation:' + owner + ':' + host
@@ -38,7 +39,7 @@ async function load(req: PayloadRequest, owner: number, host: Environment) {
 
 async function verify(req: PayloadRequest, actor: Principal) {
   await actor.verify()
-  if (actor.environment !== 'dashboard') return
+  if (actor.environment !== 'dashboard' && req.user?.collection !== 'users') return
   const sid = req.user && '_sid' in req.user ? req.user._sid : undefined
   if (typeof sid !== 'string') return unavailable()
   const { rows } = await txRows<{ expires: string }>(
@@ -97,6 +98,16 @@ async function stillAuthorized(req: PayloadRequest, actor: Principal, permission
   return rows.length === 1 && permitted(permission.revision)
 }
 
+async function readerRevision(req: PayloadRequest, actor: Principal) {
+  if (actor.environment === 'dashboard') return null
+  if (!actor.reader) return unavailable()
+  const { rows } = await txRows<{ revision: string }>(
+    req,
+    sql`SELECT xmin::text AS revision FROM agents WHERE id=${actor.reader} AND scoped_reader FOR SHARE`,
+  )
+  return rows[0]?.revision ?? unavailable()
+}
+
 export function trustedRead(req: PayloadRequest, actor: Principal, deadline: number) {
   return serialized(
     req,
@@ -118,10 +129,13 @@ export function trustedRead(req: PayloadRequest, actor: Principal, deadline: num
         scope: permission.scope,
         revision: permission.revision,
       } as const
-      const rows = await scopedOriginals(req, access)
+      const [reader, rows] = await inOrder([
+        () => readerRevision(req, actor),
+        () => scopedOriginals(req, access),
+      ])
       await verify(req, actor)
       if (!permitted(permission.revision)) return unavailable()
-      const version = digest([access, session, Array.from(rows.values(), snapshot)])
+      const version = digest([access, session, reader, Array.from(rows.values(), snapshot)])
       return {
         version,
         rows,

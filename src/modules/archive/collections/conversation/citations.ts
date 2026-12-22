@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { containsVerbatimExcerpt } from '../../model/entry-text'
 import { rereadOriginal } from '../access/read'
 import { ConversationError } from '../error'
-import { sourceDates } from './time'
+import { references } from './sources'
 
 export const citationGuide = `Without tools, reply conversationally without archive references. Reopen evidence for each new turn.
 After any tool, return only JSON. If evidence is insufficient, return {"insufficient":true}. Otherwise return {"reading":"your interpretation","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}.
@@ -23,15 +23,6 @@ const draft = z.union([
 
 type Passage = ReturnType<typeof rereadOriginal>
 type Rows = Parameters<typeof rereadOriginal>[0]
-
-function reference(row: Passage, start: number, end: number, arabic: boolean) {
-  const unknown = arabic ? 'غير معروف' : 'unknown'
-  const { writtenAt, occurredAt, datePrecision } = sourceDates(row)
-  const date = occurredAt && datePrecision === 'circa' ? '≈ ' + occurredAt : (occurredAt ?? unknown)
-  return arabic
-    ? `تدوينة ${row.entryId} · المقطع [${start}, ${end}) · الكتابة المسجلة ${writtenAt ?? unknown} · السياق ${date}`
-    : `Entry ${row.entryId} · passage [${start}, ${end}) · recorded writing ${writtenAt ?? unknown} · context ${date}`
-}
 
 function unavailable(): never {
   throw new Error('Unverified citation')
@@ -89,7 +80,7 @@ export class Citations {
     return { ...passage, handle }
   }
 
-  private locate(ref: z.infer<typeof source>, rows: Rows, arabic: boolean) {
+  private locate(ref: z.infer<typeof source>, rows: Rows) {
     const opened = this.opened.get(ref.handle) ?? unavailable()
     const row = rereadOriginal(rows, opened)
     const { offset, passage } = row
@@ -100,32 +91,49 @@ export class Citations {
       return unavailable()
     const start = offset + Array.from(passage.slice(0, index)).length
     const end = start + Array.from(anchor).length
-    return reference(row, start, end, arabic)
+    return { row, start, end }
   }
 
   release(text: string, rows: Rows, usedTools: boolean, question: string) {
     if (!usedTools) {
       const answer = bounded(text, this.limits.answer)
-      return prose(this.multipart ? telegramProse(answer) : answer, false)
+      return { answer: prose(this.multipart ? telegramProse(answer) : answer, false) }
     }
     const result = draft.parse(JSON.parse(bounded(text, this.limits.draft)))
-    const arabic = /\p{Script=Arabic}/u.test(question)
+    const locale = /\p{Script=Arabic}/u.test(question) ? 'ar' : 'en'
+    const arabic = locale === 'ar'
     if ('insufficient' in result)
-      return arabic
-        ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
-        : 'I couldn’t find enough evidence to answer. Could we narrow the question?'
+      return {
+        answer: arabic
+          ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
+          : 'I couldn’t find enough evidence to answer. Could we narrow the question?',
+      }
     const reading = prose(result.reading, true)
     if (result.sources.some(({ anchor }) => containsVerbatimExcerpt(reading, anchor)))
       return unavailable()
-    const sources = result.sources.map((ref) => this.locate(ref, rows, arabic))
+    const located = result.sources.map((ref) => this.locate(ref, rows))
     for (const { passage } of this.opened.values()) {
       if (containsVerbatimExcerpt(reading, passage) || containsVerbatimExcerpt(passage, reading))
         return unavailable()
     }
-    const answer = [
+    return this.format(located, reading, locale)
+  }
+
+  private format(located: Parameters<typeof references>[0], reading: string, locale: 'ar' | 'en') {
+    const arabic = locale === 'ar'
+    const { lines, sources, locations } = references(located, arabic)
+    const intro = [
       (arabic ? 'قراءتي المحتملة' : 'My interpretation') + '\n' + reading,
-      (arabic ? 'المقاطع اللي راجعتها' : 'Passages checked') + '\n' + sources.join('\n'),
+      arabic ? 'المقاطع اللي راجعتها' : 'Passages checked',
     ].join('\n\n')
-    return bounded(answer, this.limits.answer)
+    const answer = bounded([intro, ...lines].join('\n'), this.limits.answer)
+    const grouped = [intro, ...sources.map((s) => s.label + '\n' + s.detail)].join('\n')
+    if (grouped.length > this.limits.answer) return { answer }
+    return {
+      answer,
+      grouped,
+      locations,
+      evidence: { intro, locale, sources },
+    }
   }
 }

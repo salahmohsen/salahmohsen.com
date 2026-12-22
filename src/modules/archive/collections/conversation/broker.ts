@@ -16,6 +16,7 @@ export const contact = z.strictObject({
   continuation: z.uuid().optional(),
   multipart: z.literal(true).optional(),
   typing: z.literal(true).optional(),
+  sourceLinks: z.literal(true).optional(),
 })
 
 export type Admission = { environment: Environment; turn?: string }
@@ -110,7 +111,9 @@ function indicate(socketPath: string, session: Session, signal: AbortSignal, typ
 export const privateBroker = (socketPath: string) =>
   ({
     inspect: async (admission) => {
-      const probe = admission.turn ? { ...admission, supportsTyping: true } : admission
+      const probe = admission.turn
+        ? { ...admission, supportsTyping: true, supportsSourceLinks: true }
+        : admission
       return contact.parse(await exchange(socketPath, probe, AbortSignal.timeout(2500)))
     },
     infer: async (admission, input, signal, typing) => {
