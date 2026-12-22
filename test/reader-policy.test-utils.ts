@@ -62,7 +62,8 @@ function respond(opened: Opened[], cues: string[], reading: string) {
     ({ passage }) => cues.filter((term) => passage.toLowerCase().includes(term)).length >= 2,
   )
   if (overlaps.length < 2) return { insufficient: true }
-  return { reading, sources: opened.map(({ handle, passage }) => ({ handle, anchor: passage })) }
+  const sources = opened.map(({ handle, passage }) => ({ handle, anchor: passage }))
+  return { claims: [{ text: reading, sources }] }
 }
 
 export function simulation(plan: Selection, cues: string[], proposal: string) {

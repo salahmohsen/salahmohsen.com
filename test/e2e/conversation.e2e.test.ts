@@ -162,19 +162,29 @@ for (const ar of [false, true]) {
     'keeps the released reading and dates intact in ' + (ar ? 'Arabic' : 'English'),
     async ({ page }) => {
       const entryId = await writing(page)
+      const first = ar
+        ? 'يمكن اللي اتغيّر هو نظرتك للمكان.'
+        : 'What changed might be the way you saw the garden.'
+      const second = ar
+        ? 'وصفك للنهر هنا مش كفاية عشان نعرف الحديقة نفسها اتغيّرت ولا لأ.'
+        : 'The description of the river alone leaves open whether the place itself changed.'
       const reading = ar
-        ? 'يمكن اللي اتغيّر هو نظرتك للمكان. وصفك للنهر هنا مش كفاية عشان نعرف الحديقة نفسها اتغيّرت ولا لأ.'
-        : 'What changed might be the way you saw the garden. The description of the river alone leaves open whether the place itself changed.'
+        ? first + ' [١]\n\n' + second + ' [٢]'
+        : first + ' [1]\n\n' + second + ' [2]'
       infer = async (_, { steps }) => {
         if (!steps.length) return { call: 'one', name: 'reread_original', input: { entryId } }
         const { handle } = z.object({ handle: z.uuid() }).parse(steps[0]?.result)
         return {
           answer: JSON.stringify({
-            reading,
-            sources: [
-              { handle, anchor },
-              { handle, anchor: 'جنب النهر' },
-              { handle, anchor },
+            claims: [
+              {
+                text: first,
+                sources: [
+                  { handle, anchor },
+                  { handle, anchor },
+                ],
+              },
+              { text: second, sources: [{ handle, anchor: 'جنب النهر' }] },
             ],
           }),
         }
@@ -192,7 +202,13 @@ for (const ar of [false, true]) {
           ? 'الكتابة المسجلة 2024-04-12 · السياق ≈ 2018'
           : 'recorded writing 2024-04-12 · context ≈ 2018',
       )
-      await expect(log.getByText('[2, 18)', { exact: true })).toHaveAttribute('dir', 'ltr')
+      const firstSpan = log.getByText(ar ? '[١] [2, 18)' : '[1] [2, 18)', { exact: true })
+      await expect(firstSpan).toHaveAttribute('dir', 'ltr')
+      const river = Array.from(originalText.split('جنب النهر')[0]!).length
+      const secondSpan = log.getByText((ar ? '[٢]' : '[2]') + ` [${river}, ${river + 9})`, {
+        exact: true,
+      })
+      await expect(secondSpan).toHaveAttribute('dir', 'ltr')
       await expect(log).not.toContainText(anchor)
       const link = log.getByRole('link')
       await expect(link).toHaveCount(1)
@@ -214,6 +230,15 @@ for (const ar of [false, true]) {
       for (const width of [320, 360, 390, 575, 576, 577, 640, 768, 1024, 1280, 1440, 1536, 1920]) {
         await page.setViewportSize({ width, height: 900 })
         expect(await desk.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+        for (const span of [firstSpan, secondSpan]) {
+          expect(
+            await span.evaluate((node) => {
+              const range = document.createRange()
+              range.selectNodeContents(node)
+              return new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size
+            }),
+          ).toBe(1)
+        }
         if (width === 390 || width === 1440) {
           await page.locator('html').evaluate(
             (node, dark) => {
@@ -245,10 +270,14 @@ test('requires login and withholds the original after a changed locator or withd
     const { handle } = z.object({ handle: z.uuid() }).parse(steps[0]?.result)
     return {
       answer: JSON.stringify({
-        reading: 'Maybe the land changed.',
-        sources: [
-          { handle, anchor },
-          { handle, anchor: 'ف' },
+        claims: [
+          {
+            text: 'Maybe the land changed.',
+            sources: [
+              { handle, anchor },
+              { handle, anchor: 'ف' },
+            ],
+          },
         ],
       }),
     }

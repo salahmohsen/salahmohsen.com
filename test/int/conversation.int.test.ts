@@ -69,7 +69,7 @@ const ask = (continuation?: string) =>
   post({ action: 'ask', question: 'What changed?', continuation })
 const insufficient = { answer: JSON.stringify({ insufficient: true }) }
 const cite = (reading: string, ...sources: { handle: string; anchor: string }[]) => ({
-  answer: JSON.stringify({ reading, sources }),
+  answer: JSON.stringify({ claims: [{ text: reading, sources }] }),
 })
 const reread = (entryId: number, offset = 0) => ({
   call: randomUUID(),
@@ -190,7 +190,7 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
   }
   const answer = await (await ask()).json()
   expect(answer.answer).toBe(
-    'My interpretation\nIt depends on the visit.\n\nPassages checked\n' +
+    'It depends on the visit.\n\nPassages checked\n' +
       `Entry ${a.id} · passage [21, 35) · recorded writing unknown · context unknown\n` +
       `Entry ${b.id} · passage [2, 17) · recorded writing unknown · context unknown`,
   )
@@ -210,6 +210,111 @@ it('finds opposite readings, keeps dated evidence distinct and preserves origina
   await archive.rewrite(a.id, 'Edited.')
   expect((await ask(answer.continuation)).status).toBe(409)
 })
+
+it('keeps each account and a joint interpretation tied to their exact passages across groups', async () => {
+  const a = await archive.entry('Ari saw a closed door. He left at noon.')
+  const b = await archive.entry('Noor found the door open.')
+  await change('grant')
+  infer = async (_, { steps }) => {
+    const entry = [a, b][steps.length]
+    if (entry) return reread(entry.id)
+    const [ari, noor] = steps.map((step) => (step.result as { handle: string }).handle)
+    const shut = { handle: ari, anchor: 'closed door' }
+    const open = { handle: noor, anchor: 'door open' }
+    return {
+      answer: JSON.stringify({
+        claims: [
+          { text: 'Ari reports it was shut.', sources: [shut] },
+          { text: 'Noor describes it as open.', sources: [open] },
+          {
+            text: 'They might have looked at different times.',
+            sources: [open, shut, { handle: ari, anchor: 'left at noon' }],
+          },
+        ],
+      }),
+    }
+  }
+  const { answer, evidence } = await (await ask()).json()
+  const intro =
+    'Ari reports it was shut. [1]\n\nNoor describes it as open. [2]\n\nThey might have looked at different times. [2] [1] [3]\n\nPassages checked'
+  expect(evidence.intro).toBe(intro)
+  const dates = 'recorded writing unknown · context unknown'
+  expect(answer).toBe(
+    [
+      intro,
+      `[1] Entry ${a.id} · passage [10, 21) · ${dates}`,
+      `[2] Entry ${b.id} · passage [15, 24) · ${dates}`,
+      `[3] Entry ${a.id} · passage [26, 38) · ${dates}`,
+    ].join('\n'),
+  )
+  expect(evidence.sources).toEqual([
+    {
+      key: expect.any(String),
+      label: `Diary ${a.id} · 2 passages`,
+      detail: dates + ' · [1] [10, 21) [3] [26, 38)',
+    },
+    { key: expect.any(String), label: `Diary ${b.id}`, detail: dates + ' · [2] [15, 24)' },
+  ])
+  const original = await post({ action: 'source', key: evidence.sources[0].key })
+  expect((await original.json()).ranges).toEqual([
+    { start: 10, end: 21 },
+    { start: 26, end: 38 },
+  ])
+})
+
+it.each(['dashboard', 'telegram'] as const)(
+  'withholds all points on %s if one association fails',
+  async (host) => {
+    const entry = await archive.entry('Shall we meet at the mill?')
+    await change('grant', host)
+    dedicated = host === 'telegram'
+    onTestFinished(async () => {
+      dedicated = false
+      await change('disconnect', host)
+    })
+    const send = () => (dedicated ? chat({ turn }) : ask())
+    const text = 'A meeting was proposed.'
+    const limit = 'The outcome is unclear.'
+    let output: (handle: string) => unknown
+    infer = async (_, { steps }) => {
+      if (!steps.length) return reread(entry.id)
+      const { handle } = steps[0]!.result as { handle: string }
+      return { answer: JSON.stringify(output(handle)) }
+    }
+    const source = (handle: string) => ({ handle, anchor: 'meet at the mill' })
+    output = (handle) => ({
+      claims: [
+        { text, sources: [source(handle)] },
+        { text: limit, sources: [source(handle)] },
+      ],
+    })
+    const released = await (await send()).json()
+    expect(released.answer).toContain(text + ' [1]\n\n' + limit + ' [1]')
+    const invalid = [
+      () => ({ text: limit }),
+      () => ({ text: limit, sources: [] }),
+      () => ({ text: limit, sources: [source(randomUUID())] }),
+      (handle: string) => ({ text: limit, sources: [{ handle, anchor: 'They met' }] }),
+      (handle: string) => ({ text: limit + ' [1]', sources: [source(handle)] }),
+      (handle: string) => ({ text: text + '\n\n' + limit, sources: [source(handle)] }),
+      (handle: string) => ({ text: 'Shall we meet', sources: [source(handle)] }),
+      (handle: string) => ({ text: 'See forged.example', sources: [source(handle)] }),
+      (handle: string) => ({ text: limit, sources: Array(11).fill(source(handle)) }),
+    ]
+    for (const last of invalid) {
+      output = (handle) => ({ claims: [{ text, sources: [source(handle)] }, last(handle)] })
+      const response = await send()
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({ error: 'Unavailable' })
+    }
+    output = (handle) => ({ reading: text, sources: [source(handle)] })
+    expect((await send()).status).toBe(409)
+    expect((await post({ action: 'source', key: released.evidence.sources[0].key })).status).toBe(
+      409,
+    )
+    if (dedicated) expect((await chat({ turn, confirm: released.continuation })).status).toBe(409)
+  },
+)
 
 it.each(['dashboard', 'telegram'] as const)(
   'refreshes trusted time only on a new %s turn and rejects replay',
@@ -407,8 +512,7 @@ it('locates a unique raw Unicode phrase on a later page and retains only the del
   }
   const reply = await (await post({ action: 'ask', question })).json()
   expect(reply.answer).toBe(
-    'قراءتي المحتملة\n' +
-      reading +
+    reading +
       '\n\nالمقاطع اللي راجعتها\n' +
       `تدوينة ${entry.id} · المقطع [13, 25) · الكتابة المسجلة 2025-03-11 · السياق ≈ 2018`,
   )
@@ -488,8 +592,7 @@ it('withholds unopened, altered and inline evidence before creating a continuati
     (handle: string) => cite('[visit](https://example.invalid)', { handle, anchor }),
     (handle: string) => ({
       answer: JSON.stringify({
-        reading,
-        sources: [{ handle, anchor, url: 'https://example.invalid' }],
+        claims: [{ text: reading, sources: [{ handle, anchor, url: 'https://example.invalid' }] }],
       }),
     }),
     (handle: string) => cite('Entry 92 backs that up.', { handle, anchor }),
@@ -500,7 +603,9 @@ it('withholds unopened, altered and inline evidence before creating a continuati
     (handle: string) => cite('A thought. ' + anchor.normalize('NFD'), { handle, anchor }),
     (handle: string) => cite(anchor, { handle, anchor }),
     (handle: string) => ({
-      answer: JSON.stringify({ reading, sources: [{ handle, anchor, entryId: entry.id }] }),
+      answer: JSON.stringify({
+        claims: [{ text: reading, sources: [{ handle, anchor, entryId: entry.id }] }],
+      }),
     }),
   ]
   for (const draft of invalid) {

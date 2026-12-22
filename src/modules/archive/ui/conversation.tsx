@@ -12,7 +12,7 @@ function AnswerLine({ text }: { text: string }) {
   if (!/\[\d+, \d+\)/u.test(text)) return text
   const parts: React.ReactNode[] = []
   let start = 0
-  for (const part of text.matchAll(/\[\d+, \d+\)|≈ \d{4}|\d+(?:-\d+)*/gu)) {
+  for (const part of text.matchAll(/(?:\[\p{Nd}+\] )?\[\d+, \d+\)|≈ \d{4}|\d+(?:-\d+)*/gu)) {
     parts.push(
       text.slice(start, part.index),
       <bdi dir="ltr" key={part.index}>

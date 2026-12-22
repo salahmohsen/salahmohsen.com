@@ -31,30 +31,50 @@ function dates(row: Passage, arabic: boolean) {
 
 const offsets = ({ start, end }: PassageRange) => `[${start}, ${end})`
 
-export function references(located: Located[], arabic: boolean) {
-  const lines = []
-  const groups = new Map<number, { row: Passage; ranges: PassageRange[] }>()
-  for (const { row, start, end } of located) {
+type Claim = { text: string; sources: Located[] }
+type Span = { range: PassageRange; mark: string }
+
+function displaySpan({ range, mark }: Span, arabic: boolean) {
+  const span = mark ? mark + ' ' + offsets(range) : offsets(range)
+  return arabic ? '\u2066' + span + '\u2069' : span
+}
+
+export function references(claims: Claim[], arabic: boolean) {
+  const lines: string[] = []
+  const numbered = claims.length > 1
+  const groups = new Map<number, { row: Passage; spans: Span[] }>()
+  function cite({ row, start, end }: Located) {
     const { entryId } = row
+    const group = groups.get(entryId) ?? { row, spans: [] }
+    const prior = group.spans.find(({ range }) => range.start === start && range.end === end)
+    if (prior) return prior.mark
     const range = { start, end }
+    const mark = numbered
+      ? '[' + (lines.length + 1).toLocaleString(arabic ? 'ar-EG' : 'en') + ']'
+      : ''
     const prefix = arabic ? `تدوينة ${entryId} · المقطع` : `Entry ${entryId} · passage`
-    lines.push([prefix, offsets(range), '·', dates(row, arabic)].join(' '))
-    const group = groups.get(entryId) ?? { row, ranges: [] }
-    if (!group.ranges.some((r) => r.start === start && r.end === end)) group.ranges.push(range)
+    lines.push([mark, prefix, offsets(range), '·', dates(row, arabic)].filter(Boolean).join(' '))
+    group.spans.push({ range, mark })
     groups.set(entryId, group)
+    return mark
   }
+  const reading = claims
+    .map(({ text, sources }) => {
+      const marks = [...new Set(sources.map(cite))].join(' ')
+      return marks ? text + ' ' + marks : text
+    })
+    .join('\n\n')
   const locations: Location[] = []
-  const sources = Array.from(groups, ([entryId, { row, ranges }]) => {
+  const sources = Array.from(groups, ([entryId, { row, spans }]) => {
     const key = randomUUID()
+    const ranges = spans.map(({ range }) => range)
     locations.push({ key, entryId, ranges })
     const name = names.get(row.kind)?.[arabic ? 1 : 0] ?? (arabic ? 'نص' : 'Entry')
     const label =
       `${name} ${entryId}` + (ranges.length > 1 ? ' · ' + count(ranges.length, arabic) : '')
     const detail =
-      dates(row, arabic) +
-      ' · ' +
-      ranges.map((r) => (arabic ? '\u2066' + offsets(r) + '\u2069' : offsets(r))).join(' ')
+      dates(row, arabic) + ' · ' + spans.map((span) => displaySpan(span, arabic)).join(' ')
     return { key, label, detail }
   })
-  return { lines, locations, sources }
+  return { reading, lines, locations, sources }
 }
