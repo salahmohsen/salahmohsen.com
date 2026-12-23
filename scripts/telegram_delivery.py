@@ -61,7 +61,7 @@ class ProtectedSend:
         self.api, self.owner, self.bot = api, owner, bot
         self.last = 0
 
-    async def __call__(self, text, *, keyboard=None):
+    async def __call__(self, text, *, keyboard=None, after=None):
         if not 0 < len(text) <= 4096:
             raise ValueError("Invalid message")
         try:
@@ -72,6 +72,12 @@ class ProtectedSend:
                     data["reply_markup"] = keyboard
                 sent = await self.api("sendMessage", data)
             chat, mid = sent["chat"], sent["message_id"]
+            if after is not None and (
+                    mid <= after or sent["text"] != text or sent.get("link_preview_options") != {"is_disabled": True}
+                    or any(k.startswith("forward_") or k in ("quote", "reply_to_message", "external_reply",
+                                                             "edit_date", "message_thread_id", "via_bot")
+                           for k in sent)):
+                raise DeliveryUnknown()
             if (type(mid) is int and mid > self.last and chat["type"] == "private"
                     and type(chat["id"]) is int and str(chat["id"]) == self.owner
                     and is_bot(sent["from"], self.bot) and sent["text"].strip() == text.strip()

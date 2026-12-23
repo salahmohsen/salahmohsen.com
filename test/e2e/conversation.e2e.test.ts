@@ -329,7 +329,9 @@ test('uses only the latest continuation, then clears an idle conversation', asyn
   await field.press('Meta+Enter')
   await expect(log.locator('p')).toHaveText(prose)
   await expect(log.locator('a, button, .conversation-location')).toHaveCount(0)
-  expect(asks).toEqual([{ action: 'ask', question: 'First line\nSecond line' }])
+  expect(asks).toEqual([
+    { action: 'ask', question: 'First line\nSecond line', boundary: expect.any(String) },
+  ])
   await page.clock.fastForward('09:00')
   infer = async (_, { steps }) =>
     steps.length
@@ -341,6 +343,7 @@ test('uses only the latest continuation, then clears an idle conversation', asyn
   expect(asks[1]).toEqual({
     action: 'ask',
     question: 'What else?',
+    boundary: expect.any(String),
     continuation: expect.any(String),
   })
   await page.clock.fastForward('01:01')
@@ -354,7 +357,12 @@ test('uses only the latest continuation, then clears an idle conversation', asyn
   await field.fill('Start again')
   await field.press('Control+Enter')
   await expect(log).toContainText('Could we narrow the question?')
-  expect(asks[2]).toEqual({ action: 'ask', question: 'Start again' })
+  expect(asks[2]).toEqual({
+    action: 'ask',
+    question: 'Start again',
+    boundary: expect.any(String),
+    continuation: expect.any(String),
+  })
 })
 
 test('submits once and discards an outstanding answer on reset', async ({ page }) => {
@@ -390,7 +398,12 @@ test('submits once and discards an outstanding answer on reset', async ({ page }
   await field.press('Control+Enter')
   await expect(log).toContainText('New reply')
   await expect(panel).not.toContainText('Earlier')
-  expect(asks[1]).toEqual({ action: 'ask', question: 'New question' })
+  expect(asks[1]).toEqual({
+    action: 'ask',
+    question: 'New question',
+    boundary: expect.any(String),
+    continuation: expect.any(String),
+  })
 })
 
 test('withholds unsupported references and recovers from interrupted delivery without replay', async ({
@@ -414,10 +427,35 @@ test('withholds unsupported references and recovers from interrupted delivery wi
   expect(asks).toHaveLength(1)
 })
 
+test('keeps the composer closed after a lost switch response until a fresh choice', async ({
+  page,
+}) => {
+  const { panel, field, fresh } = await openPanel(page)
+  const secret = panel.getByRole('button', { name: 'Start Incognito' })
+  await page.route(url, (route) => route.abort('connectionclosed'), { times: 1 })
+  await secret.click()
+  await expect(panel.getByRole('alert')).toBeVisible()
+  await expect(field).toHaveCount(0)
+  await expect(fresh).toBeFocused()
+  await secret.press('Enter')
+  await expect(field).toBeFocused()
+  await expect(panel).toContainText('Incognito is on')
+  expect(asks).toHaveLength(0)
+})
+
 test.describe('touch', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
   test('wraps mixed text and clears private content on loss of access', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
     const { field, panel, log, fresh } = await openPanel(page, true)
+    const secret = panel.getByRole('button', { name: 'ابدأ وضع التخفّي' })
+    for (const button of [fresh, secret]) {
+      expect(
+        await button.evaluate((node) => node.getBoundingClientRect().height),
+      ).toBeGreaterThanOrEqual(44)
+    }
+    await secret.tap()
+    await expect(panel).toContainText('وضع التخفّي شغّال')
     const marker = 'Mixed' + '0'.repeat(200)
     const question = 'فاكر ' + marker + '؟'
     infer = async () => ({ answer: 'خلّينا نبدأ من هنا.\n' + marker })
@@ -471,5 +509,67 @@ test('drops earlier turns, drafts and continuation when leaving the panel', asyn
   await field.fill('Return')
   await field.press('Control+Enter')
   await expect(log).toContainText('Reply to Return')
-  expect(asks.at(-1)).toEqual({ action: 'ask', question: 'Return' })
+  expect(asks.at(-1)).toEqual({ action: 'ask', question: 'Return', boundary: expect.any(String) })
 })
+
+for (const ar of [false, true]) {
+  test(
+    'switches temporary conversations by keyboard in ' + (ar ? 'Arabic' : 'English'),
+    async ({ page }) => {
+      const { field, panel, log, fresh } = await openPanel(page, ar)
+      const secret = panel.getByRole('button', { name: ar ? 'ابدأ وضع التخفّي' : 'Start Incognito' })
+      const frames: string[][] = []
+      infer = async (_, { messages }) => {
+        frames.push(messages.map((m) => m.text))
+        return { answer: ar ? 'احتمال تاني.' : 'Another possibility.' }
+      }
+      const submit = async (text: string) => {
+        await field.fill(text)
+        await field.press('Control+Enter')
+      }
+      await submit('Orchard')
+      await expect(log).toContainText('Orchard')
+      await submit('/incognito سؤال')
+      await expect(field).toHaveAttribute('aria-invalid', 'true')
+      await expect(field).toHaveAccessibleDescription(/\/incognito/u)
+      await expect(field).toHaveValue('/incognito سؤال')
+      await secret.press('Enter')
+      await expect(field).toBeFocused()
+      await expect(field).toHaveValue('')
+      await expect(log).toBeEmpty()
+      await expect(panel.locator('[aria-live="polite"]')).toContainText(
+        ar ? 'وضع التخفّي شغّال' : 'Incognito is on',
+      )
+      await expect(panel).toHaveCSS('direction', ar ? 'rtl' : 'ltr')
+      for (const width of [360, 390, 575, 576, 577, 640, 768, 1024, 1280, 1440, 1536, 1920]) {
+        await page.setViewportSize({ width, height: 844 })
+        expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+      }
+      await submit('ليه المطر؟')
+      await expect(log).toContainText('ليه المطر؟')
+      await submit('What else?')
+      await expect(log).toContainText('What else?')
+      await submit('/new')
+      await expect(field).toBeFocused()
+      await expect(log).toBeEmpty()
+      await expect(panel.locator('[aria-live="polite"]')).toContainText(
+        ar ? 'وضع التخفّي مقفول' : 'Incognito is off',
+      )
+      await submit('Fresh')
+      await expect(log).toContainText('Fresh')
+      expect(frames).toEqual([
+        ['Orchard'],
+        ['ليه المطر؟'],
+        ['ليه المطر؟', ar ? 'احتمال تاني.' : 'Another possibility.', 'What else?'],
+        ['Fresh'],
+      ])
+      expect(asks).toHaveLength(4)
+      await submit('/incognito')
+      await expect(field).toBeFocused()
+      await expect(log).toBeEmpty()
+      await fresh.press('Space')
+      await expect(field).toBeFocused()
+      await expect(panel).toContainText(ar ? 'وضع التخفّي مقفول' : 'Incognito is off')
+    },
+  )
+}

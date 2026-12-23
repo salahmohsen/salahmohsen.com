@@ -13,7 +13,7 @@ const origin = process.env.SERVER_URL ?? 'http://localhost'
 const credentials = { email: randomUUID() + '@example.com', password: randomUUID() }
 let owner: number
 let cookie: string
-const instance = randomUUID()
+let instance = randomUUID()
 const turn = randomUUID()
 let telegram = '747474'
 let telegramContinuation: string | undefined
@@ -21,12 +21,17 @@ let connected = true
 let dedicated = false
 let infer: Broker['infer'] = async () => ({ answer: 'Synthetic' })
 const pin = () => [owner, archive.agentId, '747474'].join(':')
+const switches = new Map<string, () => Promise<'new' | 'incognito'>>()
 const broker: Broker = {
   async inspect(admission) {
-    if (!connected || (admission.turn && admission.turn !== turn)) throw new Error('Disconnected')
+    const reset = admission.turn && switches.get(admission.turn)
+    if (!connected || (admission.turn && admission.turn !== turn && !reset))
+      throw new Error('Disconnected')
     const { environment } = admission
     const binding =
       environment === 'dashboard' ? 'desk' : [owner, archive.agentId, telegram, '12345'].join(':')
+    if (reset)
+      return { ...admission, owner, binding, instance, multipart: true, reset: await reset() }
     const continuation = environment === 'telegram' ? telegramContinuation : undefined
     const features =
       dedicated && admission.turn ? { multipart: true as const, sourceLinks: true as const } : {}
@@ -711,6 +716,155 @@ it('opens only verified ranges on the original session across follow-ups and ret
     token = (await next.json()).continuation
   }
   expect((await post(source)).status).toBe(409)
+})
+
+const boundary = async () => (await (await post({ action: 'boundary' })).json()).boundary as string
+
+it('retires previous links and turns without touching another login or storing the chat', async () => {
+  const { reply, source } = await linkedEntry()
+  const before = await signature()
+  const token = await boundary()
+  const reset = { action: 'reset', mode: 'incognito', boundary: token }
+  const other = { origin, cookie: await login() }
+  const outside = await (await post({ action: 'ask', question: 'Independent' }, other)).json()
+  expect((await post(reset, other)).status).toBe(409)
+  expect((await post(source)).status).toBe(200)
+  const result = await post(reset)
+  expect(result.status).toBe(200)
+  const start = await result.json()
+  expect(start.mode).toBe('incognito')
+  expect(start.boundary).not.toBe(token)
+  expect((await post(source)).status).toBe(409)
+  expect((await ask(reply.continuation)).status).toBe(409)
+  const answer = await (await ask(start.continuation)).json()
+  expect(answer.answer).toContain('Passages checked')
+  expect(answer.evidence).toBeUndefined()
+  expect((await post(reset)).status).toBe(409)
+  expect((await post({ action: 'ask', question: 'Stale', boundary: token })).status).toBe(409)
+  const frames: string[][] = []
+  infer = async (_, { messages }) => {
+    frames.push(messages.map((m) => m.text))
+    return { answer: 'A second reading.' }
+  }
+  expect((await ask(answer.continuation)).status).toBe(200)
+  expect(frames[0]).toEqual(['What changed?', answer.answer, 'What changed?'])
+  const ordinary = await (
+    await post({ action: 'reset', mode: 'new', boundary: start.boundary })
+  ).json()
+  expect((await ask(ordinary.continuation)).status).toBe(200)
+  expect(frames[1]).toEqual(['What changed?'])
+  expect(
+    (
+      await post(
+        { action: 'ask', question: 'Follow-up', continuation: outside.continuation },
+        other,
+      )
+    ).status,
+  ).toBe(200)
+  expect(frames[2]).toEqual(['Independent', outside.answer, 'Follow-up'])
+  expect(await signature()).toEqual(before)
+})
+
+it('rejects ambiguous controls, stale switches and old continuations after reconnect or expiry', async () => {
+  await change('grant')
+  let calls = 0
+  infer = async () => {
+    calls++
+    return { answer: 'Unexpected' }
+  }
+  const reset = { action: 'reset', mode: 'new', boundary: await boundary() }
+  for (const question of [
+    '/new',
+    ' /incognito',
+    '／new more',
+    '\u200f/incognito سؤال',
+    '/hermes other /send',
+  ]) {
+    expect((await post({ action: 'ask', question })).status).toBe(400)
+  }
+  for (const input of [
+    { ...reset, question: 'Extra' },
+    { ...reset, mode: 'resume' },
+    { ...reset, boundary: undefined },
+  ])
+    expect((await post(input)).status).toBe(400)
+  expect((await post(reset, { origin })).status).toBe(403)
+  expect((await chat({ turn, mode: 'new' })).status).toBe(403)
+  const first = await (await post(reset)).json()
+  instance = randomUUID()
+  expect((await post({ ...reset, boundary: first.boundary })).status).toBe(409)
+  expect((await ask(first.continuation)).status).toBe(409)
+  const next = { ...reset, boundary: await boundary() }
+  await change('disconnect')
+  await change('grant')
+  expect((await post(next)).status).toBe(409)
+  const last = await (
+    await post({ ...reset, mode: 'incognito', boundary: await boundary() })
+  ).json()
+  try {
+    vi.setSystemTime(Date.now() + 600000)
+    expect((await ask(last.continuation)).status).toBe(409)
+    expect((await post({ ...reset, boundary: last.boundary })).status).toBe(409)
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(calls).toBe(0)
+})
+
+it('cancels inference on a verified reset and ignores late releases and duplicate controls', async () => {
+  await change('grant')
+  const token = await boundary()
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const started = new Promise<AbortSignal>((resolve) => {
+    infer = async (_, __, signal) => {
+      resolve(signal)
+      await held
+      return { answer: 'Late' }
+    }
+  })
+  const pending = post({ action: 'ask', question: 'Previous', boundary: token })
+  const signal = await started
+  const reset = { action: 'reset', mode: 'incognito', boundary: token }
+  const start = await (await post(reset)).json()
+  expect(signal.aborted).toBe(true)
+  release()
+  expect((await pending).status).toBe(409)
+  expect((await post(reset)).status).toBe(409)
+  infer = async (_, { messages }) => ({ answer: messages.map((m) => m.text).join(' ') })
+  const answer = await (await ask(start.continuation)).json()
+  expect(answer.answer).toBe('What changed?')
+})
+
+it('rejects a Telegram inspection that finishes after a newer switch', async () => {
+  await change('grant', 'telegram')
+  const earlier = randomUUID()
+  const control = randomUUID()
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const started = new Promise<void>((resolve) => {
+    switches.set(earlier, async () => {
+      resolve()
+      await held
+      return 'new'
+    })
+  })
+  switches.set(control, async () => 'incognito')
+  onTestFinished(() => {
+    switches.clear()
+    release()
+  })
+  const stale = chat({ turn: earlier })
+  await started
+  const selected = await (await chat({ turn: control })).json()
+  expect(selected.mode).toBe('incognito')
+  release()
+  expect((await stale).status).toBe(409)
+  expect((await chat({ turn: control, confirm: selected.continuation })).status).toBe(200)
 })
 
 it('does not prolong the idle deadline on a source read', async () => {

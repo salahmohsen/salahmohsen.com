@@ -23,6 +23,7 @@ SOURCE = ("profile user_id chat_id chat_type thread_id scope_id parent_chat_id d
 HELP = ("Send one message of at most 3,000 characters. Use /brain question /end "
         "or /brain read 12,34 question /end with your own entry IDs.")
 STOP = "Stopped. Check Chat invitations and withdraw any outstanding request."
+SWITCHES = ("/new", "/incognito")
 
 
 class PrivateFailure(Exception):
@@ -107,14 +108,16 @@ class Brain(TelegramAdapter):
         self.owner, self.partner, self.deliver = owner, partner, deliver
         self.active = self.update = None
 
+    def in_dialogue(self, text):
+        return self.dialogue and (not text.startswith("/") or text in SWITCHES and self.dialogue.dedicated)
+
     async def admit(self, raw):
         msg = raw.get("message", {})
         if not owner_message(msg, self.owner):
             return
         text = msg.get("text", "")
-        natural = self.dialogue and not text.startswith("/")
         if not fresh(raw) or not text.strip() or len(text) > 3000 or not (
-                natural or text.startswith("/brain ") and text.endswith(" /end")):
+                self.in_dialogue(text) or text.startswith("/brain ") and text.endswith(" /end")):
             return HELP
         try:
             self.update = Update.de_json(raw, None)
@@ -137,7 +140,7 @@ class Brain(TelegramAdapter):
                                   cron_session="", async_delivery=False, turn_event=event)
         try:
             turn.verify()
-            if self.dialogue and not turn.text.startswith("/"):
+            if self.in_dialogue(turn.text):
                 try:
                     return await self.dialogue.ask(turn, self.deliver)
                 except BaseException:

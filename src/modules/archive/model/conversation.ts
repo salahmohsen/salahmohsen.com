@@ -3,7 +3,21 @@ import { z } from 'zod'
 export const conversationPath = '/archive/conversation'
 export const environment = z.enum(['dashboard', 'telegram'])
 export type Environment = z.infer<typeof environment>
-export const question = z.string().trim().min(1).max(3000)
+export const mode = z.enum(['new', 'incognito'])
+export type Mode = z.infer<typeof mode>
+export const idleWindow = 10 * 60 * 1000
+export const command = (text: string) =>
+  text
+    .normalize('NFKC')
+    .replaceAll(/\p{Cf}/gu, '')
+    .trimStart()
+    .startsWith('/')
+export const question = z
+  .string()
+  .trim()
+  .min(1)
+  .max(3000)
+  .refine((text) => !command(text))
 export const scope = z.enum(['writing', 'with-diaries'])
 export const visibleTurns = 4
 export const evidence = z.strictObject({
@@ -27,7 +41,14 @@ export const control = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('grant'), environment, scope }),
   z.strictObject({ action: z.literal('disconnect'), environment }),
   z.strictObject({ action: z.literal('source'), key: z.uuid() }),
-  z.strictObject({ action: z.literal('ask'), question, continuation: z.uuid().optional() }),
+  z.strictObject({ action: z.literal('boundary') }),
+  z.strictObject({ action: z.literal('reset'), mode, boundary: z.uuid() }),
+  z.strictObject({
+    action: z.literal('ask'),
+    question,
+    continuation: z.uuid().optional(),
+    boundary: z.uuid().optional(),
+  }),
 ])
 export type Control = z.infer<typeof control>
 export type Connection = {

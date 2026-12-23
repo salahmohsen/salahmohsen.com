@@ -73,6 +73,7 @@ class Telegram:
             raise AssertionError(method)
         self.sent.append(data)
         sent = receipt(800 + len(self.sent), data["text"], self.bot)
+        sent["link_preview_options"] = data["link_preview_options"]
         if "reply_markup" in data:
             sent["reply_markup"] = data["reply_markup"]
         return sent
@@ -648,6 +649,69 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(self.old.actions.empty() and self.new.actions.empty())
 
 
+    async def test_unconfirmed_switch_never_retries_or_falls_back(self):
+        requests = []
+
+        async def site(path, body):
+            requests.append(body)
+            if "confirm" in body:
+                return dict(approved=True)
+            return dict(mode="incognito", continuation=str(uuid4()), boundary=str(uuid4()))
+
+        proxy, dialogue, private = await self.start(separate(self.cfg), site=site)
+        for i, field in enumerate(("quote", "forward_origin", "reply_to_message", "edit_date", "via_bot"), 1):
+            raw = update(i, "/incognito")
+            raw["message"][field] = {}
+            await private.route(raw)
+        for mid, text in enumerate(("/incognito سؤال", " /new", "\u200f/incognito", "/new@bot", "/hermes x /send"), 10):
+            await private.route(update(mid, text))
+        quoted = update(20, "/new")
+        quoted["message"]["entities"] = [dict(type="blockquote", offset=0, length=4)]
+        await private.route(quoted)
+        self.assertFalse(requests or self.new.sent)
+        for i, fault in enumerate(("missing", "old", "preview", "quote", "lost", "different"), 1):
+            async def api(method, data):
+                sent = await self.new(method, data)
+                if fault == "missing":
+                    return None
+                if fault == "lost":
+                    raise TimeoutError()
+                if fault == "old":
+                    sent["message_id"] = i * 100
+                elif fault == "preview":
+                    sent.pop("link_preview_options")
+                elif fault == "quote":
+                    sent["quote"] = {}
+                else:
+                    sent["text"] += " "
+                return sent
+
+            private.send.api = api
+            command = update(i * 100, "/incognito")
+            before = len(self.new.sent)
+            await private.route(command)
+            await private.task
+            await private.route(command)
+            self.assertEqual(len(self.new.sent), before + 1)
+            self.assertIsNone(dialogue.continuation)
+            private.send.api = self.new
+            await private.route(update(i * 100 + 1, "Sensitive follow-up"))
+            await private.task
+            self.assertIn("/incognito", self.new.sent[-1]["text"])
+            self.assertEqual(len(requests), 2 * i)
+        self.assertFalse(self.old.sent)
+        self.assertIsNone(proxy.task)
+        self.assertNotIn("Sensitive", "".join(private.db.iterdump()))
+        self.assertNotIn("Sensitive", str(requests))
+        private.db.close()
+        proxy.db.close()
+        _, restarted, again = await self.start(separate(self.cfg), site=site)
+        await again.route(command)
+        await again.route(update(599, "/new"))
+        self.assertIsNone(again.task)
+        self.assertIsNone(restarted.mode)
+        self.assertIsNone(restarted.continuation)
+
     async def test_interrupted_send_is_not_replayed_after_restart(self):
         sending = asyncio.Event()
         attempts = []
@@ -956,6 +1020,111 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("reply_markup", new.sent[-1])
                 with self.assertRaises(ValueError):
                     await owner("source", key=key)
+
+    async def test_dedicated_temporary_boundaries(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            cfg, site, owner = await self.site_fixture(folder)
+            old, new, frames = Telegram(12345), Telegram(56789), []
+            sending, release = asyncio.Event(), asyncio.Event()
+            held, cancelled = asyncio.Event(), asyncio.Event()
+
+            async def infer(body):
+                self.assertFalse(body["store"])
+                self.assertEqual({t["name"] for t in body["tools"]}, OPERATIONS)
+                history = [m["content"] for m in body["input"] if "role" in m]
+                if history[-1] == "Hold":
+                    held.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        cancelled.set()
+                if history[-1] == "Orchard":
+                    if body["input"][-1].get("type") != "function_call_output":
+                        return [dict(type="function_call", name="reread_original", call_id="one",
+                                     arguments=json.dumps(dict(entryId=cfg["entry"])))]
+                    row = json.loads(body["input"][-1]["output"])
+                    return [grounded(claim("A possible garden.", (row, "Synthetic orchard")))]
+                frames.append(history)
+                return [message("احتمال تاني.")]
+
+            async def api(method, data):
+                result = await new(method, data)
+                if method == "sendMessage":
+                    result["message_id"] = max(result["message_id"], latest + 1)
+                if method == "sendMessage" and "Incognito is on" in data["text"]:
+                    sending.set()
+                    await release.wait()
+                return result
+
+            Proxy(Path(folder) / ".brain.sqlite", cfg, old, None).db.close()
+            proxy, dialogue, private = await configure(Path(folder), separate(cfg), True, old, api, site, infer)
+            self.addCleanup(proxy.db.close)
+            self.addCleanup(private.db.close)
+            self.addAsyncCleanup(private.stop)
+            private.started -= 1
+
+            async def submit(mid, text):
+                nonlocal latest
+                latest = mid
+                await private.route(update(mid, text))
+                await private.task
+                return new.sent[-1]
+
+            latest = 0
+            async with aclosing(dialogue.serve(None)) as listener:
+                await anext(listener)
+                await submit(1, "Hello")
+                await owner("grant", environment="telegram", scope="with-diaries")
+                await owner("grant", environment="dashboard", scope="writing")
+                desk = await owner("ask", question="Separate desk")
+                sent = await submit(2, "Orchard")
+                link = sent["reply_markup"]["inline_keyboard"][0][0]["url"]
+                key = link.split("#source=")[1]
+                await owner("source", key=key)
+                await submit(3, "Before")
+                frames.clear()
+                await private.route(update(4, "/incognito"))
+                await asyncio.wait_for(sending.wait(), 5)
+                self.assertIsNone(dialogue.continuation)
+                await private.route(update(5, "Queued"))
+                await private.route(update(6, "/new"))
+                self.assertIn("وضع التخفّي شغّال", new.sent[-1]["text"])
+                self.assertTrue(new.sent[-1]["protect_content"])
+                self.assertTrue(new.sent[-1]["link_preview_options"]["is_disabled"])
+                release.set()
+                await private.task
+                self.assertEqual(dialogue.mode, "/incognito")
+                with self.assertRaises(ValueError):
+                    await owner("source", key=key)
+                await private.route(update(7, "Delayed"))
+                await private.route(update(8, "/new"))
+                self.assertFalse(frames)
+                await submit(805, "إيه اللي اتغيّر؟")
+                await submit(806, "And why?")
+                self.assertEqual(frames, [["إيه اللي اتغيّر؟"], ["إيه اللي اتغيّر؟", "احتمال تاني.", "And why?"]])
+                self.assertNotIn("reply_markup", await submit(807, "Orchard"))
+                await private.route(update(808, "Hold"))
+                await asyncio.wait_for(held.wait(), 5)
+                await asyncio.wait_for(new.actions.get(), 5)
+                notice = await submit(809, "/new")
+                await asyncio.wait_for(cancelled.wait(), 5)
+                self.assertIsNone(dialogue.typing)
+                self.assertIn("Incognito is off", notice["text"])
+                self.assertIn("محادثة مؤقتة جديدة", notice["text"])
+                self.assertEqual(dialogue.mode, "/new")
+                await submit(814, "Fresh")
+                self.assertEqual(frames[-1], ["Fresh"])
+                self.assertIn("reply_markup", await submit(816, "Orchard"))
+                await owner("ask", question="Still here?", continuation=desk["continuation"])
+                self.assertEqual(frames[-1], ["Separate desk", "احتمال تاني.", "Still here?"])
+                self.assertNotIn("Fresh", "".join(private.db.iterdump()))
+                self.assertFalse(old.sent)
+                await owner("disconnect", environment="telegram")
+                self.assertNotIn("Incognito is on", (await submit(820, "/incognito"))["text"])
+                self.assertIsNone(dialogue.continuation)
+                await submit(822, "Withheld")
+                self.assertNotIn("Withheld", str(frames))
+                await owner("disconnect", environment="dashboard")
 
     async def test_dedicated_typing_while_inference_is_held(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:

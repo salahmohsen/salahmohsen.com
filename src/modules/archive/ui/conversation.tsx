@@ -3,7 +3,7 @@ import { ArrowUp, ExternalLink, LockKeyhole, SquarePen } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Textarea } from '@/components/arc/textarea/textarea'
-import type { Answer } from '../model/conversation'
+import { command, type Answer, type Mode } from '../model/conversation'
 import { useCopy } from './desk'
 import { useConversation, useConversationSession } from './use-conversation'
 import './conversation.css'
@@ -76,8 +76,8 @@ function SessionNote() {
   return (
     <small>
       {t(
-        'You have up to ten minutes after each reply to follow up. Leaving or starting over clears this panel.',
-        'تقدر تكمّل خلال عشر دقايق من آخر رد. لو خرجت أو بدأت من جديد، الكلام هيختفي من هنا.',
+        'Follow up within ten minutes. Leaving clears this panel and your draft. Starting over also expires the links.',
+        'تقدر تكمّل خلال عشر دقايق. لو خرجت، الكلام والمسودّة هيختفوا من هنا. لو بدأت من جديد، الروابط كمان هتنتهي.',
       )}
     </small>
   )
@@ -111,9 +111,9 @@ function useComposerFocus(
     }
   }, [latest, ended, messages, log, phase])
 
-  const restart = () => {
+  const restart = (selected: Mode) => {
     restarting.current = true
-    reset()
+    reset(selected)
   }
   return { input, fresh, restart }
 }
@@ -125,6 +125,46 @@ function sendShortcut(event: React.KeyboardEvent<HTMLTextAreaElement>) {
   if (!event.repeat) event.currentTarget.form?.requestSubmit()
 }
 
+function selection(draft: string) {
+  if (draft === '/incognito') return 'incognito'
+  if (draft === '/new') return 'new'
+  return undefined
+}
+function ModeNote({ chat }: { chat: ReturnType<typeof useConversation> }) {
+  const { t } = useCopy()
+  const mode = chat.ended ? undefined : (chat.mode ?? 'initial')
+  return (
+    <small aria-live="polite">
+      {mode === 'incognito'
+        ? t(
+            'Incognito is on. Same read access, no earlier chat or source links. Choose New conversation to exit.',
+            'وضع التخفّي شغّال. نفس إذن القراءة، من غير الكلام اللي فات أو روابط للمصادر. اختار «محادثة جديدة» عشان تخرج.',
+          )
+        : mode === 'new'
+          ? t(
+              'A new temporary Brain conversation has started. Incognito is off.',
+              'بدأنا محادثة مؤقتة جديدة في برين. وضع التخفّي مقفول.',
+            )
+          : mode && t('Temporary Brain conversation', 'محادثة مؤقتة في برين')}
+    </small>
+  )
+}
+
+function ComposerHint({ draft }: { draft: string }) {
+  const { t, n } = useCopy()
+  return (
+    <small className="conversation-hint">
+      <span>
+        <bdi dir="ltr">Ctrl + Enter</bdi> {t('or', 'أو')} <bdi dir="ltr">⌘ + Enter</bdi>
+      </span>
+      {draft.length > 0 && (
+        <bdi dir="ltr">
+          {n(draft.length)} / {n(limit)}
+        </bdi>
+      )}
+    </small>
+  )
+}
 function Composer({
   chat,
   log,
@@ -132,10 +172,12 @@ function Composer({
   chat: ReturnType<typeof useConversation>
   log: React.RefObject<HTMLDivElement | null>
 }) {
-  const { t, n } = useCopy()
+  const { t } = useCopy()
   const { messages, draft, write, phase, ask, ended } = chat
   const waiting = phase === 'waiting'
   const latest = messages.at(-1)
+  const selected = selection(draft)
+  const invalid = command(draft) && !selected
   const { input, fresh, restart } = useComposerFocus(chat, log)
   return (
     <form
@@ -143,7 +185,8 @@ function Composer({
       onSubmit={(event) => {
         event.preventDefault()
         input.current?.focus({ preventScroll: true })
-        void ask()
+        if (selected) restart(selected)
+        else void ask()
       }}
     >
       {!ended && (
@@ -153,6 +196,11 @@ function Composer({
           dir="auto"
           autoComplete="off"
           value={draft}
+          error={
+            invalid
+              ? t('Send /new or /incognito on its own.', 'ابعت /new أو /incognito لوحدها.')
+              : undefined
+          }
           rows={3}
           maxLength={limit}
           readOnly={waiting}
@@ -163,38 +211,35 @@ function Composer({
       )}
       <div className="archive-row">
         {!ended && (
-          <Button type="submit" loading={waiting} disabled={!draft.trim()}>
+          <Button type="submit" loading={waiting} disabled={invalid || !draft.trim()}>
             <ArrowUp size={16} aria-hidden />
             {t('Send', 'ابعت')}
           </Button>
         )}
         {waiting && <small role="status">{t('Waiting for a reply…', 'مستنيين الرد…')}</small>}
-        {(latest !== undefined || waiting || ended) && (
-          <Button
-            ref={fresh}
-            type="button"
-            loading={phase === 'checking'}
-            size="sm"
-            variant={ended ? 'primary' : 'ghost'}
-            onClick={restart}
-          >
-            <SquarePen size={16} aria-hidden />
-            {t('New conversation', 'محادثة جديدة')}
-          </Button>
-        )}
-        {phase === 'ready' && (
-          <small className="conversation-hint">
-            <span>
-              <bdi dir="ltr">Ctrl + Enter</bdi> {t('or', 'أو')} <bdi dir="ltr">⌘ + Enter</bdi>
-            </span>
-            {draft.length > 0 && (
-              <bdi dir="ltr">
-                {n(draft.length)} / {n(limit)}
-              </bdi>
-            )}
-          </small>
-        )}
+        <Button
+          ref={fresh}
+          type="button"
+          disabled={phase === 'checking'}
+          size="sm"
+          variant={ended ? 'primary' : 'ghost'}
+          onClick={() => restart('new')}
+        >
+          <SquarePen size={16} aria-hidden />
+          {t('New conversation', 'محادثة جديدة')}
+        </Button>
+        <Button
+          type="button"
+          disabled={phase === 'checking'}
+          size="sm"
+          variant="ghost"
+          onClick={() => restart('incognito')}
+        >
+          {t('Start Incognito', 'ابدأ وضع التخفّي')}
+        </Button>
+        {phase === 'ready' && <ComposerHint draft={draft} />}
       </div>
+      <ModeNote chat={chat} />
       {!ended && <SessionNote />}
     </form>
   )
@@ -212,8 +257,8 @@ function Thread() {
         <small>
           <LockKeyhole size={14} aria-hidden />
           {t(
-            'ChatGPT receives your question, recent exchanges and selected titles and passages. Nothing is added to your archive.',
-            'سؤالك وآخر جزء من المحادثة والعناوين والمقاطع المختارة بيوصلوا لـ ChatGPT. مفيش حاجة بتتضاف لأرشيفك.',
+            'ChatGPT receives your question, recent exchanges and selected titles and passages. Brain only reads. It doesn’t save chats or learn from them.',
+            'سؤالك وآخر جزء من المحادثة والعناوين والمقاطع المختارة بيوصلوا لـ ChatGPT. برين بيقرأ بس، مش بيحفظ المحادثات ولا بيتعلّم منها.',
           )}
         </small>
       </header>
@@ -233,7 +278,7 @@ function Thread() {
           {phase === 'expired'
             ? t(
                 'The ten minutes for follow-ups have passed. Start a new conversation.',
-                'عدّت عشر دقايق على آخر رد. ابدأ محادثة جديدة.',
+                'عدّت عشر دقايق من غير متابعة. ابدأ محادثة جديدة.',
               )
             : t(
                 'No reply is available. Start a new conversation or check access in Integrations.',

@@ -12,7 +12,7 @@ import { trustedReader, ownerRequest, denied, reply } from '../owner-request'
 import { setTrust, status, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
-import { Conversations } from './dialogue'
+import { Conversations } from './sessions'
 import type { Admission, Broker } from './broker'
 
 const closed = () => reply({ error: 'Unavailable' }, 409)
@@ -135,32 +135,48 @@ function sourcePrincipal(actor: Principal, inspect: ReturnType<typeof inspector>
   }
 }
 
+function telegramInput(live: Awaited<ReturnType<Broker['inspect']>>) {
+  if (!live.reset) return { question: live.question ?? refuse(), continuation: live.continuation }
+  if (!live.turn || !live.multipart || live.question || live.continuation) return refuse()
+  return { mode: live.reset }
+}
+
+async function connection(
+  inspect: ReturnType<typeof inspector>,
+  req: PayloadRequest,
+  actor: Principal,
+  host: Environment,
+) {
+  const [active, live] = await Promise.all([
+    status(req, actor, host),
+    inspect({ environment: host }).catch(() => null),
+  ])
+  return {
+    environment: host,
+    available: !!live && (!active || live.binding === active.destination),
+    granted: active?.scope ?? null,
+    checkedAt: Date.now(),
+  } satisfies Connection
+}
+
 function service(owner: number, broker?: Broker, pin?: string) {
   const chats = new Conversations()
   const inspect = inspector(owner, broker, pin)
-  async function connection(req: PayloadRequest, actor: Principal, host: Environment) {
-    const [active, live] = await Promise.all([
-      status(req, actor, host),
-      inspect({ environment: host }).catch(() => null),
-    ])
-    return {
-      environment: host,
-      available: !!live && (!active || live.binding === active.destination),
-      granted: active?.scope ?? null,
-      checkedAt: Date.now(),
-    } satisfies Connection
+  async function dashboardBoundary(req: PayloadRequest, principal: Principal) {
+    const grant = await status(req, principal, 'dashboard')
+    if (!grant || grant.destination !== principal.destination) return refuse()
+    return chats.boundary(principal)
   }
-
   async function answer(
     req: PayloadRequest,
     actor: Principal,
     { confirm, ...admission }: Admission & { confirm?: string },
-    turn?: { question: string; continuation?: string },
+    turn?: Extract<Control, { action: 'ask' | 'boundary' | 'reset' }>,
   ) {
     if (!broker) throw new ConversationError('access')
+    const boundary = admission.turn ? chats.boundary(actor) : undefined
     const live = await inspect(admission)
     const identity = digest(live)
-    const input = turn ?? { question: live.question ?? refuse(), continuation: live.continuation }
     const principal = {
       ...actor,
       destination: live.binding,
@@ -175,11 +191,13 @@ function service(owner: number, broker?: Broker, pin?: string) {
       if (!multipart) return refuse()
       return chats.confirm(req, principal, identity, confirm)
     }
+    if (turn?.action === 'boundary') return dashboardBoundary(req, principal)
     return chats.answer(
       req,
       principal,
       {
-        ...input,
+        ...boundary,
+        ...(turn ?? telegramInput(live)),
         deliveryIdentity: multipart ? identity : undefined,
         sourceLinks: multipart && live.sourceLinks,
       },
@@ -200,7 +218,8 @@ function service(owner: number, broker?: Broker, pin?: string) {
     const actor = dashboard(req, owner)
     if (input.action === 'source')
       return chats.source(req, input.key, sourcePrincipal(actor, inspect, pin))
-    if (input.action === 'ask') return answer(req, actor, { environment: 'dashboard' }, input)
+    if (input.action === 'ask' || input.action === 'reset' || input.action === 'boundary')
+      return answer(req, actor, { environment: 'dashboard' }, input)
     if (input.action !== 'status') {
       const host = input.environment
       chats.clear(host)
@@ -211,7 +230,10 @@ function service(owner: number, broker?: Broker, pin?: string) {
       await setTrust(req, actor, host, choice)
       chats.clear(host)
     }
-    return [await connection(req, actor, 'dashboard'), await connection(req, actor, 'telegram')]
+    return [
+      await connection(inspect, req, actor, 'dashboard'),
+      await connection(inspect, req, actor, 'telegram'),
+    ]
   }
 
   return { answer, manage }

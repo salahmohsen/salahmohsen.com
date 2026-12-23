@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { environment, question, type Environment } from '../../model/conversation'
+import { environment, mode, question, type Environment } from '../../model/conversation'
 import { decision, type Inference } from './dialogue'
 
 export const contact = z.strictObject({
@@ -12,6 +12,7 @@ export const contact = z.strictObject({
   binding: z.string().min(1),
   instance: z.uuid(),
   turn: z.uuid().optional(),
+  reset: mode.optional(),
   question: question.optional(),
   continuation: z.uuid().optional(),
   multipart: z.literal(true).optional(),
