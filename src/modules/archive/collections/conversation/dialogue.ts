@@ -1,14 +1,10 @@
-import { randomUUID } from 'node:crypto'
-import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { boundaries } from '../../model/partner-guide'
-import { visibleTurns, type CitedOriginal, type Environment } from '../../model/conversation'
-import type { Location } from './sources'
-import { trustedRead, type Principal } from '../access/trust'
+import type { trustedRead } from '../access/trust'
 import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
 import { citationGuide, Citations } from './citations'
-import { sourceDates, turnBudget, turnTime } from './time'
+import { sourceDates, turnTime } from './time'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
 const operations = [
@@ -43,7 +39,7 @@ Resolve relative phrases like tomorrow or بكرة in a passage only from a reli
   '\nRead only. No saving or outside actions. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.\n' +
   citationGuide
 
-type Message = { role: 'user' | 'assistant'; text: string }
+export type Message = { role: 'user' | 'assistant'; text: string }
 type Step = { call: string; name: string; input: unknown; result: unknown }
 export type Inference = ReturnType<typeof inference>
 export const decision = z.union([
@@ -115,178 +111,42 @@ function execute(
   }
 }
 
-const lifetime = 10 * 60 * 1000
-type Context = {
-  version: string
-  deliveryIdentity?: string
-  deliveryDeadline: number
+type Authorized = () => Promise<boolean>
+export type Infer = (
+  input: Inference,
+  signal: AbortSignal,
+  authorized: Authorized,
+) => Promise<Decision>
+
+export async function readReply({
+  messages,
+  question,
+  scope,
+  start,
+  multipart,
+  infer,
+  check,
+}: {
   messages: Message[]
-  locations: Location[][]
-  continuation: string
-  expires: number
-  timer: NodeJS.Timeout
-}
-type Turn = {
   question: string
-  continuation?: string
-  deliveryIdentity?: string
-  sourceLinks?: boolean
-}
-
-function resume(turn: Turn, prior: Context | undefined, version: string) {
-  if (!turn.continuation) return { messages: [], locations: [] }
-  if (
-    !prior ||
-    prior.continuation !== turn.continuation ||
-    prior.version !== version ||
-    prior.expires <= Date.now()
-  )
-    throw new ConversationError('restart')
-  return { messages: prior.messages.slice(-6), locations: prior.locations.slice(1 - visibleTurns) }
-}
-
-export class Conversations {
-  private readonly contexts = new Map<Environment, Context>()
-  private readonly pending = new Map<Environment, AbortController>()
-
-  clear(host: Environment) {
-    this.pending.get(host)?.abort()
-    this.pending.delete(host)
-    clearTimeout(this.contexts.get(host)?.timer)
-    this.contexts.delete(host)
+  scope: Reading['scope']
+  start: number
+  multipart: boolean
+  infer: (input: Inference, authorized: Authorized) => Promise<Decision>
+  check: () => Promise<Reading>
+}) {
+  const time = turnTime(start)
+  const steps: Step[] = []
+  const citations = new Citations(multipart)
+  while (steps.length < maxSteps) {
+    const input = inference(messages, steps, scope, time)
+    const { stillAuthorized } = await check()
+    const result = decision.parse(await infer(input, stillAuthorized))
+    const current = await check()
+    if ('answer' in result)
+      return citations.release(result.answer, current.rows, steps.length > 0, question)
+    if (input.final) break
+    steps.push({ ...result, result: execute(current, result, citations) })
   }
-
-  async source(
-    req: PayloadRequest,
-    key: string,
-    principal: (host: Environment) => Promise<Principal>,
-  ) {
-    for (const [host, context] of this.contexts) {
-      const location = context.locations.flat().find((item) => item.key === key)
-      if (!location || context.expires <= Date.now()) continue
-      const actor = await principal(host)
-      const current = await trustedRead(req, actor, context.expires)
-      req.signal?.throwIfAborted()
-      const row = current.rows.get(location.entryId)
-      const remaining = context.expires - Date.now()
-      if (
-        this.contexts.get(host) !== context ||
-        current.version !== context.version ||
-        remaining <= 0 ||
-        !row
-      )
-        break
-      return {
-        title: row.title,
-        body: row.body,
-        ranges: location.ranges,
-        remaining,
-      } satisfies CitedOriginal
-    }
-    throw new ConversationError('restart')
-  }
-
-  async confirm(req: PayloadRequest, actor: Principal, identity: string, continuation: string) {
-    const context = this.contexts.get(actor.environment)
-    if (context?.deliveryIdentity !== identity || context.continuation !== continuation)
-      throw new ConversationError('restart')
-    const current = await trustedRead(req, actor, context.deliveryDeadline)
-    req.signal?.throwIfAborted()
-    if (
-      this.contexts.get(actor.environment) !== context ||
-      current.version !== context.version ||
-      Date.now() >= context.deliveryDeadline
-    )
-      throw new ConversationError('restart')
-    return { approved: true }
-  }
-
-  private remember(
-    host: Environment,
-    context: Omit<Context, 'timer' | 'expires' | 'continuation'>,
-    released: ReturnType<Citations['release']>,
-    sourceLinks?: boolean,
-  ) {
-    const linked = host === 'dashboard' || sourceLinks
-    const answer = sourceLinks && released.grouped ? released.grouped : released.answer
-    const continuation = randomUUID()
-    context.messages.push({ role: 'assistant', text: answer })
-    context.locations.push(linked ? (released.locations ?? []) : [])
-    const timer = setTimeout(() => this.clear(host), lifetime)
-    timer.unref()
-    this.contexts.set(host, { ...context, continuation, expires: Date.now() + lifetime, timer })
-    return { answer, continuation, evidence: linked ? released.evidence : undefined }
-  }
-
-  async answer(
-    req: PayloadRequest,
-    actor: Principal,
-    turn: Turn,
-    infer: (
-      input: Inference,
-      signal: AbortSignal,
-      authorized: () => Promise<boolean>,
-    ) => Promise<Decision>,
-  ) {
-    const { deliveryIdentity } = turn
-    const host = actor.environment
-    const prior = this.contexts.get(host)
-    this.clear(host)
-    const controller = new AbortController()
-    this.pending.set(host, controller)
-    const start = Date.now()
-    const deadline = Math.min(start + 120000, turn.continuation && prior ? prior.expires : Infinity)
-    const timeout = AbortSignal.timeout(Math.max(0, deadline - start))
-    const signal = AbortSignal.any([
-      controller.signal,
-      timeout,
-      ...(req.signal ? [req.signal] : []),
-    ])
-    const { within, active } = turnBudget(signal, deadline)
-    const principal = { ...actor, verify: () => within(actor.verify) }
-    const read = () => within(() => trustedRead(req, principal, deadline))
-    try {
-      const { version, scope } = await read()
-      const time = turnTime(start)
-      const { messages, locations } = resume(turn, prior, version)
-      messages.push({ role: 'user', text: turn.question })
-      const steps: Step[] = []
-      const citations = new Citations(!!deliveryIdentity)
-      const check = async () => {
-        const current = await read()
-        if (current.version !== version) throw new ConversationError('restart')
-        return current
-      }
-      while (steps.length < maxSteps) {
-        const input = inference(messages, steps, scope, time)
-        const { stillAuthorized } = await check()
-        const result = decision.parse(await within(() => infer(input, signal, stillAuthorized)))
-        const current = await check()
-        if ('answer' in result) {
-          const released = citations.release(
-            result.answer,
-            current.rows,
-            steps.length > 0,
-            turn.question,
-          )
-          active()
-          return this.remember(
-            host,
-            { version, deliveryIdentity, deliveryDeadline: deadline, messages, locations },
-            released,
-            turn.sourceLinks,
-          )
-        }
-        if (input.final) break
-        steps.push({ ...result, result: execute(current, result, citations) })
-      }
-      throw new ConversationError('limit')
-    } catch (error) {
-      if (timeout.aborted) throw new ConversationError('timeout')
-      throw error
-    } finally {
-      signal.onabort = null
-      if (this.pending.get(host) === controller) this.pending.delete(host)
-    }
-  }
+  throw new ConversationError('limit')
 }
