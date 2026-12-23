@@ -277,8 +277,8 @@ function Thread() {
         <p role="alert">
           {phase === 'expired'
             ? t(
-                'The ten minutes for follow-ups have passed. Start a new conversation.',
-                'عدّت عشر دقايق من غير متابعة. ابدأ محادثة جديدة.',
+                'This conversation expired after ten minutes of inactivity. Start a new conversation.',
+                'عدّت عشر دقايق من غير ما تبعت حاجة. ابدأ محادثة جديدة.',
               )
             : t(
                 'No reply is available. Start a new conversation or check access in Integrations.',

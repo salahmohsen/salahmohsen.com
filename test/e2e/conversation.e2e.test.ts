@@ -316,6 +316,24 @@ test('requires login and withholds the original after a changed locator or withd
   await reader.close()
 })
 
+test('expires an unused panel before it can submit a stale first question', async ({ page }) => {
+  await page.clock.install()
+  const { field, panel, fresh, log } = await openPanel(page)
+  await field.focus()
+  await page.clock.fastForward('10:01')
+  await expect(panel.getByRole('alert')).toContainText('ten minutes')
+  await expect(field).toHaveCount(0)
+  await expect(fresh).toBeFocused()
+  expect(asks).toHaveLength(0)
+  await fresh.press('Enter')
+  await expect(field).toBeFocused()
+  infer = async () => ({ answer: 'Fresh answer' })
+  await field.fill('First question')
+  await field.press('Control+Enter')
+  await expect(log).toContainText('Fresh answer')
+  expect(asks).toHaveLength(1)
+})
+
 test('uses only the latest continuation, then clears an idle conversation', async ({ page }) => {
   await page.clock.install()
   const { field, log, panel, fresh } = await openPanel(page)
@@ -366,6 +384,7 @@ test('uses only the latest continuation, then clears an idle conversation', asyn
 })
 
 test('submits once and discards an outstanding answer on reset', async ({ page }) => {
+  await page.clock.install()
   const { field, panel, fresh, log } = await openPanel(page)
   let release!: () => void
   const held = new Promise<void>((resolve) => {
@@ -378,9 +397,11 @@ test('submits once and discards an outstanding answer on reset', async ({ page }
       return { answer: 'Earlier reply' }
     }
   })
+  await page.clock.fastForward('09:30')
   await field.fill('Earlier question')
   await field.press('Control+Enter')
   await started
+  await page.clock.fastForward('00:31')
   await field.press('Control+Enter')
   await expect(field).not.toBeEditable()
   await expect(panel.getByRole('status')).toContainText('Waiting')

@@ -31,16 +31,21 @@ type Thread = {
 }
 
 const fence = z.strictObject({ boundary: z.uuid() })
+const initial = fence.extend({ remaining: z.int().min(0).max(idleWindow) })
 const switched = fence.extend({ mode, continuation: z.uuid() })
 const expired = (expires?: number) => expires !== undefined && Date.now() >= expires
 
 async function boundary(signal: AbortSignal) {
-  return fence.parse(await post<unknown>(conversationPath, { action: 'boundary' }, signal)).boundary
+  const started = Date.now()
+  const { boundary, remaining } = initial.parse(
+    await post<unknown>(conversationPath, { action: 'boundary' }, signal),
+  )
+  return { boundary, expires: started + remaining }
 }
 
 async function start(signal: AbortSignal, selected?: Mode, previous?: string) {
-  const current = previous ?? (await boundary(signal))
-  if (!selected) return { phase: 'ready' as const, messages: [], boundary: current }
+  if (!selected) return { phase: 'ready' as const, messages: [], ...(await boundary(signal)) }
+  const current = previous ?? (await boundary(signal)).boundary
   const input = { action: 'reset', mode: selected, boundary: current }
   const result = switched.parse(await post<unknown>(conversationPath, input, signal))
   if (result.mode !== selected || result.boundary === current) throw new Error('Unconfirmed')
@@ -90,7 +95,7 @@ function useSessionChecks(thread: Thread, clear: (phase: End) => void) {
       access = check
       try {
         const latest = await boundary(check.signal)
-        if (!check.signal.aborted && latest !== current) clear('failed')
+        if (!check.signal.aborted && latest.boundary !== current) clear('failed')
       } catch {
         if (!check.signal.aborted) clear('failed')
       }
@@ -154,11 +159,12 @@ export function useConversation() {
     if (expired(expires)) return clear('expired')
     const controller = new AbortController()
     pending.current = controller
-    set({ ...thread, phase: 'waiting' })
+    const deadline = thread.continuation ? expires : undefined
+    set({ ...thread, phase: 'waiting', expires: deadline })
     try {
       const next = await followUp(thread, question, controller.signal)
       if (controller.signal.aborted) return
-      if (expired(expires)) return clear('expired')
+      if (expired(deadline)) return clear('expired')
       set(next)
       write('')
     } catch {

@@ -174,7 +174,8 @@ function service(owner: number, broker?: Broker, pin?: string) {
     turn?: Extract<Control, { action: 'ask' | 'boundary' | 'reset' }>,
   ) {
     if (!broker) throw new ConversationError('access')
-    const boundary = admission.turn ? chats.boundary(actor) : undefined
+    const boundary = admission.turn ? chats.boundary(actor).boundary : undefined
+    const guard = chats.guardDashboardAsk(turn)
     const live = await inspect(admission)
     const identity = digest(live)
     const principal = {
@@ -192,11 +193,12 @@ function service(owner: number, broker?: Broker, pin?: string) {
       return chats.confirm(req, principal, identity, confirm)
     }
     if (turn?.action === 'boundary') return dashboardBoundary(req, principal)
+    guard?.(principal)
     return chats.answer(
       req,
       principal,
       {
-        ...boundary,
+        boundary,
         ...(turn ?? telegramInput(live)),
         deliveryIdentity: multipart ? identity : undefined,
         sourceLinks: multipart && live.sourceLinks,

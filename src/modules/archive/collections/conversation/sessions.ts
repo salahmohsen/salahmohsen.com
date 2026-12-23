@@ -4,6 +4,7 @@ import {
   idleWindow,
   visibleTurns,
   type CitedOriginal,
+  type Control,
   type Environment,
   type Mode,
 } from '../../model/conversation'
@@ -98,7 +99,20 @@ export class Conversations {
   }
 
   boundary(actor: Principal) {
-    return { boundary: this.session(actor).session.boundary }
+    const { boundary, expires } = this.session(actor).session
+    return { boundary, remaining: Math.max(0, expires - Date.now()) }
+  }
+
+  guardDashboardAsk(turn?: Control) {
+    if (turn?.action !== 'ask' || turn.boundary) return
+    const before = new Map<string, string>()
+    for (const [id, session] of this.sessions) {
+      if (session.host === 'dashboard') before.set(id, session.boundary)
+    }
+    return (actor: Principal) => {
+      if (before.get(actor.session) !== this.sessions.get(actor.session)?.boundary)
+        throw new ConversationError('restart')
+    }
   }
 
   async source(

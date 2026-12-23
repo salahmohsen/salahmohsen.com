@@ -22,12 +22,14 @@ let dedicated = false
 let infer: Broker['infer'] = async () => ({ answer: 'Synthetic' })
 const pin = () => [owner, archive.agentId, '747474'].join(':')
 const switches = new Map<string, () => Promise<'new' | 'incognito'>>()
+let inspectDashboard: (() => Promise<void>) | undefined
 const broker: Broker = {
   async inspect(admission) {
     const reset = admission.turn && switches.get(admission.turn)
     if (!connected || (admission.turn && admission.turn !== turn && !reset))
       throw new Error('Disconnected')
     const { environment } = admission
+    if (environment === 'dashboard') await inspectDashboard?.()
     const binding =
       environment === 'dashboard' ? 'desk' : [owner, archive.agentId, telegram, '12345'].join(':')
     if (reset)
@@ -811,6 +813,23 @@ it('rejects ambiguous controls, stale switches and old continuations after recon
   expect(calls).toBe(0)
 })
 
+it('reports the unused login’s remaining time without extending it on reopen', async () => {
+  await change('grant')
+  const token = await boundary()
+  const now = Date.now()
+  try {
+    vi.setSystemTime(now + 9 * 60000)
+    const reopened = await (await post({ action: 'boundary' })).json()
+    expect(reopened.boundary).toBe(token)
+    expect(reopened.remaining).toBeGreaterThan(0)
+    expect(reopened.remaining).toBeLessThanOrEqual(60000)
+    vi.setSystemTime(now + 10 * 60000)
+    expect(await boundary()).not.toBe(token)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('cancels inference on a verified reset and ignores late releases and duplicate controls', async () => {
   await change('grant')
   const token = await boundary()
@@ -836,6 +855,39 @@ it('cancels inference on a verified reset and ignores late releases and duplicat
   infer = async (_, { messages }) => ({ answer: messages.map((m) => m.text).join(' ') })
   const answer = await (await ask(start.continuation)).json()
   expect(answer.answer).toBe('What changed?')
+})
+
+it('rejects a legacy dashboard ask still under inspection when Incognito starts', async () => {
+  await linkedEntry()
+  const token = await boundary()
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const started = new Promise<void>((resolve) => {
+    inspectDashboard = () => {
+      inspectDashboard = undefined
+      resolve()
+      return held
+    }
+  })
+  onTestFinished(() => {
+    inspectDashboard = undefined
+    release()
+  })
+  const stale = ask()
+  await started
+  const selected = await (
+    await post({ action: 'reset', mode: 'incognito', boundary: token })
+  ).json()
+  expect(selected.mode).toBe('incognito')
+  release()
+  expect((await stale).status).toBe(409)
+  const fresh = await ask(selected.continuation)
+  expect(fresh.status).toBe(200)
+  const answer = await fresh.json()
+  expect(answer.answer).toContain('Passages checked')
+  expect(answer.evidence).toBeUndefined()
 })
 
 it('rejects a Telegram inspection that finishes after a newer switch', async () => {
