@@ -6,6 +6,7 @@ import { ConversationError } from '../error'
 import { references } from './sources'
 
 const maxSources = 11
+export const dashboardLimits = { draft: 4000, answer: 4000 } as const
 
 export const citationGuide = `Use plain conversation without tools for ordinary turns, including follow-ups that need no archive claims. Never make archive claims or supply references in that mode. Reopen evidence this turn even for a follow-up about an earlier reading.
 After any tool, answer only with JSON. If insufficient, return {"insufficient":true}. Otherwise return {"claims":[{"text":"one point in your own words","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}]}.
@@ -83,7 +84,7 @@ export class Citations {
   private readonly limits
 
   constructor(private readonly multipart: boolean) {
-    this.limits = multipart ? { draft: 48000, answer: 32768 } : { draft: 4000, answer: 4000 }
+    this.limits = multipart ? { draft: 48000, answer: 32768 } : dashboardLimits
   }
 
   open(passage: Passage) {

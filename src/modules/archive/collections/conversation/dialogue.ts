@@ -49,9 +49,15 @@ export const decision = z.union([
 type Decision = z.infer<typeof decision>
 type Reading = Awaited<ReturnType<typeof trustedRead>>
 
+export const maxExchanges = 3
 const maxSteps = 12
 
-function inference(messages: Message[], steps: Step[], scope: Reading['scope'], time: string) {
+export function inference(
+  messages: Message[],
+  steps: Step[],
+  scope: Reading['scope'],
+  time: string,
+) {
   const reads = maxSteps - steps.length - 1
   const instruction = reads
     ? 'Remaining reads: ' + reads + '. Prioritize decisive passages and answer as soon as you can.'
