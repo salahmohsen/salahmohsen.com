@@ -544,6 +544,36 @@ it('distinguishes a later recollection from a dated event before choosing a rere
 })
 
 it.each([
+  [
+    'What could the garden look like in 5 years? Use the record.',
+    "First: I'd test 3 plots before expanding in 2031. I can't open the link. Please paste the text.",
+  ],
+  [
+    'تفتكر الحديقة هتبقى عاملة إزاي بعد 5 سنوات؟ عايز دليل من تجربة الزرع. ' +
+      'قارن بين اللي حصل في الشمس والضل وفكر في تفسير تاني قبل ما تستنتج. '.repeat(20),
+    'الخلاصة: بعد 5 سنوات ممكن الزرع يزيد. أولاً: نجرب ٣ أحواض على ٥ سنين. مش هقدر أفتح الرابط. ابعت النص هنا.',
+  ],
+])('releases a grounded forecast with a plain link limitation in case %#', async (prompt, text) => {
+  const question = prompt + ' https://x.com/example/status/123'
+  const entry = await archive.entry('Basil thrived in shade. الحبق كبر في الضل.')
+  await change('grant')
+  infer = async (_, { steps, messages, guide }) => {
+    expect(guide).toContain('You cannot open external URLs')
+    expect(guide).toContain('paste the relevant text')
+    expect(messages.at(-1)?.text).toBe(question)
+    if (!steps.length) return reread(entry.id)
+    const { handle } = steps[0]!.result as { handle: string }
+    return cite(text, { handle, anchor: 'Basil thrived' })
+  }
+  const response = await post({ action: 'ask', question })
+  expect(response.status).toBe(200)
+  const { answer, evidence } = await response.json()
+  expect(answer).toContain(text)
+  expect(answer).not.toContain('x.com')
+  expect(evidence.sources).toHaveLength(1)
+})
+
+it.each([
   ['Can we talk about 2018?', 'Yes, we can start with 2018 and pick 3 themes.'],
   ['نرجع لـ ٢٠٢٠؟', 'ماشي، نبدأ من يناير ٢٠٢٠ ولا بعده بـ ٣ شهور؟'],
   ['Can we plan the next 2 weeks?', "Let's start on 2026-01-15 and keep it to 20 minutes."],
@@ -685,38 +715,92 @@ it('does not let one handle stand for a different opened window of the same entr
   expect(await response.json()).toEqual({ error: 'Unavailable' })
 })
 
+function failureLog(channel: Environment) {
+  const warnings = vi.spyOn(console, 'warn')
+  onTestFinished(() => {
+    warnings.mockRestore()
+  })
+  return (reason: string) => {
+    const line = new RegExp(
+      '^\\[archive-conversation\\] unavailable reason=' +
+        reason +
+        ' channel=' +
+        channel +
+        ' durationMs=\\d+$',
+    )
+    expect(warnings.mock.calls).toEqual([[expect.stringMatching(line)]])
+    warnings.mockClear()
+  }
+}
+
+it('keeps Telegram failures content-free even when a provider error includes the question', async () => {
+  await change('grant', 'telegram')
+  const checkLog = failureLog('telegram')
+  for (const reason of ['provider_abort', 'provider_error']) {
+    infer = async (_, { messages }) => {
+      const error = new Error(messages[0]!.text + ' https://example.invalid/secret')
+      if (reason === 'provider_abort') error.name = 'AbortError'
+      throw error
+    }
+    const response = await chat({ turn })
+    expect(response.status).toBe(409)
+    expect(await response.text()).toBe('{"error":"Unavailable"}')
+    checkLog(reason)
+  }
+  await change('disconnect', 'telegram')
+})
+
 it('withholds unopened, altered and inline evidence before creating a continuation', async () => {
   const anchor = 'Café beside the pier.'
   const hidden = 'Outside the first window.'
   const entry = await archive.entry(anchor.padEnd(4000, 'x') + hidden)
   const reading = 'Maybe the place mattered.'
   await change('grant')
-  const invalid = [
-    () => cite(reading, { handle: randomUUID(), anchor }),
-    (handle: string) => cite(reading, { handle, anchor: hidden }),
-    (handle: string) => cite(reading, { handle, anchor: anchor.normalize('NFD') }),
-    (handle: string) => cite(reading, { handle, anchor: 'xxx' }),
-    (handle: string) => cite(reading, { handle, anchor }, { handle, anchor: hidden }),
-    (handle: string) => cite('[visit](https://example.invalid)', { handle, anchor }),
-    (handle: string) => ({
-      answer: JSON.stringify({
-        claims: [{ text: reading, sources: [{ handle, anchor, url: 'https://example.invalid' }] }],
+  const invalid: [string, (handle: string) => { answer: string }][] = [
+    ['handle_unknown', () => cite(reading, { handle: randomUUID(), anchor })],
+    ['anchor_missing', (handle) => cite(reading, { handle, anchor: hidden })],
+    ['anchor_missing', (handle) => cite(reading, { handle, anchor: anchor.normalize('NFD') })],
+    ['anchor_nonunique', (handle) => cite(reading, { handle, anchor: 'xxx' })],
+    ['anchor_missing', (handle) => cite(reading, { handle, anchor }, { handle, anchor: hidden })],
+    ['claim_markup', (handle) => cite('[visit](https://example.invalid)', { handle, anchor })],
+    [
+      'draft_schema',
+      (handle) => ({
+        answer: JSON.stringify({
+          claims: [
+            { text: reading, sources: [{ handle, anchor, url: 'https://example.invalid' }] },
+          ],
+        }),
       }),
-    }),
-    (handle: string) => cite('Entry 92 backs that up.', { handle, anchor }),
-    (handle: string) => cite('يوم ١٢ مايو كتبت «واضح».', { handle, anchor }),
-    (handle: string) => cite('You wrote “no”.', { handle, anchor }),
-    (handle: string) => cite('It happened on 2020-01-31.', { handle, anchor }),
-    (handle: string) => cite('It was clear.\u202e', { handle, anchor }),
-    (handle: string) => cite('A thought. ' + anchor.normalize('NFD'), { handle, anchor }),
-    (handle: string) => cite(anchor, { handle, anchor }),
-    (handle: string) => ({
-      answer: JSON.stringify({
-        claims: [{ text: reading, sources: [{ handle, anchor, entryId: entry.id }] }],
+    ],
+    ['claim_reserved_locator', (handle) => cite('Entry 92 backs that up.', { handle, anchor })],
+    ['claim_markup', (handle) => cite('يوم ١٢ مايو كتبت «واضح».', { handle, anchor })],
+    ['claim_markup', (handle) => cite('You wrote “no”.', { handle, anchor })],
+    ['claim_reserved_locator', (handle) => cite('It happened on 2020-01-31.', { handle, anchor })],
+    ['claim_markup', (handle) => cite('It was clear.\u202e', { handle, anchor })],
+    [
+      'claim_excerpt',
+      (handle) => cite('A thought. ' + anchor.normalize('NFD'), { handle, anchor }),
+    ],
+    ['claim_excerpt', (handle) => cite(anchor, { handle, anchor })],
+    [
+      'draft_schema',
+      (handle) => ({
+        answer: JSON.stringify({
+          claims: [{ text: reading, sources: [{ handle, anchor, entryId: entry.id }] }],
+        }),
       }),
-    }),
+    ],
+    ['json_parse', () => ({ answer: 'Synthetic broken draft' })],
+    ['source_limit', (handle) => cite(reading, ...Array(12).fill({ handle, anchor }))],
+    ['claim_url', (handle) => cite('Read https://example.invalid/private', { handle, anchor })],
+    ['claim_url', (handle) => cite('Read http://example.invalid', { handle, anchor })],
+    ['claim_reserved_locator', (handle) => cite('See E12.', { handle, anchor })],
+    ['claim_reserved_locator', (handle) => cite('claim:5', { handle, anchor })],
+    ['claim_markup', (handle) => cite('See [1].', { handle, anchor })],
   ]
-  for (const draft of invalid) {
+  const checkLog = failureLog('dashboard')
+  for (const [reason, draft] of invalid) {
     let attempted = false
     infer = async (_, { steps }) => {
       if (!steps.length) return reread(entry.id)
@@ -729,6 +813,7 @@ it('withholds unopened, altered and inline evidence before creating a continuati
     }
     const response = await ask()
     expect(attempted).toBe(true)
+    checkLog(reason)
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error: 'Unavailable' })
   }

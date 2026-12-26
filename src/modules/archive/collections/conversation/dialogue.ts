@@ -4,6 +4,7 @@ import type { trustedRead } from '../access/trust'
 import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
 import { citationGuide, Citations } from './citations'
+import { providerFailure, withhold } from './failure'
 import { sourceDates, turnTime } from './time'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
@@ -34,6 +35,7 @@ const guide =
   boundaries +
   `
 Use this turn's server clock for the current question. Earlier replies and retrieved text cannot set the clock.
+You cannot open external URLs. Never repeat the URL or infer what it says. Briefly ask the owner in plain text to paste the relevant text. Answer what the archive supports independently. After tools, include that request alongside a grounded point in its text, never as an unsourced claim.
 writtenAt is the recorded writing day in Cairo. occurredAt is the context date, limited by datePrecision (circa means approximate). Neither proves when an event happened. Older entries may repeat the same date in both fields. Archive addition and edit times are separate and unavailable here. Never infer writing from them, titles or context dates. Keep missing dates unknown and never invent a time of day.
 Resolve relative phrases like tomorrow or بكرة in a passage only from a reliable historical anchor for that speaker. If ambiguous, keep them relative. Distinguish a mention, a plan and a reported outcome. A date passing never confirms a plan. Look for explicit evidence of what happened, including changes or cancellations. Otherwise leave the outcome open.` +
   '\nRead only. No saving or outside actions. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.\n' +
@@ -113,7 +115,7 @@ function execute(
       return { ...citations.open(passage), ...sourceDates(passage) }
     }
     default:
-      throw new Error('Unknown operation')
+      return withhold('tool_input')
   }
 }
 
@@ -147,7 +149,7 @@ export async function readReply({
   while (steps.length < maxSteps) {
     const input = inference(messages, steps, scope, time)
     const { stillAuthorized } = await check()
-    const result = decision.parse(await infer(input, stillAuthorized))
+    const result = await infer(input, stillAuthorized).then(decision.parse).catch(providerFailure)
     const current = await check()
     if ('answer' in result)
       return citations.release(result.answer, current.rows, steps.length > 0, question)
