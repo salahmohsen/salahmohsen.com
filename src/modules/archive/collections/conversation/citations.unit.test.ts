@@ -37,6 +37,9 @@ function reading() {
 }
 
 it.each([
+  'Try 3 pots.',
+  'The notes suggest trying 3 pots.',
+  'المراجع بتقترح نجرب ٣ أحواض.',
   "I'd suggest this: try 3 pots.",
   'First: I’d count again in 2028.',
   'الأخطاء المتكررة: فيه 3 نقاط.',
@@ -58,6 +61,13 @@ it.each([
   'url: fake',
   'offset: 5',
   'reference 9',
+  'See bibliography 12.',
+  'See bibliographies no. 12.',
+  'راجع هامش ١٢.',
+  'راجع الهوامش رقم ١٢.',
+  'حاشيتنا رقم ٥.',
+  'راجع حواشيهم ٧.',
+  'الببليوغرافيا ٣.',
   'مصدر ١٢',
   'المرجع رقم ٥',
   'المصـادِر: سبعة',

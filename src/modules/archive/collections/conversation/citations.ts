@@ -60,7 +60,7 @@ const sectionHeading =
 const englishReference =
   /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?|id)\b/iu
 const arabicReference =
-  /تدوين|بي?بليو[جغ]رافيا|(?:يومي(?:[هة]|ات)?|مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هة]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
+  /تدوين|بي?بليو[جغ]رافيا|(?:يومي(?:[هة]|ات)?|مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هةت]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
 const noteLabel = /\bnote\b/iu
 const inlineNote = /^note\b|\bnote(?:$| (?:no|number)\b)/iu
 
@@ -80,9 +80,21 @@ const scheme = /\b(?:https?|ftp|file|mailto|tel|sms|tg|data|javascript)\s*:/iu
 const domain = /[\p{L}\p{N}]\.(?:\p{L}{2}|\p{N})/u
 const identifier = /[\p{L}–—-]\p{N}|\p{N}[\p{L}–—-]/u
 const field =
-  /(?:\b(?:entries|diaries|notes|sources?|citations?|passages?|references?|originals?|footnotes?|claims?|handles?|ids?|urls?|offsets?|pages?|lines?|anchors?|keys?|locators?|links?|e)\b|مصادر|مراجع|مرجع|صفحة|سطر|معرف|مداخل|مقاطع|رابط)\s*(?:(?:no\.?|number|id|رقم)\s*)?(?::|(?:[-–—]\s*)?\p{N})/iu
+  /\b(?:claims?|handles?|ids?|urls?|offsets?|pages?|lines?|anchors?|keys?|locators?|links?|e)\b|صفحة|سطر|معرف|رابط/iu
 const contraction = /\bI['’]d(?= [A-Za-z])/gu
 const internalApostrophe = /(?<=\p{L})['’](?=\p{L})/gu
+
+function reservedLocator(plain: string) {
+  const tokens = plain.match(/\p{L}+|\p{N}+|:/gu) ?? []
+  return tokens.some((label, index) => {
+    const next = tokens[index + 1] ?? ''
+    const value = /^(?:no|number|id|رقم)$/iu.test(next) ? tokens[index + 2] : next
+    return (
+      /^[:\p{N}]/u.test(value ?? '') &&
+      (referenceLabel(label) || noteLabel.test(label) || field.test(label))
+    )
+  })
+}
 
 function checkColons(text: string, plain: string) {
   if (!plain.includes(':')) return
@@ -99,7 +111,7 @@ function checkColons(text: string, plain: string) {
 
 function checkReading(text: string, plain: string) {
   if (scheme.test(plain) || domain.test(plain)) return withhold('claim_url')
-  if (identifier.test(plain) || field.test(plain)) return withhold('claim_reserved_locator')
+  if (identifier.test(plain) || reservedLocator(plain)) return withhold('claim_reserved_locator')
   if (
     !/^[\p{L}\p{Zs}0-9٠-٩:.,!?،؛؟…–—-]+$/u.test(plain) ||
     !/\p{L}/u.test(plain) ||
