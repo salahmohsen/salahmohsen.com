@@ -288,13 +288,31 @@ test('requires login and withholds the original after a changed locator or withd
   const link = log.getByRole('link')
   const path = await link.getAttribute('href')
   const guest = await browser.newPage()
-  await guest.goto(origin + path)
-  await expect(guest).toHaveURL(/\/admin\/login/u)
+  const login = await guest.goto(origin + path)
+  expect(login?.status()).toBe(200)
+  await expect(guest).toHaveURL(
+    (target) => target.origin === origin && target.pathname === '/admin/login',
+  )
+  for (const input of [guest.locator('#field-email'), guest.locator('#field-password')]) {
+    await expect(input).toBeVisible()
+    await expect(input).toBeEditable()
+  }
+  const submit = guest.locator('button[type="submit"]')
+  await expect(submit).toBeVisible()
+  await expect(submit).toBeEnabled()
   await expect(guest.locator('body')).not.toContainText(anchor)
   await guest.close()
-  const popup = page.waitForEvent('popup')
-  await link.click()
-  const reader = await popup
+  const [reader, source] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.context().waitForEvent('response', (response) => {
+      if (response.url() !== url) return false
+      const body = control.parse(response.request().postDataJSON())
+      return body.action === 'source' && !!path?.endsWith('#source=' + body.key)
+    }),
+    link.click(),
+  ])
+  expect(source.frame().page()).toBe(reader)
+  expect(source.status()).toBe(200)
   await expect(reader.locator('mark')).toHaveText(anchor)
   await reader.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(reader.locator('.desk-body')).toHaveText(originalText)
