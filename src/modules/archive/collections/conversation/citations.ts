@@ -48,10 +48,11 @@ function parseDraft(text: string) {
   const result = draft.safeParse(value)
   if (result.success) return result.data
   for (const issue of result.error.issues) {
-    if (issue.code === 'too_big' && issue.origin === 'array')
-      return withhold(issue.path.at(-1) === 'claims' ? 'claim_limit' : 'claim_source_limit')
-    if (issue.path.at(-1) === 'anchor') return withhold('anchor_missing')
-    if (issue.path.at(-1) === 'handle') return withhold('handle_unknown')
+    const field = issue.path.at(-1)
+    if (field === 'anchor') return withhold('anchor_missing')
+    if (field === 'handle') return withhold('handle_unknown')
+    if (issue.code === 'too_big')
+      return withhold(field === 'claims' ? 'claim_limit' : 'claim_source_limit')
   }
   return withhold('draft_schema')
 }
