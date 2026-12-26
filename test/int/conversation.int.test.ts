@@ -1441,17 +1441,71 @@ it('survives idle expiry during a long follow-up and starts a fresh idle window'
   }
 })
 
+async function completedPoll() {
+  const { turnId } = await (await request({ action: 'ask', question: 'Synthetic' })).json()
+  await expect
+    .poll(async () => (await (await request({ action: 'boundary' })).json()).remaining)
+    .toBeLessThanOrEqual(60000)
+  return () => request({ action: 'poll', turnId })
+}
+
+it('rechecks a reply after the polling transaction times out on a locked source', async () => {
+  await change('grant')
+  const { id } = await archive.entry('Synthetic lock')
+  infer = async () => ({ answer: 'Checked again' })
+  const poll = await completedPoll()
+  await archive.payload.db.drizzle.transaction(async (gate) => {
+    await gate.execute(sql`SELECT id FROM entries WHERE id=${id} FOR UPDATE`)
+    const reading = poll()
+    await expect.poll(async () => (await gate.execute(waiting)).rows.length).toBeGreaterThan(0)
+    expect(await (await reading).json()).toEqual({ status: 'running' })
+    await expect.poll(async () => (await gate.execute(waiting)).rows.length).toBe(0)
+  })
+  expect(await (await poll()).json()).toMatchObject({
+    status: 'completed',
+    answer: 'Checked again',
+  })
+})
+
+it.each(['inspection', 'verification'])(
+  'keeps a completed reply private and single-use across a slow poll %s',
+  async (stage) => {
+    await change('grant')
+    let calls = 0
+    infer = async () => {
+      calls++
+      return { answer: 'Held reply' }
+    }
+    const poll = await completedPoll()
+    const held = deferred<void>()
+    const block = () => held.promise
+    inspectDashboard =
+      stage === 'inspection'
+        ? block
+        : async () => {
+            inspectDashboard = block
+          }
+    try {
+      const pending = await poll()
+      expect(pending.status).toBe(200)
+      expect(await pending.json()).toEqual({ status: 'running' })
+    } finally {
+      inspectDashboard = undefined
+      held.resolve()
+    }
+    expect(await (await poll()).json()).toMatchObject({ status: 'completed', answer: 'Held reply' })
+    expect((await poll()).status).toBe(409)
+    expect(calls).toBe(1)
+  },
+)
+
 it.each(['expired', 'edited', 'released'])(
   'withholds an %s result on a later poll',
   async (outcome) => {
     await change('grant')
     const entry = await archive.entry('Synthetic lantern')
     infer = async () => ({ answer: 'Verified reply' })
-    const { turnId } = await (await request({ action: 'ask', question: 'Synthetic' })).json()
-    const poll = () => request({ action: 'poll', turnId })
-    await expect
-      .poll(async () => (await (await request({ action: 'boundary' })).json()).remaining)
-      .toBeLessThanOrEqual(60000)
+    const poll = await completedPoll()
     try {
       if (outcome === 'expired') vi.setSystemTime(Date.now() + 61000)
       if (outcome === 'edited') await archive.rewrite(entry.id, 'Revised lantern')

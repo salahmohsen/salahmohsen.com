@@ -225,20 +225,19 @@ function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, 
     admission: Admission & { confirm?: string },
     turn?: Parameters<typeof answer>[3] | Operation,
   ) => {
+    const key = () => cancellationKey(actor, admission)
     if (turn?.action === 'cancel')
-      return reply(
-        chats.cancel(cancellationKey(actor, admission), 'turnId' in turn ? turn.turnId : undefined),
-      )
+      return reply(chats.cancel(key(), 'turnId' in turn ? turn.turnId : undefined))
     const timeout = AbortSignal.timeout(1800)
+    const signal = req.signal ? AbortSignal.any([timeout, req.signal]) : timeout
     const result = await Promise.race([
-      answer(
-        req,
-        actor,
-        { ...admission, signal: req.signal ? AbortSignal.any([timeout, req.signal]) : timeout },
-        turn,
-      ),
-      new Promise<never>((_, reject) => {
-        timeout.onabort = () => reject(new ConversationError('timeout'))
+      answer(req, actor, { ...admission, signal }, turn),
+      new Promise<{ status: 'running' }>((resolve, reject) => {
+        timeout.onabort = () => {
+          if (turn?.action === 'poll' && chats.canPoll(key(), turn.turnId))
+            resolve({ status: 'running' })
+          else reject(new ConversationError('timeout'))
+        }
       }),
     ])
     timeout.onabort = null

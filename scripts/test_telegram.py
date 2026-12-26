@@ -726,6 +726,31 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             await again.route(chunk)
         self.assertIsNone(again.task)
 
+    async def test_poll_failure_cancels_the_admitted_turn_and_keeps_the_original_notice(self):
+        calls = []
+        turn_id = str(uuid4())
+
+        async def site(path, body):
+            calls.append(body)
+            if "action" not in body:
+                return dict(turnId=turn_id, pollAfterMs=2000)
+            if body["action"] == "cancel":
+                raise ValueError()
+            if failure == "timeout":
+                raise TimeoutError()
+            return dict(error=failure)
+
+        _, dialogue, private = await self.start(separate(self.cfg), site=site)
+        dialogue.poll_wait = advance
+        for mid, failure in enumerate(("access", "timeout"), start=1):
+            with self.subTest(failure=failure):
+                calls.clear()
+                await private.route(update(mid, "Synthetic question"))
+                await private.task
+                target = dict(turn=calls[0]["turn"], turnId=turn_id)
+                self.assertEqual(calls[1:], [dict(target, action="poll"), dict(target, action="cancel")])
+                self.assertEqual(self.new.sent[-1]["text"], private_notice(failure))
+
     async def test_independent_poll_interruption_and_replay(self):
         calls, started = [], asyncio.Event()
 

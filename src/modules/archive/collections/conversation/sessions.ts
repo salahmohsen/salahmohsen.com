@@ -10,7 +10,7 @@ import {
 import type { Location } from './sources'
 import { trustedRead, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
-import { observed } from './failure'
+import { observed, pollInterrupted } from './failure'
 import { thinking, turnBudget } from './time'
 import { resume, formatReply, telegramFailure, type Context, type Turn } from './turn'
 import { readReply, type Message, type Infer } from './dialogue'
@@ -155,15 +155,25 @@ export class Conversations {
     return { key, session, prior, pending }
   }
 
-  cancel(admission: string, turnId?: string) {
+  private admitted(admission: string, turnId?: string) {
     for (const session of this.sessions.values()) {
       const pending = session.pending
       if (pending?.admission !== admission || (turnId && pending.id !== turnId)) continue
-      pending.controller.abort()
-      session.pending = undefined
-      return { status: 'cancelled' }
+      return { session, pending }
     }
-    throw new ConversationError('restart')
+  }
+
+  canPoll(admission: string, turnId: string) {
+    const match = this.admitted(admission, turnId)
+    return !!match && match.session.expires > Date.now()
+  }
+
+  cancel(admission: string, turnId?: string) {
+    const match = this.admitted(admission, turnId)
+    if (!match) throw new ConversationError('restart')
+    match.pending.controller.abort()
+    match.session.pending = undefined
+    return { status: 'cancelled' }
   }
 
   private release(key: string, session: Session, pending: Pending) {
@@ -174,8 +184,12 @@ export class Conversations {
     )
       throw new ConversationError('restart')
     this.renew(key, session)
+    session.pending = undefined
   }
 
+  private discard(session: Session, pending: Pending) {
+    if (session.pending === pending) session.pending = undefined
+  }
   async control(
     req: PayloadRequest,
     actor: Principal,
@@ -184,7 +198,7 @@ export class Conversations {
   ) {
     const { key, session } = this.session(actor)
     const pending = session.pending
-    if (!pending || pending.id !== input.turnId || identity !== pending.identity)
+    if (pending?.id !== input.turnId || identity !== pending.identity)
       throw new Error('Unavailable')
     if (pending.failure) {
       session.pending = undefined
@@ -194,8 +208,8 @@ export class Conversations {
     const { context, reply } = pending.result
     try {
       const current = await trustedRead(req, actor, session.expires)
-      input.signal.throwIfAborted()
       if (current.version !== context.version) throw new ConversationError('restart')
+      input.signal.throwIfAborted()
       this.release(key, session, pending)
       context.expires = session.expires
       context.deliveryDeadline = Date.now() + 120000
@@ -206,8 +220,10 @@ export class Conversations {
         evidence: reply.evidence,
         continuation: context.continuation,
       }
-    } finally {
-      if (session.pending === pending) session.pending = undefined
+    } catch (error) {
+      if (pollInterrupted(input.signal, error)) return { status: 'running' }
+      this.discard(session, pending)
+      throw error
     }
   }
 
@@ -277,7 +293,7 @@ export class Conversations {
       return { turnId: pending.id, pollAfterMs: 2000 }
     } catch (error) {
       signal.onabort = null
-      if (session.pending === pending) session.pending = undefined
+      this.discard(session, pending)
       throw error
     }
   }

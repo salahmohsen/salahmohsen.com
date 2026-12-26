@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -202,13 +203,16 @@ class Dialogue:
             while True:
                 await self.poll_wait(delay / 1000)
                 result = await self.site(TELEGRAM, dict(target, action="poll"))
-                if "error" in result or result.get("status") == "completed":
+                if "error" in result:
+                    raise PrivateFailure(result["error"])
+                if result.get("status") == "completed":
                     return result
                 require(result == {"status": "running"})
         except BaseException:
             if not fields and turn.text not in SWITCHES:
-                async with asyncio.timeout(2):
-                    await self.site(TELEGRAM, dict(target, action="cancel"))
+                with suppress(Exception):
+                    async with asyncio.timeout(2):
+                        await self.site(TELEGRAM, dict(target, action="cancel"))
             raise
 
     async def exchange(self, turn, **fields):
