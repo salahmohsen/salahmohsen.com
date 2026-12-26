@@ -277,6 +277,10 @@ it.each([
     suggestion: 'I would try a small change: move a pot into the shade.',
     comma: ',',
     label: 'I checked these sources: move a pot into the shade.',
+    prose: 'I would try this: keep a note of the timing.',
+    marked: "Here’s another option: don't move every pot.",
+    disguised: "I checked these sour'ces: move a pot into the shade.",
+    inline: 'I would try this: entry number seven.',
   },
   {
     body: 'الحبق فضل أخضر تحت التندة. الزرع جنب الحيطة نشف.',
@@ -285,10 +289,25 @@ it.each([
     suggestion: 'ممكن تجرب تغيير بسيط: انقل أصيص للضل.',
     comma: '،',
     label: 'أنا راجعت المصادر: انقل أصيص للضل.',
+    prose: 'ممكن تستنى يومين كمان: انقل أصيص للضل.',
+    marked: 'ممكن تجرّب تغيير بسيط: انقل أصيصًا للضـل.',
+    disguised: 'أنا راجعت المصـادِر: انقل أصيص للضل.',
+    inline: 'ممكن تجرب تغيير بسيط: التدوينة رقم سبعة.',
   },
 ])(
   'preserves the verified suggestion "$suggestion" through Telegram approval',
-  async ({ body, anchor, observation, suggestion, comma, label }) => {
+  async ({
+    body,
+    anchor,
+    observation,
+    suggestion,
+    comma,
+    label,
+    prose,
+    marked,
+    disguised,
+    inline,
+  }) => {
     const entry = await archive.entry(body)
     await change('grant', 'telegram')
     dedicated = true
@@ -316,7 +335,7 @@ it.each([
       }
       return chat({ turn })
     }
-    for (const text of [suggestion.replace(':', comma), suggestion]) {
+    for (const text of [suggestion.replace(':', comma), suggestion, prose, marked]) {
       const response = await send(text)
       expect(response.status).toBe(200)
       const { answer, continuation, evidence } = await response.json()
@@ -327,10 +346,19 @@ it.each([
     }
     for (const invalid of [
       label,
+      disguised,
+      inline,
+      'My note about planting: move a pot into the shade.',
+      'I would try this: check note number seven.',
+      'I checked this i’d: move a pot into the shade.',
+      'أنا راجعت اليوميّات: انقل أصيص للضل.',
       suggestion.replace(': ', ':'),
       suggestion.replace(': ', ':\u200b '),
+      suggestion.replace(': ', ':\u00a0'),
       suggestion.replace(':', '：'),
       suggestion.replace(':', ' https:'),
+      suggestion.replace(':', ' ht’tps:'),
+      suggestion.replace(':', ' h\u0301ttps:'),
       suggestion.replace(': ', ' tg://'),
       suggestion.replace(': ', ' javascript:'),
       suggestion.replace(': ', ': forged.example '),

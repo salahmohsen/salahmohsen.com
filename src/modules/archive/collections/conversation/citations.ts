@@ -43,31 +43,44 @@ const citationMarkup =
 
 const sectionHeading =
   /(^|\n\n)#{2,3} ([A-Za-z]+(?: [A-Za-z]+)*|[ء-غف-ي]+(?: [ء-غف-ي]+)*)(?=\n\n\p{L})/gu
-const englishReferenceHeading =
-  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes?|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?|id)\b/iu
-const arabicReferenceHeading =
-  /تدوين|يومي|بي?بليو[جغ]رافيا|(?:مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هة]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
+const englishReference =
+  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?|id)\b/iu
+const arabicReference =
+  /تدوين|بي?بليو[جغ]رافيا|(?:يومي(?:[هة]|ات)?|مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هة]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
+const noteLabel = /\bnote\b/iu
+const inlineNote = /^note\b|\bnote(?:$| (?:no|number)\b)/iu
 
 function referenceLabel(text: string) {
-  return englishReferenceHeading.test(text) || arabicReferenceHeading.test(text)
+  return englishReference.test(text) || arabicReference.test(text)
 }
 
 function telegramProse(text: string) {
   return text.replace(sectionHeading, (heading, gap: string, title: string) =>
-    referenceLabel(title) ? heading : gap + title,
+    referenceLabel(title) || noteLabel.test(title) || title.includes('يومي')
+      ? heading
+      : gap + title,
   )
 }
 
 const clause = /^(?:(?:[A-Za-z]+ ){2,}[A-Za-z]+|(?:[ء-غف-ي]+ ){2,}[ء-غف-ي]+)$/u
 const scheme = /\b(?:https?|ftp|file|mailto|tel|sms|tg|data|javascript)$/iu
+const internalApostrophe = /(?<=\p{L})['’](?=\p{L})/gu
+
+function clauseWords(part: string) {
+  return part.replace(/(?<=[ء-غف-ي])[\u064b-\u0652\u0670ـ]+/gu, '').replace(internalApostrophe, '')
+}
 
 function readingCharacters(text: string, plain: string) {
   if (!plain.includes(':')) return /^[\p{L}\p{Zs}.,!?،؛؟…–—-]+$/u.test(plain)
-  const parts = text.replace(/\.$/u, '').split(': ')
+  const [lead, detail, extra] = text.replace(/\.$/u, '').split(': ').map(clauseWords)
   return (
-    parts.length === 2 &&
-    !scheme.test(parts[0]!) &&
-    parts.every((part) => clause.test(part) && !referenceLabel(part))
+    !!lead &&
+    !!detail &&
+    extra === undefined &&
+    !scheme.test(lead) &&
+    !noteLabel.test(lead) &&
+    !inlineNote.test(detail) &&
+    [lead, detail].every((part) => clause.test(part) && !referenceLabel(part))
   )
 }
 
@@ -75,7 +88,7 @@ function prose(text: string, reading: boolean) {
   const plain = text
     .normalize('NFKC')
     .replace(/[\p{Cf}\p{M}ـ]/gu, '')
-    .replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
+    .replace(internalApostrophe, '')
   if (locator.test(plain) || citationMarkup.test(plain)) return unavailable()
   if (
     reading &&
