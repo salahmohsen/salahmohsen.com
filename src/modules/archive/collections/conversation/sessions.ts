@@ -12,7 +12,7 @@ import type { Location } from './sources'
 import { trustedRead, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
 import { turnBudget } from './time'
-import { readReply, type Message, type Infer } from './dialogue'
+import { maxExchanges, readReply, type Message, type Infer } from './dialogue'
 
 type Context = {
   mode: Mode
@@ -45,7 +45,7 @@ function resume(turn: Turn, prior: Context | undefined, version: string) {
     throw new ConversationError('restart')
   return {
     mode: prior.mode,
-    messages: prior.messages.slice(-6),
+    messages: prior.messages.slice(-2 * maxExchanges),
     locations: prior.locations.slice(1 - visibleTurns),
   }
 }
