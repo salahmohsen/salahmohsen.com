@@ -7,6 +7,7 @@ import { Feedback, useCopy, useOperation } from './desk'
 import { post, provider } from './requests'
 import { Trakt } from './trakt'
 import { Conversation } from './conversation'
+import { WebAccess } from './web-access'
 
 type Place = 'conversation' | 'integrations'
 type Controls = { view: Place; go: (to: Place) => void; refresh: () => void }
@@ -193,11 +194,14 @@ export function Connections({ view, go, refresh }: Controls) {
             )}
           </p>
           {!failed && (
-            <fieldset disabled={loading} className="archive-columns">
-              {items?.map((item) => (
-                <Access key={item.environment + item.granted} item={item} submit={submit} />
-              ))}
-            </fieldset>
+            <>
+              <fieldset disabled={loading} className="archive-columns">
+                {items?.map((item) => (
+                  <Access key={item.environment + item.granted} item={item} submit={submit} />
+                ))}
+              </fieldset>
+              <WebAccess items={items} submit={submit} pending={loading} />
+            </>
           )}
           <small>
             {t(

@@ -5,6 +5,7 @@ import { rereadOriginal } from '../access/read'
 import { ConversationError } from '../error'
 import { withhold } from './failure'
 import { references } from './sources'
+import type { WebActions } from './web'
 
 const maxSources = 11
 export const dashboardLimits = { draft: 4000, answer: 4000 } as const
@@ -26,7 +27,12 @@ const claim = z.strictObject({
   sources: z.array(source).min(1).max(maxSources),
 })
 const insufficient = z.strictObject({ insufficient: z.literal(true) })
-const draft = z.strictObject({ claims: z.array(claim).min(1).max(maxSources) })
+const draft = z
+  .strictObject({
+    claims: z.array(claim).min(1).max(maxSources).optional(),
+    external: z.string().trim().min(1).optional(),
+  })
+  .refine((item) => item.claims ?? item.external)
 
 type Passage = ReturnType<typeof rereadOriginal>
 type Rows = Parameters<typeof rereadOriginal>[0]
@@ -142,7 +148,10 @@ export class Citations {
 
   private readonly limits
 
-  constructor(private readonly multipart: boolean) {
+  constructor(
+    private readonly multipart: boolean,
+    private readonly web?: WebActions,
+  ) {
     this.limits = multipart ? { draft: 48000, answer: 32768 } : dashboardLimits
   }
 
@@ -175,13 +184,28 @@ export class Citations {
     const result = parseDraft(bounded(text, this.limits.draft))
     const locale = /\p{Script=Arabic}/u.test(question) ? 'ar' : 'en'
     const arabic = locale === 'ar'
+    const prefix = this.web?.notice(arabic)
     if (!result)
       return {
-        answer: arabic
-          ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
-          : 'I couldn’t find enough evidence to answer. Could we narrow the question?',
+        answer:
+          prefix ??
+          (arabic
+            ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
+            : 'I couldn’t find enough evidence to answer. Could we narrow the question?'),
       }
-    return this.format(this.verify(result.claims, rows), locale)
+    const context = [prefix, this.external(result.external, arabic)].filter(Boolean).join('\n\n')
+    if (!result.claims) return { answer: bounded(context, this.limits.answer) }
+    return this.format(this.verify(result.claims, rows), locale, context)
+  }
+
+  private external(text: string | undefined, arabic: boolean) {
+    if (!text) return ''
+    if (!this.web?.available) return withhold('draft_schema')
+    for (const { passage } of this.opened.values()) {
+      if (containsVerbatimExcerpt(text, passage) || containsVerbatimExcerpt(passage, text))
+        return withhold('claim_excerpt')
+    }
+    return (arabic ? 'من الويب' : 'External web context') + '\n' + prose(text, true)
   }
 
   private verify(claims: z.infer<typeof claim>[], rows: Rows) {
@@ -203,10 +227,12 @@ export class Citations {
     }))
   }
 
-  private format(claims: Parameters<typeof references>[0], locale: 'ar' | 'en') {
+  private format(claims: Parameters<typeof references>[0], locale: 'ar' | 'en', context: string) {
     const arabic = locale === 'ar'
     const { reading, lines, sources, locations } = references(claims, arabic)
-    const intro = [reading, arabic ? 'المقاطع اللي راجعتها' : 'Passages checked'].join('\n\n')
+    const intro = [context, reading, arabic ? 'المقاطع اللي راجعتها' : 'Passages checked']
+      .filter(Boolean)
+      .join('\n\n')
     const answer = bounded([intro, ...lines].join('\n'), this.limits.answer)
     const grouped = [intro, ...sources.map((s) => s.label + '\n' + s.detail)].join('\n')
     if (grouped.length > this.limits.answer) return { answer }

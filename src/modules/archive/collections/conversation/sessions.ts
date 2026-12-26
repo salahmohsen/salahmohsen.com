@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { WebAccessProvider } from '../../model/web-access'
 import type { PayloadRequest } from 'payload'
 import {
   idleWindow,
@@ -12,29 +13,13 @@ import { trustedRead, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
 import { observed, pollInterrupted } from './failure'
 import { thinking, turnBudget } from './time'
-import { resume, formatReply, telegramFailure, type Context, type Turn } from './turn'
+import { resume, formatReply, telegramFailure, type Turn } from './turn'
 import { readReply, type Message, type Infer } from './dialogue'
 
-const retention = 60000
-
-type Pending = {
-  controller: AbortController
-  id: string
-  identity: string
-  result?: { context: Context; reply: ReturnType<typeof formatReply> }
-  failure?: string
-  admission?: string
-}
-type Session = {
-  host: Environment
-  boundary: string
-  context?: Context
-  pending?: Pending
-  timer?: NodeJS.Timeout
-  expires: number
-}
+import { retention, type Pending, type Session } from './pending'
 
 export class Conversations {
+  constructor(private readonly web?: WebAccessProvider) {}
   private readonly sessions = new Map<string, Session>()
 
   clear(host: Environment) {
@@ -237,7 +222,7 @@ export class Conversations {
     const principal = { ...actor, verify: () => within(actor.verify) }
     const read = (until = deadline) => within(() => trustedRead(req, principal, until))
     try {
-      const { version, scope } = await read(start + 1500)
+      const { version, scope, web } = await read(start + 1500)
       turn.signal.throwIfAborted()
       const context = (mode: Mode, messages: Message[], locations: Location[][]) => ({
         mode,
@@ -265,6 +250,7 @@ export class Conversations {
         const released = await readReply({
           messages,
           question: turn.question,
+          web: web && this.web?.turn(turn.question, web, signal),
           scope,
           start,
           multipart: !!turn.deliveryIdentity,

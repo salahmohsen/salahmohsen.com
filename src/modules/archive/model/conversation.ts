@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { webGrant, type WebGrant, type WebCheck } from './web-access'
 
 export const conversationPath = '/archive/conversation'
 export const environment = z.enum(['dashboard', 'telegram'])
@@ -44,6 +45,13 @@ export const turnControl = z.strictObject({
 export const control = z.discriminatedUnion('action', [
   turnControl,
   z.strictObject({ action: z.literal('status') }),
+  z.strictObject({ action: z.literal('checkWeb') }),
+  z.strictObject({
+    action: z.literal('web'),
+    environment,
+    feature: webGrant.keyof(),
+    enabled: z.boolean(),
+  }),
   z.strictObject({ action: z.literal('grant'), environment, scope }),
   z.strictObject({ action: z.literal('disconnect'), environment }),
   z.strictObject({ action: z.literal('source'), key: z.uuid() }),
@@ -62,5 +70,8 @@ export type Connection = {
   available: boolean
   granted: z.infer<typeof scope> | null
   checkedAt: number
+  web?: WebGrant
+  configured: boolean
+  lastCheck?: WebCheck
 }
 export type Answer = { answer: string; continuation: string; evidence?: z.infer<typeof evidence> }
