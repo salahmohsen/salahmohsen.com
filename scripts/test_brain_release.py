@@ -1,14 +1,134 @@
 """Exercise release checks against local, committed sources only."""
 
+import io
+import os
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
-from brain_release import bundle, git, staged, verify
+from brain_release import FIRST_SEPARATE_ROLLBACK, ROOT, bundle, git, site_revision, staged, verify
+
+
+async def reopen(home, previous, current):
+    from private_dialogue import Dialogue
+    from telegram_dedicated import Dedicated
+    from telegram_proxy import Proxy
+    from test_telegram import OWNER, update
+
+    config = dict(telegram=OWNER, local="12345:local")
+    db = home / ".brain.sqlite"
+    if not previous:
+        Proxy(db, config, None, None).db.close()
+    proxy = Proxy(db, dict(config, telegram_mode="separate"), None, None, separate="56789")
+    dialogue = Dialogue(config, None, None, dedicated=proxy.dedicated)
+    dedicated = Dedicated(home, OWNER, "56789", None, dialogue)
+    try:
+        assert dialogue.continuation is None
+        if previous:
+            assert proxy.db.execute("SELECT boundary FROM routing").fetchone() == (previous,)
+            assert dedicated.db.execute("SELECT max(message) FROM receipts").fetchone() == (previous,)
+            for mid, text in ((previous, "duplicate"), (previous - 1, "/new")):
+                event = update(mid, text)
+                event["message"]["date"] = dedicated.started + 1
+                assert not await proxy.route(event)
+                await dedicated.route(event)
+                assert dedicated.task is None
+        event = update(current, "/unused")
+        event["message"]["date"] = dedicated.started + 1
+        await proxy.route(event)
+        await dedicated.route(event)
+        assert proxy.db.execute("SELECT boundary FROM routing").fetchone() == (current,)
+        assert dedicated.db.execute("SELECT max(message) FROM receipts").fetchone() == (current,)
+        print(proxy.dedicated)
+    finally:
+        proxy.db.close()
+        dedicated.db.close()
 
 
 class Release(unittest.TestCase):
+    def test_revision_stage(self):
+        script = (ROOT / "Dockerfile").read_text().split("<<'JS'\n", 1)[1].split("\nJS\n", 1)[0]
+        revision = git("rev-parse", "HEAD")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / ".git"
+            ref = repo / "refs/heads/main"
+            ref.parent.mkdir(parents=True)
+            head = repo / "HEAD"
+
+            def resolve(override=""):
+                return subprocess.run(["node", "--input-type=module"], input=script.encode(),
+                                      cwd=directory, capture_output=True, check=True,
+                                      env=dict(os.environ, BRAIN_RELEASE_REVISION=override)).stdout
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                resolve()
+            self.assertEqual(resolve(revision.decode().strip()), revision)
+            head.write_bytes(revision)
+            self.assertEqual(resolve(), revision)
+            head.write_text("ref: refs/heads/main\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                resolve()
+            (repo / "packed-refs").write_bytes(b"# pack-refs\n" + revision.rstrip() + b" refs/heads/main\n")
+            self.assertEqual(resolve(), revision)
+            ref.write_text("a" * 40 + "\n")
+            self.assertEqual(resolve(), ref.read_bytes())
+            ref.write_text("A" * 40 + "\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                resolve()
+            head.write_text("ref: refs/heads/../../HEAD\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                resolve()
+
+    def test_site_proofs(self):
+        sha = "a" * 40
+        file = (sha + "\n").encode()
+        for inputs in ((sha, file), (sha, None), (None, file)):
+            self.assertEqual(site_revision(*inputs), sha)
+        for inputs in ((None, None), ("b" * 40, file), ("", file), (sha, b""), ("unknown", None)):
+            with self.assertRaises(ValueError):
+                site_revision(*inputs)
+
+    def test_broker_only_upgrade_and_rollback(self):
+        revision = git("rev-parse", "HEAD").decode().strip()
+        prior = FIRST_SEPARATE_ROLLBACK
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder, broker, old = root / "release", root / "broker", root / "old"
+            worker = root / "archive_worker.py"
+            bundle(revision, folder)
+            with tarfile.open(folder / "source.tar") as archive:
+                archive.extractall(broker, filter="data")
+            with tarfile.open(fileobj=io.BytesIO(git("archive", prior))) as archive:
+                archive.extractall(old, filter="data")
+            worker.write_bytes((folder / worker.name).read_bytes())
+            with self.assertRaises(subprocess.CalledProcessError):
+                bundle(prior, root / "downgrade")
+            with redirect_stderr(io.StringIO()) as warning:
+                staged(revision, folder, revision, broker, worker, (prior, old))
+            self.assertIn("hold Brain DM sends", warning.getvalue())
+            with self.assertRaises(ValueError):
+                staged(revision, folder, prior, broker, worker, (prior, old))
+
+            home = root / "synthetic"
+            home.mkdir()
+            epochs = set()
+            for tree, previous, current in ((old, 0, 10), (broker, 10, 20), (old, 20, 30)):
+                epochs.add(subprocess.check_output([
+                    sys.executable, "-B", "-c",
+                    "import asyncio, pathlib, sys; from test_brain_release import reopen; "
+                    "sys.path.insert(0, sys.argv[1]); "
+                    f"asyncio.run(reopen(pathlib.Path.home(), {previous}, {current}))",
+                    tree / "scripts",
+                ], cwd=ROOT / "scripts", env=dict(os.environ, HOME=str(home), HERMES_HOME=str(home))))
+            self.assertEqual(len(epochs), 1)
+            (old / "scripts/telegram_gateway.py").write_bytes(b"")
+            with self.assertRaises(ValueError):
+                staged(revision, folder, revision, broker, worker, (prior, old))
+
     def test_matched_inputs_or_refusal(self):
         revision = git("rev-parse", "HEAD").decode().strip()
         with tempfile.TemporaryDirectory() as directory:

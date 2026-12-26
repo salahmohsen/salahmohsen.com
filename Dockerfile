@@ -19,8 +19,33 @@ RUN --mount=type=cache,id=salahmohsen-pnpm,target=/pnpm/store,sharing=locked \
 
 FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY --exclude=.git . .
 RUN IS_BUILD=true pnpm run build
+
+FROM base AS revision
+ARG BRAIN_RELEASE_REVISION=""
+RUN --mount=type=bind,target=/app node --input-type=module > /release-revision <<'JS'
+import { existsSync, readFileSync } from 'node:fs'
+
+function resolveHead() {
+  const read = path => readFileSync('.git/' + path, 'utf8').replace(/\n$/, '')
+  const head = read('HEAD')
+  if (!head.startsWith('ref: ')) return head
+  const ref = head.slice(5)
+  if (!/^refs\/heads\/[A-Za-z0-9_./-]+$/.test(ref) ||
+      ref.split('/').some(part => !part || part.startsWith('.') || part.includes('..'))) {
+    throw new Error('Invalid HEAD')
+  }
+  if (existsSync('.git/' + ref)) return read(ref)
+  const matches = read('packed-refs').split('\n').filter(line => line.endsWith(' ' + ref))
+  if (matches.length !== 1) throw new Error('Unresolved HEAD')
+  return matches[0].slice(0, -ref.length - 1)
+}
+
+const revision = process.env.BRAIN_RELEASE_REVISION || resolveHead()
+if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error('Invalid release revision')
+console.log(revision)
+JS
 
 FROM node:26.13.1-alpine AS runner
 WORKDIR /app
@@ -35,6 +60,7 @@ COPY --from=builder --chown=payload:nodejs /app/package.json /app/.env.schema ./
 COPY --from=prod-deps --chown=payload:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=payload:nodejs /app/dist ./dist
 COPY --from=builder --chown=payload:nodejs /app/scripts/serve.mjs ./scripts/
+COPY --from=revision --chmod=0444 /release-revision ./.brain-release-revision
 
 USER payload
 
