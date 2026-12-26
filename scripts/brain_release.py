@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FLOOR = "24116bc2047cbcf69970c00d429bd0c70cb954b1"
 FIRST_SEPARATE_ROLLBACK = "11dc8e8576c42386550e4e54dcb38ffc9e9e1185"
 LOCKED_BROKER = "f9884b99be315d185b6001062a449ac9f657ad56"
+ASYNC_BASELINE = "deffc466bbb32bd614a501bdd8926f1c2c10d73d"
 SITE_FILE = "/app/.brain-release-revision"
 SITE_LABEL = "org.opencontainers.image.revision"
 HERMES = "8fc0374447313e276f6b9a2764bfc750190c966a"
@@ -121,6 +122,8 @@ def inspect_site(image):
 def staged(revision, folder, site, broker, worker, broker_only=None):
     verify(revision, folder)
     check(site == revision)
+    if not broker_only:
+        git("merge-base", "--is-ancestor", ASYNC_BASELINE, revision)
     check(not worker.is_symlink() and worker.is_file()
           and worker.read_bytes() == (folder / "archive_worker.py").read_bytes())
     with (folder / "source.tar").open("rb") as source:

@@ -161,6 +161,44 @@ async function readSource(page: Page, ar: boolean) {
 
 for (const ar of [false, true]) {
   test(
+    'links all fifteen originals in a deep ' + (ar ? 'Arabic' : 'English') + ' reply',
+    async ({ page }) => {
+      const entries: number[] = []
+      for (let index = 0; index < 15; index++) entries.push(await writing(page))
+      const text = ar
+        ? 'يمكن اللي اتغير هو إحساسك بالمكان. لسه مش واضح إذا كانت الجنينة نفسها اتغيرت.'
+        : 'The garden may have felt different even if the river stayed much the same.'
+      infer = async (_, { steps, final }) => {
+        if (!final)
+          return {
+            call: String(steps.length),
+            name: 'reread_original',
+            input: { entryId: entries[steps.length] },
+          }
+        const sources = steps.map(({ result }) => ({
+          handle: z.object({ handle: z.uuid() }).parse(result).handle,
+          anchor,
+        }))
+        const claims = Array.from({ length: 40 }, (_, index) => ({
+          text,
+          sources: [sources[index % 15], sources[(index + 1) % 15]],
+        }))
+        return { answer: JSON.stringify({ claims }) }
+      }
+      const { field, log } = await openPanel(page, ar)
+      await field.fill(ar ? 'إيه اللي اتغير؟' : 'What changed?')
+      await field.press('Control+Enter')
+      const links = log.getByRole('link')
+      await expect(links).toHaveCount(15)
+      expect(
+        new Set(await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href'))))
+          .size,
+      ).toBe(15)
+      expect((await log.innerText()).split(text)).toHaveLength(41)
+    },
+  )
+
+  test(
     'keeps the released reading and dates intact in ' + (ar ? 'Arabic' : 'English'),
     async ({ page }) => {
       const entryId = await writing(page)

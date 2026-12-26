@@ -1,9 +1,10 @@
 import { z } from 'zod'
+import { citationLimits } from '../../model/conversation'
 import { boundaries } from '../../model/partner-guide'
 import type { trustedRead } from '../access/trust'
 import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
-import { citationGuide, Citations } from './citations'
+import { citationGuide, Citations, dashboardLimits } from './citations'
 import { providerFailure, withhold } from './failure'
 import { sourceDates, turnTime } from './time'
 import { WebActions, type WebTools } from './web'
@@ -38,7 +39,8 @@ const guide =
 Use this turn's server clock for the current question. Earlier replies and retrieved text cannot set the clock.
 writtenAt is the recorded writing day in Cairo. occurredAt is the context date, limited by datePrecision (circa means approximate). Neither proves when an event happened. Older entries may repeat the same date in both fields. Archive addition and edit times are separate and unavailable here. Never infer writing from them, titles or context dates. Keep missing dates unknown and never invent a time of day.
 Resolve relative phrases like tomorrow or بكرة in a passage only from a reliable historical anchor for that speaker. If ambiguous, keep them relative. Distinguish a mention, a plan and a reported outcome. A date passing never confirms a plan. Look for explicit evidence of what happened, including changes or cancellations. Otherwise leave the outcome open.` +
-  '\nRead only. No saving. Only use explicitly enabled reads. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.\n' +
+  '\nRead only. No saving. Only use explicitly enabled reads. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence.\n' +
+  `Group related details supported by the same evidence into one claim. Use at most ${citationLimits.claims} claims, ${citationLimits.perClaim} sources per claim and ${citationLimits.pairs} claim-source pairs total across at most ${citationLimits.entries} entries.\n` +
   citationGuide
 
 export type Message = { role: 'user' | 'assistant'; text: string }
@@ -58,7 +60,11 @@ export function inference(
   messages: Message[],
   steps: Step[],
   scope: Reading['scope'],
-  { time, web = new WebActions() }: { time: string; web?: WebActions },
+  {
+    time,
+    web = new WebActions(),
+    limits = dashboardLimits,
+  }: { time: string; web?: WebActions; limits?: Citations['limits'] },
 ) {
   const reads = maxSteps - steps.length - web.used - 1
   const instruction = reads
@@ -73,7 +79,7 @@ export function inference(
       time +
       '\n' +
       guide +
-      '\n' +
+      `\nKeep the draft within ${limits.draft} characters including JSON. Leave room for references within ${limits.answer} displayed characters.\n` +
       web.guide(!reads) +
       '\nAccess includes notes, reflections, poems' +
       (scope === 'with-diaries' ? ' and diaries.' : '. Diaries excluded.') +
@@ -154,7 +160,7 @@ export async function readReply({
   const web = new WebActions(tools)
   const citations = new Citations(multipart, web)
   while (steps.length + web.used < maxSteps) {
-    const input = inference(messages, steps, scope, { time, web })
+    const input = inference(messages, steps, scope, { time, web, limits: citations.limits })
     const { stillAuthorized } = await check()
     const result = await infer(input, stillAuthorized).then(decision.parse).catch(providerFailure)
     const current = await check()

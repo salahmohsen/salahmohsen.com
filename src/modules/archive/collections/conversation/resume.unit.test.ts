@@ -195,7 +195,7 @@ it('rejects invalid choices, duplicate server IDs and client-supplied history', 
 
 it('keeps maximum multibyte dashboard pairs intact and refuses overlong or partial pairs', () => {
   const prompt = 'س'.repeat(24000)
-  const answer = '…'.repeat(4000)
+  const answer = 'س'.repeat(12000)
   const { current, history, pick, exchanges } = fixture(
     Array.from({ length: 3 }, () => [prompt, answer] as const),
     prompt,

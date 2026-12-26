@@ -10,7 +10,7 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from brain_release import FIRST_SEPARATE_ROLLBACK, ROOT, bundle, git, site_revision, staged, verify
+from brain_release import ASYNC_BASELINE, FIRST_SEPARATE_ROLLBACK, ROOT, bundle, git, site_revision, staged, verify
 
 
 SYNC_REVISION = "54fd41024138bd388c50e1fb0a1d08a660f2e79e"
@@ -132,6 +132,8 @@ class Release(unittest.TestCase):
                 archive.extractall(old, filter="data")
             worker.write_bytes((folder / worker.name).read_bytes())
             with self.assertRaises(subprocess.CalledProcessError):
+                staged(revision, folder, revision, broker, worker)
+            with self.assertRaises(subprocess.CalledProcessError):
                 bundle(prior, root / "downgrade")
             with redirect_stderr(io.StringIO()) as warning:
                 staged(revision, folder, revision, broker, worker, (prior, old))
@@ -160,11 +162,16 @@ class Release(unittest.TestCase):
 
             preflight()
             previous = root / "previous"
-            with tarfile.open(fileobj=io.BytesIO(git("archive", SYNC_REVISION))) as archive:
+            baseline = root / "baseline"
+            bundle(ASYNC_BASELINE, baseline)
+            with tarfile.open(baseline / "source.tar") as archive:
                 archive.extractall(previous, filter="data")
+            staged(ASYNC_BASELINE, baseline, ASYNC_BASELINE, previous, baseline / worker.name)
             check_epochs(root / "synthetic", previous, broker)
             with self.assertRaises(ValueError):
-                staged(revision, folder, revision, broker, worker, (SYNC_REVISION, previous))
+                staged(revision, folder, revision, broker, worker, (ASYNC_BASELINE, previous))
+            with self.assertRaises(ValueError):
+                staged(revision, folder, revision, previous, worker)
             with self.assertRaises(ValueError):
                 preflight("0" * 40)
             for path in (worker, broker / "scripts/telegram_gateway.py", folder / "release.json",

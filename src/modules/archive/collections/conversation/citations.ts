@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { citationLimits, dashboardReplyLimit } from '../../model/conversation'
 import { containsVerbatimExcerpt } from '../../model/entry-text'
 import { rereadOriginal } from '../access/read'
 import { ConversationError } from '../error'
@@ -7,13 +8,12 @@ import { withhold } from './failure'
 import { references } from './sources'
 import type { WebActions } from './web'
 
-const maxSources = 11
-export const dashboardLimits = { draft: 4000, answer: 4000 } as const
+export const dashboardLimits = { draft: dashboardReplyLimit, answer: dashboardReplyLimit }
 
 export const citationGuide = `Use plain conversation without tools for ordinary turns, including follow-ups that need no archive claims. Never make archive claims or supply references in that mode. Reopen evidence this turn even for a follow-up about an earlier reading.
 After any tool, answer only with JSON. If insufficient, return {"insufficient":true}. Otherwise return {"claims":[{"text":"one point in your own words","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}]}.
 Lead with a direct answer. Give each substantial point its own short paragraph without line breaks and just the passages that bear on it. Write as a conversation. Attribute reports, distinguish a quoted speaker from the writer and leave unknown speakers unknown. Signal your own interpretation and say what remains open. Preserve conditions, changes of mind and contrary accounts with their own evidence. Don't invent agreement or infer a negative from silence. A nearby mention is not support. Narrow or omit unsupported points.
-Use at most ${maxSources} source pairs in total. Copy a short unique phrase verbatim (up to 240 characters) from each relevant passage. Never cite search or browse results. The site adds references and dates. In claim text use plain prose. Counts and years are fine. Follow a prose colon with a space. No quotes, source labels, IDs, full numeric dates, links, markup or copied text.`
+Copy a short unique phrase verbatim (up to 240 characters) from each relevant passage. Never cite search or browse results. The site adds references and dates. In claim text use plain prose. Counts and years are fine. Follow a prose colon with a space. No quotes, source labels, IDs, full numeric dates, links, markup or copied text.`
 
 const source = z.strictObject({
   handle: z.uuid(),
@@ -24,12 +24,12 @@ const source = z.strictObject({
 })
 const claim = z.strictObject({
   text: z.string().trim().min(1),
-  sources: z.array(source).min(1).max(maxSources),
+  sources: z.array(source).min(1).max(citationLimits.perClaim),
 })
 const insufficient = z.strictObject({ insufficient: z.literal(true) })
 const draft = z
   .strictObject({
-    claims: z.array(claim).min(1).max(maxSources).optional(),
+    claims: z.array(claim).min(1).max(citationLimits.claims).optional(),
     external: z.string().trim().min(1).optional(),
   })
   .refine((item) => item.claims ?? item.external)
@@ -48,9 +48,11 @@ function parseDraft(text: string) {
   const result = draft.safeParse(value)
   if (result.success) return result.data
   for (const issue of result.error.issues) {
-    if (issue.code === 'too_big' && issue.origin === 'array') return withhold('source_limit')
-    if (issue.path.at(-1) === 'anchor') return withhold('anchor_missing')
-    if (issue.path.at(-1) === 'handle') return withhold('handle_unknown')
+    const field = issue.path.at(-1)
+    if (field === 'anchor') return withhold('anchor_missing')
+    if (field === 'handle') return withhold('handle_unknown')
+    if (issue.code === 'too_big')
+      return withhold(field === 'claims' ? 'claim_limit' : 'claim_source_limit')
   }
   return withhold('draft_schema')
 }
@@ -146,7 +148,7 @@ function bounded(text: string, limit: number) {
 export class Citations {
   private readonly opened = new Map<string, Passage>()
 
-  private readonly limits
+  readonly limits
 
   constructor(
     private readonly multipart: boolean,
@@ -210,7 +212,7 @@ export class Citations {
 
   private verify(claims: z.infer<typeof claim>[], rows: Rows) {
     const sources = claims.flatMap((claim) => claim.sources)
-    if (sources.length > maxSources) return withhold('source_limit')
+    if (sources.length > citationLimits.pairs) return withhold('source_pair_limit')
     const reading = claims.map(({ text }) => prose(text, true)).join(' ')
     if (sources.some(({ anchor }) => containsVerbatimExcerpt(reading, anchor)))
       return withhold('claim_excerpt')
@@ -230,6 +232,7 @@ export class Citations {
   private format(claims: Parameters<typeof references>[0], locale: 'ar' | 'en', context: string) {
     const arabic = locale === 'ar'
     const { reading, lines, sources, locations } = references(claims, arabic)
+    if (sources.length > citationLimits.entries) return withhold('draft_schema')
     const intro = [context, reading, arabic ? 'المقاطع اللي راجعتها' : 'Passages checked']
       .filter(Boolean)
       .join('\n\n')

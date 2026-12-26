@@ -1,11 +1,12 @@
 import { expect, it } from 'vitest'
+import { evidence } from '../../model/conversation'
 import { rereadOriginal } from '../access/read'
 import { Citations } from './citations'
 
 const telegram = new Citations(true)
 
-function reading() {
-  const original = {
+function garden() {
+  return {
     id: 7,
     body: 'The seedlings sprouted before the storm. Two pots survived.',
     kind: 'diary',
@@ -20,6 +21,33 @@ function reading() {
     transaction: '',
     relation: '',
   }
+}
+
+it('links sixteen distinct verified originals and refuses a seventeenth across claims', () => {
+  const citations = new Citations(false)
+  const rows = new Map(
+    Array.from({ length: 17 }, (_, index) => {
+      const id = index + 1
+      return [id, { ...garden(), id }] as const
+    }),
+  )
+  const sources = Array.from(rows.keys(), (entryId) => {
+    const opened = citations.open(rereadOriginal(rows, { entryId, offset: 0 }))
+    if (!('handle' in opened)) throw new Error('Missing handle')
+    return { handle: opened.handle, anchor: 'before the storm' }
+  })
+  const first = { text: 'The weather might matter.', sources: sources.slice(0, 16) }
+  const last = { text: 'The timing remains uncertain.', sources: sources.slice(16) }
+  const draft = JSON.stringify({ claims: [first] })
+  const reply = citations.release(draft, rows, true, 'Garden?')
+  expect(evidence.parse(reply.evidence).sources).toHaveLength(16)
+  expect(() =>
+    citations.release(JSON.stringify({ claims: [first, last] }), rows, true, 'Garden?'),
+  ).toThrow('Unverified citation')
+})
+
+function reading() {
+  const original = garden()
   const rows = new Map([[original.id, original]])
   const citations = new Citations(true)
   const opened = citations.open(rereadOriginal(rows, { entryId: original.id, offset: 0 }))

@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { z } from 'zod'
-import type { WebAccessProvider, WebResult } from '../../model/web-access'
+import type { WebAccessProvider } from '../../model/web-access'
 import { guardedTurn, publicAddress, publicHost } from './firecrawl-policy'
 
 const cost = z.number().nonnegative().optional()
@@ -117,12 +117,13 @@ export function firecrawl(
       }
     },
     turn: guardedTurn(async (body, abort) => {
+      const signal = AbortSignal.any([abort, AbortSignal.timeout(20000)])
       try {
-        const signal = AbortSignal.any([abort, AbortSignal.timeout(20000)])
         signal.throwIfAborted()
         if ('url' in body) {
-          if (!(await reachable(body.url, network.resolve, signal))) return { reason: 'blocked' }
+          const allowed = await reachable(body.url, network.resolve, signal)
           signal.throwIfAborted()
+          if (!allowed) return { reason: 'blocked' }
           const result = await call('scrape', signal, {
             ...body,
             formats: ['markdown'],
@@ -133,8 +134,12 @@ export function firecrawl(
         }
         const result = await call('search', signal, { ...body, limit: 5, sources: ['web'] })
         return result.reason ? result : results(result.data)
-      } catch {
-        return { reason: 'unavailable' } satisfies WebResult
+      } catch (error) {
+        const cause = signal.aborted ? signal.reason : error
+        return {
+          reason:
+            cause instanceof Error && cause.name === 'TimeoutError' ? 'timeout' : 'unavailable',
+        }
       }
     }),
   }
