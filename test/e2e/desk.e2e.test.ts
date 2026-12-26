@@ -99,6 +99,15 @@ for (const ar of [false, true]) {
         panel.getByText(ar ? 'مفيش إذن قراءة مستمر.' : 'No ongoing access.'),
       ).toHaveCount(2)
       await expect(panel.getByRole('checkbox')).toHaveCount(0)
+      await panel.getByText(ar ? 'خطط تقويم Google' : 'Google Calendar plans').press('Enter')
+      await panel
+        .getByRole('button', { name: ar ? 'راجع الاستيراد' : 'Check imports' })
+        .press('Enter')
+      await expect(
+        panel.getByText(
+          ar ? 'لازم تحدّد المالك الأول. الاستيراد متوقّف.' : 'Owner setup required. Imports are off.',
+        ),
+      ).toBeVisible()
       for (const width of [
         360, 390, 479, 480, 481, 640, 768, 943, 944, 945, 1024, 1215, 1216, 1217, 1280, 1440, 1536,
         1920,

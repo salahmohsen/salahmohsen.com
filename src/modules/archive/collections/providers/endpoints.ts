@@ -14,6 +14,7 @@ import { attribution, branding, externalLookup, localSearch } from './lookup'
 import { reconcile, writeState } from './reconcile'
 import { accountApproval, historyStart, traktSnapshot } from './trakt'
 import { authorization } from './trakt-auth'
+import { calendarEndpoints } from './calendar'
 
 type Checkpoint = {
   account: string
@@ -161,7 +162,9 @@ const schedule: Endpoint['handler'] = async (req) => {
   }
 }
 
-export const providerEndpoints: Endpoint[] = [
-  { path: providerPath, method: 'post', handler: owner },
-  { path: providerPath + '/run', method: 'post', handler: schedule },
-]
+export const providerEndpoints = (ownerId: number) =>
+  [
+    { path: providerPath, method: 'post', handler: owner },
+    { path: providerPath + '/run', method: 'post', handler: schedule },
+    ...calendarEndpoints(ownerId),
+  ] satisfies Endpoint[]

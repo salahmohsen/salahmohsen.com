@@ -7,6 +7,7 @@ import { Feedback, useCopy, useOperation } from './desk'
 import { post, provider } from './requests'
 import { Trakt } from './trakt'
 import { Conversation } from './conversation'
+import { Calendar } from './calendar'
 
 type Place = 'conversation' | 'integrations'
 type Controls = { view: Place; go: (to: Place) => void; refresh: () => void }
@@ -88,8 +89,8 @@ function Books() {
       <fieldset className="archive-stack" disabled={operation.pending}>
         <p>
           {t(
-            'Only an external search sends your query. Local books stay available.',
-            'البحث الخارجي بس هو اللي بيبعت كلمات البحث. كتبك هنا هتفضل متاحة.',
+            'Search uses a configured key. Only an external search sends your query. Check status reads local settings only.',
+            'البحث بيستخدم مفتاح مُعدّ مسبقًا. البحث الخارجي بس هو اللي بيبعت كلمات البحث. حالة الاتصال بتعرض الإعدادات المحلية بس.',
           )}
         </p>
         {status && (
@@ -208,6 +209,8 @@ export function Connections({ view, go, refresh }: Controls) {
           <h2>{t('Library', 'المكتبة')}</h2>
           <Trakt refresh={refresh} />
           <Books />
+          <h2>{t('Plans', 'الخطط')}</h2>
+          <Calendar />
         </>
       )}
     </section>
