@@ -6,6 +6,17 @@ from uuid import UUID
 
 from wcwidth import iter_graphemes
 
+TEMPORARY = ("Follow up within 10 minutes. Brain saves no chat and learns nothing from it. "
+             "Telegram may keep messages. Delivery and security IDs remain.\n"
+             "تقدر تكمّل خلال عشر دقايق. برين مش بيحفظ المحادثة ولا بيتعلّم منها. "
+             "الرسائل ممكن تفضل في تيليجرام، ومعرّفات التوصيل والأمان بتفضل موجودة.")
+CONFIRMATION = {
+    "/new": ("Fresh temporary Brain chat. Incognito is off.\n"
+             "بدأنا محادثة مؤقتة جديدة في برين. وضع التخفّي مقفول.\n" + TEMPORARY),
+    "/incognito": ("Incognito is on. Only this chat, with the same read access. Send /new to leave.\n"
+                   "وضع التخفّي شغّال. هنبدأ من غير الكلام اللي فات، بنفس إذن القراءة. ابعت /new عشان تخرج.\n" + TEMPORARY),
+}
+
 
 class DeliveryUnknown(Exception):
     pass
@@ -56,6 +67,22 @@ def source_keyboard(host, evidence):
     return dict(inline_keyboard=rows)
 
 
+def switch_receipt(sent, text):
+    if text not in CONFIRMATION.values() or sent["text"] != text:
+        return False
+    if sent.keys() - {"message_id", "from", "chat", "date", "text", "entities",
+                      "has_protected_content", "link_preview_options"}:
+        return False
+    if "link_preview_options" in sent and sent["link_preview_options"] != {"is_disabled": True}:
+        return False
+    if "entities" not in sent:
+        return True
+    commands = [dict(type="bot_command", offset=len(text[:m.start()].encode("utf-16-le")) // 2, length=4)
+                for m in re.finditer("/new", text)]
+    return sent["entities"] == commands and all(
+        type(e["offset"]) is int and type(e["length"]) is int for e in sent["entities"])
+
+
 class ProtectedSend:
     def __init__(self, api, owner, bot):
         self.api, self.owner, self.bot = api, owner, bot
@@ -72,11 +99,7 @@ class ProtectedSend:
                     data["reply_markup"] = keyboard
                 sent = await self.api("sendMessage", data)
             chat, mid = sent["chat"], sent["message_id"]
-            if after is not None and (
-                    mid <= after or sent["text"] != text or sent.get("link_preview_options") != {"is_disabled": True}
-                    or any(k.startswith("forward_") or k in ("quote", "reply_to_message", "external_reply",
-                                                             "edit_date", "message_thread_id", "via_bot")
-                           for k in sent)):
+            if after is not None and (mid <= after or not switch_receipt(sent, text)):
                 raise DeliveryUnknown()
             if (type(mid) is int and mid > self.last and chat["type"] == "private"
                     and type(chat["id"]) is int and str(chat["id"]) == self.owner
