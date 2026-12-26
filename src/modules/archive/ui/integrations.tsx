@@ -194,11 +194,14 @@ export function Connections({ view, go, refresh }: Controls) {
             )}
           </p>
           {!failed && (
-            <fieldset disabled={loading} className="archive-columns">
-              {items?.map((item) => (
-                <Access key={item.environment + item.granted} item={item} submit={submit} />
-              ))}
-            </fieldset>
+            <>
+              <fieldset disabled={loading} className="archive-columns">
+                {items?.map((item) => (
+                  <Access key={item.environment + item.granted} item={item} submit={submit} />
+                ))}
+              </fieldset>
+              <WebAccess items={items} submit={submit} pending={loading} />
+            </>
           )}
           <small>
             {t(
@@ -206,7 +209,6 @@ export function Connections({ view, go, refresh }: Controls) {
               'هيرمس لسطح المكتب وT3 Code مش متصلين. التحقق من خصوصية المحادثة غير متاح.',
             )}
           </small>
-          {items && !failed && <WebAccess items={items} submit={submit} pending={loading} />}
           <h2>{t('Library', 'المكتبة')}</h2>
           <Trakt refresh={refresh} />
           <Books />

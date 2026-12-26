@@ -11,14 +11,13 @@ function LastCheck({ check }: { check?: WebCheck }) {
   const { t, ar } = useCopy()
   if (!check) return <small>{t('Not tested yet', 'لسه ما اختبرناش الاتصال')}</small>
   const { status, at } = check
-  const result =
-    status === 'connected'
-      ? t('Connected', 'متصل')
-      : status === 'credits_exhausted'
-        ? t('Out of credits', 'الرصيد خلص')
-        : status === 'rate_limited'
-          ? t('Rate limited', 'وصلنا لحد الطلبات')
-          : t('Connection failed', 'الاتصال فشل')
+  const labels = {
+    connected: t('Connected', 'متصل'),
+    credits_exhausted: t('Out of credits', 'الرصيد خلص'),
+    rate_limited: t('Rate limited', 'وصلنا لحد الطلبات'),
+    unavailable: t('Connection failed', 'الاتصال فشل'),
+  }
+  const result = labels[status]
   return (
     <small role="status">
       {result} ·{' '}
@@ -29,24 +28,24 @@ function LastCheck({ check }: { check?: WebCheck }) {
 
 function Permissions({ item, submit }: { item: Connection; submit: Submit }) {
   const { t } = useCopy()
-  const { environment, web, configured, granted } = item
+  const { environment, web = { links: false, search: false }, configured, granted } = item
   const label =
     environment === 'dashboard'
       ? t('Dashboard', 'لوحة التحكم')
       : t('Private Telegram', 'تيليجرام الخاص')
+  const labels = {
+    links: t('Pasted link reading', 'قراءة الروابط المرسلة'),
+    search: t('Web search', 'البحث على الويب'),
+  }
   return (
     <section aria-label={label} className="archive-line archive-stack">
       <h3>{label}</h3>
       {(['links', 'search'] as const).map((feature) => {
-        const active = web?.[feature] ?? false
+        const active = web[feature]
         return (
           <Switch
             key={feature}
-            label={
-              feature === 'links'
-                ? t('Pasted link reading', 'قراءة الروابط المرسلة')
-                : t('Web search', 'البحث على الويب')
-            }
+            label={labels[feature]}
             checked={active}
             disabled={!granted || (!configured && !active)}
             onCheckedChange={(enabled) => submit({ action: 'web', environment, feature, enabled })}
@@ -61,11 +60,11 @@ function Permissions({ item, submit }: { item: Connection; submit: Submit }) {
 }
 
 export function WebAccess({
-  items,
+  items = [],
   submit,
   pending,
 }: {
-  items: Connection[]
+  items?: Connection[]
   submit: Submit
   pending: boolean
 }) {

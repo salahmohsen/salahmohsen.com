@@ -100,16 +100,18 @@ export class WebActions {
     const action = parse(text)
     if (!action) return false
     if (final || this.limit) return withhold('tool_input')
-    let result: WebResult
-    if ('read_pasted_url' in action) {
-      if (!this.tools?.readPastedUrl || ++this.reads > webLimit) return withhold('tool_input')
-      result = await this.tools.readPastedUrl(action.read_pasted_url)
-    } else {
-      if (!this.tools?.searchWeb || ++this.searches > webLimit) return withhold('tool_input')
-      result = await this.tools.searchWeb(action.search_web)
-    }
+    const result = await this.run(action)
     this.limit = webStopped(result)
     this.results.push(result)
     return true
+  }
+
+  private async run(action: z.infer<typeof request>) {
+    if ('read_pasted_url' in action) {
+      if (!this.tools?.readPastedUrl || ++this.reads > webLimit) return withhold('tool_input')
+      return this.tools.readPastedUrl(action.read_pasted_url)
+    }
+    if (!this.tools?.searchWeb || ++this.searches > webLimit) return withhold('tool_input')
+    return this.tools.searchWeb(action.search_web)
   }
 }

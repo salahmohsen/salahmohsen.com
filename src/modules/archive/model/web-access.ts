@@ -12,7 +12,7 @@ export function webStopped(result: WebResult) {
 }
 export type WebResult = { reason: WebFailure } | { content: string; creditsCost?: number }
 export type WebAccessProvider = {
-  checkHealth: () => Promise<'connected' | WebFailure>
+  checkHealth: () => Promise<'connected' | Exclude<WebFailure, 'blocked' | 'budget'>>
   turn: (
     question: string,
     grant: WebGrant,
