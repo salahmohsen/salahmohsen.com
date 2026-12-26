@@ -7,7 +7,7 @@ import time
 import os
 import sqlite3
 import unittest
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,9 +18,11 @@ from telegram.error import RetryAfter
 
 from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
-from telegram_delivery import CONFIRMATION, DeliveryUnknown, ProtectedSend, parts, source_keyboard
-from telegram_gateway import client, completed, configure, telegram_result
+from telegram_dedicated import check_batch
+from telegram_delivery import CONFIRMATION, DeliveryUnknown, ProtectedSend, is_bot, parts, source_keyboard
+from telegram_gateway import client, completed, configure, lock_broker, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
+from telegram_transport import BrainRequest, dedicated_api
 
 OWNER = "747474"
 
@@ -77,6 +79,93 @@ class Telegram:
         if "reply_markup" in data:
             sent["reply_markup"] = data["reply_markup"]
         return sent
+
+
+async def loopback(test, upstream):
+    async def handle(request):
+        method = request.match_info["method"]
+        form = await request.post()
+        data = {k: v if k in ("chat_id", "text", "action") else json.loads(v)
+                for k, v in form.items()}
+        try:
+            result = await upstream(method, data)
+        except TimeoutError:
+            return web.Response(status=504)
+        if isinstance(result, web.Response):
+            return result
+        if method == "getMe":
+            result["first_name"] = "Synthetic"
+        return web.json_response(dict(ok=True, result=result))
+
+    app = web.Application()
+    app.router.add_post("/bot56789:dummy/{method}", handle)
+    server = await test.enterAsyncContext(TestServer(app, handler_cancellation=True))
+    bot = Bot("56789:dummy", base_url=str(server.make_url("/bot")),
+              request=BrainRequest(), get_updates_request=BrainRequest())
+    test.addAsyncCleanup(bot.shutdown)
+    return dedicated_api(bot)
+
+
+class Transport(unittest.IsolatedAsyncioTestCase):
+    async def test_unmodified_results_and_one_attempt(self):
+        attempts = []
+        text = CONFIRMATION["/incognito"]
+        commands = [dict(type="bot_command", offset=o, length=4) for o in (65, 152)]
+        valid = dict(receipt(17, text, 56789), entities=commands)
+
+        async def upstream(method, data):
+            if method == "getMe":
+                return dict(id=56789, is_bot=True)
+            if method == "getUpdates":
+                return [raw]
+            attempts.append((method, data))
+            return response
+
+        api = await loopback(self, upstream)
+        self.assertTrue(is_bot(await api("getMe", {}), "56789"))
+        raw = update(3, "إزيك؟")
+        raw["message"].update(reply_to_message=None)
+        self.assertEqual(await api("getUpdates", dict(offset=0, timeout=30, allowed_updates=["message"])), [raw])
+        body = json.dumps(valid)
+        for response in (dict(valid, link_preview_options=None), dict(valid, link_preview_options=False),
+                         dict(valid, link_preview_options={"is_disabled": False}), dict(valid, entities=None),
+                         dict(valid, entities=commands[::-1]), dict(valid, quote=None), dict(valid, message_id=16),
+                         dict(valid, has_protected_content=False), dict(valid, chat=dict(id=1, type="private")),
+                         dict(valid, **{"from": dict(id=1, is_bot=True)}),
+                         web.json_response(dict(ok=False, result=valid)),
+                         web.json_response(dict(ok=True, result=valid), status=201),
+                         web.json_response(dict(ok=True, result=valid), status=429),
+                         web.Response(content_type="application/json", text='{"ok":true,"result":null,"result":' + body + '}'),
+                         web.Response(content_type="application/json", body=b'{')):
+            before = len(attempts)
+            with self.assertRaises(DeliveryUnknown):
+                await ProtectedSend(api, OWNER, "56789")(text, after=16)
+            self.assertEqual(len(attempts), before + 1)
+        for response in (valid, dict(valid, link_preview_options={"is_disabled": True})):
+            self.assertEqual(await ProtectedSend(api, OWNER, "56789")(text, after=16), 17)
+        for method, data in attempts:
+            self.assertEqual(method, "sendMessage")
+            self.assertEqual(data, dict(chat_id=OWNER, text=text, protect_content=True,
+                                        link_preview_options={"is_disabled": True}))
+
+    def test_ambiguous_batch_stops_before_acknowledgement(self):
+        for batch in (None, {}, [None], [{}], [dict(update_id=True)], [dict(update_id=-1)],
+                      [dict(update_id=1, message=False), dict(update_id=1, message=0)],
+                      [dict(update_id=2**63)], [update(4), update(3)], [update(3), update(3, "other")]):
+            with self.assertRaises(ValueError):
+                check_batch(batch, 0)
+        with self.assertRaises(ValueError):
+            check_batch([update(3)], 104)
+
+    async def test_exclusive_broker_lifetime(self):
+        with tempfile.TemporaryDirectory() as home:
+            async with AsyncExitStack() as first:
+                lock_broker(home, first)
+                async with AsyncExitStack() as second:
+                    with self.assertRaises(BlockingIOError):
+                        lock_broker(home, second)
+            async with AsyncExitStack() as restarted:
+                lock_broker(home, restarted)
 
 
 class Delivery(unittest.IsolatedAsyncioTestCase):
@@ -481,7 +570,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
 
     async def start(self, cfg, enabled=True, site=None):
         proxy, dialogue, dedicated = await configure(
-            self.home, cfg, enabled, self.old, self.new, site, None)
+            self.home, cfg, enabled, self.old, await loopback(self, self.new), site, None)
         self.addCleanup(proxy.db.close)
         proxy.started -= 1
         if dedicated:
@@ -1083,31 +1172,20 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 frames.append(history)
                 return [message("احتمال تاني.")]
 
-            async def send(request):
-                data = await request.json()
+            async def send(method, data):
+                if method != "sendMessage":
+                    return await new(method, data)
                 result = await new("sendMessage", data)
                 result["message_id"] = max(result["message_id"], latest + 1)
                 result["from"].update(first_name="Synthetic", username="fixture_bot")
                 result.pop("link_preview_options")
                 if "Incognito is on" in data["text"]:
                     result["entities"] = [dict(type="bot_command", offset=o, length=4) for o in (65, 152)]
-                return web.json_response(dict(ok=True, result=result))
-
-            app = web.Application()
-            app.router.add_post("/sendMessage", send)
-            server = await self.enterAsyncContext(TestServer(app))
-            http = await self.enterAsyncContext(ClientSession())
-
-            async def api(method, data):
-                if method != "sendMessage":
-                    return await new(method, data)
-                async with http.post(server.make_url("/sendMessage"), json=data) as response:
-                    result = await telegram_result(response)
-                if "Incognito is on" in data["text"]:
                     sending.set()
                     await release.wait()
                 return result
 
+            api = await loopback(self, send)
             Proxy(Path(folder) / ".brain.sqlite", cfg, old, None).db.close()
             proxy, dialogue, private = await configure(Path(folder), separate(cfg), True, old, api, site, infer)
             self.addCleanup(proxy.db.close)
@@ -1198,7 +1276,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
 
             Proxy(Path(folder) / ".brain.sqlite", cfg, old, None).db.close()
             proxy, dialogue, private = await configure(
-                Path(folder), separate(cfg), True, old, new, site, infer)
+                Path(folder), separate(cfg), True, old, await loopback(self, new), site, infer)
             self.addCleanup(proxy.db.close)
             self.addCleanup(private.db.close)
             self.addAsyncCleanup(private.stop)
@@ -1461,8 +1539,9 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 return [message(answer)]
 
             for config, api in ((cfg, old), (separate(cfg), new)):
+                old_count = len(old.sent)
                 proxy, dialogue, dedicated = await configure(
-                    Path(folder), config, True, old, new, site, infer)
+                    Path(folder), config, True, old, await loopback(self, new), site, infer)
                 route = dedicated or proxy
                 route.started -= 1
                 async with aclosing(dialogue.serve(None)) as listener:
@@ -1542,7 +1621,6 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertTrue(old.actions.empty())
                         await owner("grant", environment="telegram", scope="with-diaries")
-                    old_count = len(old.sent)
                     await route.stop()
                     if dedicated:
                         dedicated.db.close()
@@ -1553,11 +1631,12 @@ class Site(unittest.IsolatedAsyncioTestCase):
             return [message("z" * 9500)]
 
         dialogue.infer = lengthy
+        transport = route.brain.deliver.api
         for mid, failure in ((13, "ambiguous"), (14, "withdraw")):
             before = len(api.sent)
 
             async def interrupt(method, data):
-                result = await api(method, data)
+                result = await transport(method, data)
                 if failure == "withdraw":
                     await owner("disconnect", environment="telegram")
                 elif len(api.sent) == before + 2:

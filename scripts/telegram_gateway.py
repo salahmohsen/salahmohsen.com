@@ -1,13 +1,17 @@
 """Run under the isolated broker account, from the immutable project root."""
 
 import asyncio
+import fcntl
 import json
 import logging
+import os
 import re
 import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, FormData, web
+from telegram import Bot
 
 from archive_worker import CODEX, subscription
 from telegram_brain import Brain, Partner, STOP, require
@@ -15,6 +19,7 @@ from private_dialogue import Dialogue, TELEGRAM
 from telegram_dedicated import Dedicated
 from telegram_delivery import ProtectedSend, is_bot
 from telegram_proxy import Proxy, RateLimit
+from telegram_transport import BrainRequest, dedicated_api
 
 
 def checked(response):
@@ -171,6 +176,12 @@ async def configure(home, cfg, enabled, api, private_api, site, model):
     return proxy, dialogue, dedicated
 
 
+def lock_broker(home, resources):
+    directory = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+    resources.callback(os.close, directory)
+    fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 async def gateway(enabled):
     home = Path.home()
     cfg = json.loads((home / ".brain.json").read_text())
@@ -178,7 +189,8 @@ async def gateway(enabled):
     require(re.fullmatch(r"[1-9]\d{0,19}", owner) and re.fullmatch(r"[1-9]\d+:[\w-]+", bot)
             and re.fullmatch(bot.split(":")[0] + ":[0-9a-f]{64}", cfg["local"])
             and bot != cfg["local"] and re.fullmatch(r"[a-z0-9.-]+", cfg["host"]))
-    http = client()
+    resources = AsyncExitStack()
+    http = await resources.enter_async_context(client())
 
     async def site(path, body):
         headers = {"Authorization": "agents API-Key " + cfg["reader"],
@@ -194,12 +206,16 @@ async def gateway(enabled):
         return (await infer(http, body))["output"]
 
     try:
+        lock_broker(home, resources)
+        private_api = None
+        if enabled and cfg.get("telegram_mode") == "separate":
+            private = Bot(cfg["brain_bot"], request=BrainRequest(), get_updates_request=BrainRequest())
+            resources.push_async_callback(private.shutdown)
+            private_api = dedicated_api(private)
         proxy, dialogue, dedicated = await configure(
-            home, cfg, enabled, telegram_api(http, bot),
-            telegram_api(http, cfg["brain_bot"]) if enabled and cfg.get("telegram_mode") == "separate" else None,
-            site, model)
+            home, cfg, enabled, telegram_api(http, bot), private_api, site, model)
     except BaseException:
-        await http.close()
+        await resources.aclose()
         raise
 
     async def start(app):
@@ -209,7 +225,7 @@ async def gateway(enabled):
     async def shutdown(app):
         await proxy.stop()
         proxy.db.close()
-        await http.close()
+        await resources.aclose()
 
     app = web.Application(client_max_size=52 * 1024 * 1024)
     app.router.add_post("/bot{token}/{method}", proxy.handle)
