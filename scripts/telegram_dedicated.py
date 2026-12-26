@@ -1,11 +1,12 @@
 """The second bot consumes its own update stream without a local Bot API."""
 
 import asyncio
+import json
 import sqlite3
 import time
 import unicodedata
 
-from telegram_brain import Brain, PrivateFailure, SWITCHES, fresh
+from telegram_brain import Brain, PrivateFailure, SWITCHES, fresh, require
 from telegram_delivery import DeliveryUnknown, ProtectedSend
 from telegram_proxy import direct_text, private_notice
 
@@ -16,6 +17,18 @@ RESTART = ("No active chat. Send /incognito or /new and wait for confirmation.\n
 def slash(text):
     normalized = unicodedata.normalize("NFKC", text)
     return "".join(c for c in normalized if unicodedata.category(c) != "Cf").lstrip().startswith("/")
+
+
+def check_batch(updates, offset):
+    require(isinstance(updates, list))
+    previous = None
+    for update in updates:
+        require(isinstance(update, dict))
+        uid = update.get("update_id")
+        require(type(uid) is int and offset <= uid < 2**63)
+        if previous is not None:
+            require(uid > previous["update_id"] or json.dumps(update, sort_keys=True) == json.dumps(previous, sort_keys=True))
+        previous = update
 
 
 class Dedicated:
@@ -89,6 +102,7 @@ class Dedicated:
             while True:
                 updates = await self.api("getUpdates", dict(offset=offset, timeout=30,
                                                            allowed_updates=["message"]))
+                check_batch(updates, offset)
                 for update in updates:
                     await self.route(update)
                     offset = update["update_id"] + 1

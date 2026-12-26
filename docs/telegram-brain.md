@@ -18,6 +18,8 @@ Approved originals include sensitive writing in live diaries, reflections, notes
 
 ## Operator installation
 
+Prepare and check the [matched site, broker and worker release](brain-release.md) before any separately approved replacement. Preserve the existing routing mode and scheduler.
+
 1. Stage the merged SHA in a root-owned immutable checkout. Use Node 26 with `pnpm install --frozen-lockfile` including tsx, Python 3.14, Hermes v0.23.4 at `8fc0374447313e276f6b9a2764bfc750190c966a`, python-telegram-bot 22.8 and aiohttp 3.14.5. Confirm the imported Hermes source matches that checkout. Use its installed interpreter and put the pinned Hermes source on PYTHONPATH. The working directory is the site project root.
 2. Run under a separate unprivileged account with a private HOME and HERMES_HOME, umask 077, no shell tools, plugins, other logins, proxy overrides or writable imports. Use a fresh native ChatGPT singleton login. Keep the home's auth store writable for refresh. Disable core dumps, access logs, trace capture and debug logging. Use a dedicated service cgroup and terminate the whole group on shutdown. No worker, administrator or shared connector credentials.
 3. Before activation run `python scripts/telegram_gateway.py probe` under that account. It needs only the native login. Require completed Astra high, OK, no tools, storage off, and standard service. Inspect reported fields separately. The request omits tier, temperature and token cap. The client caps SSE at 1 MiB per call. A one-turn invitation closes before delivery and permits only one complete message of up to 4,096 characters. Stop on unexpected or unverified routing. No fallback.
