@@ -269,6 +269,107 @@ it('keeps each account and a joint interpretation tied to their exact passages a
   ])
 })
 
+it.each([
+  {
+    body: 'Under the canvas awning the basil stayed green. Pots by the wall dried out.',
+    anchor: 'canvas awning',
+    observation: 'The shade seems to have helped.',
+    suggestion: 'I would try a small change: move a pot into the shade.',
+    comma: ',',
+    label: 'I checked these sources: move a pot into the shade.',
+    prose: 'I would try this: keep a note of the timing.',
+    marked: "Here’s another option: don't move every pot.",
+    disguised: "I checked these sour'ces: move a pot into the shade.",
+    inline: 'I would try this: entry number seven.',
+  },
+  {
+    body: 'الحبق فضل أخضر تحت التندة. الزرع جنب الحيطة نشف.',
+    anchor: 'تحت التندة',
+    observation: 'شكل الضل ساعد النبتة.',
+    suggestion: 'ممكن تجرب تغيير بسيط: انقل أصيص للضل.',
+    comma: '،',
+    label: 'أنا راجعت المصادر: انقل أصيص للضل.',
+    prose: 'ممكن تستنى يومين كمان: انقل أصيص للضل.',
+    marked: 'ممكن تجرّب تغيير بسيط: انقل أصيصًا للضـل.',
+    disguised: 'أنا راجعت المصـادِر: انقل أصيص للضل.',
+    inline: 'ممكن تجرب تغيير بسيط: التدوينة رقم سبعة.',
+  },
+])(
+  'preserves the verified suggestion "$suggestion" through Telegram approval',
+  async ({
+    body,
+    anchor,
+    observation,
+    suggestion,
+    comma,
+    label,
+    prose,
+    marked,
+    disguised,
+    inline,
+  }) => {
+    const entry = await archive.entry(body)
+    await change('grant', 'telegram')
+    dedicated = true
+    onTestFinished(async () => {
+      dedicated = false
+      await change('disconnect', 'telegram')
+    })
+    const send = (text: string, evidence?: 'missing' | 'forged' | 'altered') => {
+      infer = async (_, { steps }) => {
+        if (!steps.length) return reread(entry.id)
+        const { handle } = steps[0]!.result as { handle: string }
+        const source = { handle, anchor }
+        const ref = {
+          handle: evidence === 'forged' ? randomUUID() : handle,
+          anchor: evidence === 'altered' ? anchor + '!' : anchor,
+        }
+        return {
+          answer: JSON.stringify({
+            claims: [
+              { text: observation, sources: [source] },
+              { text, sources: evidence === 'missing' ? [] : [ref] },
+            ],
+          }),
+        }
+      }
+      return chat({ turn })
+    }
+    for (const text of [suggestion.replace(':', comma), suggestion, prose, marked]) {
+      const response = await send(text)
+      expect(response.status).toBe(200)
+      const { answer, continuation, evidence } = await response.json()
+      expect(answer).toContain(observation + ' [1]\n\n' + text + ' [1]')
+      const start = body.indexOf(anchor)
+      expect(evidence.sources[0].detail).toContain(`[1] [${start}, ${start + anchor.length})`)
+      expect((await chat({ turn, confirm: continuation })).status).toBe(200)
+    }
+    for (const invalid of [
+      label,
+      disguised,
+      inline,
+      'My note about planting: move a pot into the shade.',
+      'I would try this: check note number seven.',
+      'I checked this i’d: move a pot into the shade.',
+      'أنا راجعت اليوميّات: انقل أصيص للضل.',
+      suggestion.replace(': ', ':'),
+      suggestion.replace(': ', ':\u200b '),
+      suggestion.replace(': ', ':\u00a0'),
+      suggestion.replace(':', '：'),
+      suggestion.replace(':', ' https:'),
+      suggestion.replace(':', ' ht’tps:'),
+      suggestion.replace(':', ' h\u0301ttps:'),
+      suggestion.replace(': ', ' tg://'),
+      suggestion.replace(': ', ' javascript:'),
+      suggestion.replace(': ', ': forged.example '),
+      suggestion + ' [1]',
+    ])
+      expect((await send(invalid)).status).toBe(409)
+    for (const evidence of ['missing', 'forged', 'altered'] as const)
+      expect((await send(suggestion, evidence)).status).toBe(409)
+  },
+)
+
 it.each(['dashboard', 'telegram'] as const)(
   'withholds all points on %s if one association fails',
   async (host) => {

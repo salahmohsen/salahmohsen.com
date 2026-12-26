@@ -10,7 +10,8 @@ const maxSources = 11
 export const citationGuide = `Use plain conversation without tools for ordinary turns, including follow-ups that need no archive claims. Never make archive claims or supply references in that mode. Reopen evidence this turn even for a follow-up about an earlier reading.
 After any tool, answer only with JSON. If insufficient, return {"insufficient":true}. Otherwise return {"claims":[{"text":"one point in your own words","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}]}.
 Lead with a direct answer. Give each substantial point its own short paragraph without line breaks and just the passages that bear on it. Write as a conversation, without labels. Attribute reports, distinguish a quoted speaker from the writer and leave unknown speakers unknown. Signal your own interpretation and say what remains open. Preserve conditions, changes of mind and contrary accounts with their own evidence. Don't invent agreement or infer a negative from silence. A nearby mention is not support. Narrow or omit unsupported points.
-Use at most ${maxSources} source pairs in total. Copy a short unique phrase verbatim (up to 240 characters) from each relevant passage. Never cite search or browse results. The site adds references and dates. In text use plain words and simple punctuation, no quotes, references, digits, dates, links, markup or copied text.`
+Use at most ${maxSources} source pairs in total. Copy a short unique phrase verbatim (up to 240 characters) from each relevant passage. Never cite search or browse results. The site adds references and dates. In claim text use plain words, commas and sentence endings. No quotes, references, digits, dates, links, markup or copied text.
+Prefer a comma or a new sentence. Use a colon only once in a single sentence with at least three plain English or Arabic words on each side, a single space after it and no other punctuation except the final period. Never use it for labels, sources or links.`
 
 const source = z.strictObject({
   handle: z.uuid(),
@@ -42,16 +43,44 @@ const citationMarkup =
 
 const sectionHeading =
   /(^|\n\n)#{2,3} ([A-Za-z]+(?: [A-Za-z]+)*|[ء-غف-ي]+(?: [ء-غف-ي]+)*)(?=\n\n\p{L})/gu
-const englishReferenceHeading =
-  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes?|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?|id)\b/iu
-const arabicReferenceHeading =
-  /تدوين|يومي|بي?بليو[جغ]رافيا|(?:مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هة]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
+const englishReference =
+  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?|id)\b/iu
+const arabicReference =
+  /تدوين|بي?بليو[جغ]رافيا|(?:يومي(?:[هة]|ات)?|مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هة]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
+const noteLabel = /\bnote\b/iu
+const inlineNote = /^note\b|\bnote(?:$| (?:no|number)\b)/iu
+
+function referenceLabel(text: string) {
+  return englishReference.test(text) || arabicReference.test(text)
+}
 
 function telegramProse(text: string) {
   return text.replace(sectionHeading, (heading, gap: string, title: string) =>
-    englishReferenceHeading.test(title) || arabicReferenceHeading.test(title)
+    referenceLabel(title) || noteLabel.test(title) || title.includes('يومي')
       ? heading
       : gap + title,
+  )
+}
+
+const clause = /^(?:(?:[A-Za-z]+ ){2,}[A-Za-z]+|(?:[ء-غف-ي]+ ){2,}[ء-غف-ي]+)$/u
+const scheme = /\b(?:https?|ftp|file|mailto|tel|sms|tg|data|javascript)$/iu
+const internalApostrophe = /(?<=\p{L})['’](?=\p{L})/gu
+
+function clauseWords(part: string) {
+  return part.replace(/(?<=[ء-غف-ي])[\u064b-\u0652\u0670ـ]+/gu, '').replace(internalApostrophe, '')
+}
+
+function readingCharacters(text: string, plain: string) {
+  if (!plain.includes(':')) return /^[\p{L}\p{Zs}.,!?،؛؟…–—-]+$/u.test(plain)
+  const [lead, detail, extra] = text.replace(/\.$/u, '').split(': ').map(clauseWords)
+  return (
+    !!lead &&
+    !!detail &&
+    extra === undefined &&
+    !scheme.test(lead) &&
+    !noteLabel.test(lead) &&
+    !inlineNote.test(detail) &&
+    [lead, detail].every((part) => clause.test(part) && !referenceLabel(part))
   )
 }
 
@@ -59,11 +88,11 @@ function prose(text: string, reading: boolean) {
   const plain = text
     .normalize('NFKC')
     .replace(/[\p{Cf}\p{M}ـ]/gu, '')
-    .replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
+    .replace(internalApostrophe, '')
   if (locator.test(plain) || citationMarkup.test(plain)) return unavailable()
   if (
     reading &&
-    (!/^[\p{L}\p{Zs}.,!?،؛؟…–—-]+$/u.test(plain) ||
+    (!readingCharacters(text, plain) ||
       !/\p{L}/u.test(plain) ||
       /\p{L}\.\p{L}{2}/u.test(plain) ||
       /\p{Bidi_Control}/u.test(text))
