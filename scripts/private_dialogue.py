@@ -12,20 +12,10 @@ from uuid import UUID, uuid4
 from aiohttp import web
 
 from telegram_brain import Admission, PrivateFailure, SWITCHES, require
-from telegram_delivery import DeliveryUnknown, parts, source_keyboard
+from telegram_delivery import CONFIRMATION, DeliveryUnknown, parts, source_keyboard
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
 TELEGRAM = "archive/conversation/telegram"
-CONFIRMATION = {
-    "/new": ("Fresh temporary Brain chat. Incognito is off.\n"
-             "بدأنا محادثة مؤقتة جديدة في برين. وضع التخفّي مقفول."),
-    "/incognito": ("Incognito is on. Only this chat, with the same read access. Send /new to leave.\n"
-                   "وضع التخفّي شغّال. هنبدأ من غير الكلام اللي فات، بنفس إذن القراءة. ابعت /new عشان تخرج."),
-}
-TEMPORARY = ("Follow up within 10 minutes. Brain saves no chat and learns nothing from it. "
-             "Telegram may keep messages. Delivery and security IDs remain.\n"
-             "تقدر تكمّل خلال عشر دقايق. برين مش بيحفظ المحادثة ولا بيتعلّم منها. "
-             "الرسائل ممكن تفضل في تيليجرام، ومعرّفات التوصيل والأمان بتفضل موجودة.")
 
 
 def action(output, allowed):
@@ -149,7 +139,7 @@ class Dialogue:
         require(approval.get("approved") is True)
         turn.verify()
         try:
-            mid = await deliver(CONFIRMATION[turn.text] + "\n" + TEMPORARY, after=int(turn.message))
+            mid = await deliver(CONFIRMATION[turn.text], after=int(turn.message))
             turn.verify()
         except Exception:
             raise DeliveryUnknown() from None

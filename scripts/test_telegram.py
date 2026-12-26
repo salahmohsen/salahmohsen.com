@@ -18,7 +18,7 @@ from telegram.error import RetryAfter
 
 from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
-from telegram_delivery import DeliveryUnknown, ProtectedSend, parts, source_keyboard
+from telegram_delivery import CONFIRMATION, DeliveryUnknown, ProtectedSend, parts, source_keyboard
 from telegram_gateway import client, completed, configure, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
 
@@ -112,6 +112,42 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
                 return bad
             with self.assertRaises(DeliveryUnknown):
                 await ProtectedSend(invalid, OWNER, "12345")(text)
+
+    async def test_switch_receipts_are_bound_to_the_plain_confirmation(self):
+        text = CONFIRMATION["/incognito"]
+        commands = [dict(type="bot_command", offset=o, length=4) for o in (65, 152)]
+        valid = dict(receipt(17, text), entities=commands)
+
+        async def api(method, data):
+            return sent
+
+        send = ProtectedSend(api, OWNER, "12345")
+        for options in (None, {}, {"is_disabled": False}, {"is_disabled": 1},
+                        {"is_disabled": True, "url": "https://example.invalid"}):
+            sent = dict(valid, link_preview_options=options)
+            with self.assertRaises(DeliveryUnknown):
+                await send(text, after=16)
+        for change in (dict(text=text + " "), dict(entities=None), dict(entities=commands[:1]),
+                       dict(entities=commands[::-1]), dict(entities=commands * 2),
+                       dict(entities=[dict(commands[0], offset=65.0), commands[1]]),
+                       dict(entities=[commands[0], dict(commands[1], length=3)]),
+                       dict(entities=[dict(commands[0], type="text_link", url="https://example.invalid"),
+                                      commands[1]]),
+                       dict(forward_origin={}), dict(reply_markup={}), dict(sender_chat={}),
+                       dict(chat=dict(id=1, type="private")), dict(chat=dict(id=int(OWNER), type="group")),
+                       {"from": dict(id=67890, is_bot=True)}, dict(has_protected_content=False)):
+            sent = dict(valid, **change)
+            with self.assertRaises(DeliveryUnknown):
+                await send(text, after=16)
+        for sent in (dict(valid, text=CONFIRMATION["/new"]), receipt(17, "https://example.invalid")):
+            with self.assertRaises(DeliveryUnknown):
+                await send(sent["text"], after=16)
+        sent = valid
+        self.assertEqual(await send(text, after=16), 17)
+        with self.assertRaises(DeliveryUnknown):
+            await send(text, after=16)
+        sent = dict(valid, message_id=19, link_preview_options={"is_disabled": True})
+        self.assertEqual(await send(text, after=18), 19)
 
     def test_source_buttons_reject_supplied_destinations(self):
         source = dict(key=str(uuid4()), label="Note", detail="unknown")
@@ -679,7 +715,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                 if fault == "old":
                     sent["message_id"] = i * 100
                 elif fault == "preview":
-                    sent.pop("link_preview_options")
+                    sent["link_preview_options"] = {"is_disabled": False}
                 elif fault == "quote":
                     sent["quote"] = {}
                 else:
@@ -1047,11 +1083,27 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 frames.append(history)
                 return [message("احتمال تاني.")]
 
+            async def send(request):
+                data = await request.json()
+                result = await new("sendMessage", data)
+                result["message_id"] = max(result["message_id"], latest + 1)
+                result["from"].update(first_name="Synthetic", username="fixture_bot")
+                result.pop("link_preview_options")
+                if "Incognito is on" in data["text"]:
+                    result["entities"] = [dict(type="bot_command", offset=o, length=4) for o in (65, 152)]
+                return web.json_response(dict(ok=True, result=result))
+
+            app = web.Application()
+            app.router.add_post("/sendMessage", send)
+            server = await self.enterAsyncContext(TestServer(app))
+            http = await self.enterAsyncContext(ClientSession())
+
             async def api(method, data):
-                result = await new(method, data)
-                if method == "sendMessage":
-                    result["message_id"] = max(result["message_id"], latest + 1)
-                if method == "sendMessage" and "Incognito is on" in data["text"]:
+                if method != "sendMessage":
+                    return await new(method, data)
+                async with http.post(server.make_url("/sendMessage"), json=data) as response:
+                    result = await telegram_result(response)
+                if "Incognito is on" in data["text"]:
                     sending.set()
                     await release.wait()
                 return result
