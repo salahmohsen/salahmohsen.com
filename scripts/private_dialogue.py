@@ -190,15 +190,15 @@ class Dialogue:
             raise
 
     async def request_turn(self, turn, fields):
-        result = await self.site(TELEGRAM, dict(turn=turn.sid, **fields))
-        if "turnId" not in result:
-            return result
-        require(not fields and turn.text not in SWITCHES and set(result) == {"turnId", "pollAfterMs"})
-        turn_id = str(UUID(result["turnId"]))
-        delay = result["pollAfterMs"]
-        require(type(delay) is int and 2000 <= delay <= 3000)
-        target = dict(turn=turn.sid, turnId=turn_id)
+        target = dict(turn=turn.sid)
         try:
+            result = await self.site(TELEGRAM, dict(target, **fields))
+            if "turnId" not in result:
+                return result
+            require(not fields and turn.text not in SWITCHES and set(result) == {"turnId", "pollAfterMs"})
+            target["turnId"] = str(UUID(result["turnId"]))
+            delay = result["pollAfterMs"]
+            require(type(delay) is int and 2000 <= delay <= 3000)
             while True:
                 await self.poll_wait(delay / 1000)
                 result = await self.site(TELEGRAM, dict(target, action="poll"))
@@ -206,8 +206,9 @@ class Dialogue:
                     return result
                 require(result == {"status": "running"})
         except BaseException:
-            async with asyncio.timeout(2):
-                await self.site(TELEGRAM, dict(target, action="cancel"))
+            if not fields and turn.text not in SWITCHES:
+                async with asyncio.timeout(2):
+                    await self.site(TELEGRAM, dict(target, action="cancel"))
             raise
 
     async def exchange(self, turn, **fields):

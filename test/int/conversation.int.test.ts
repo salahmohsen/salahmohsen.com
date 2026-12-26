@@ -1410,9 +1410,11 @@ it('binds the in-flight question to its login and aborts on stop', async () => {
     expect((await request(poll, other)).status).toBe(409)
     expect((await request(cancel, other)).status).toBe(409)
     expect(await (await request(poll)).json()).toEqual({ status: 'running' })
+    connected = false
     expect(await (await request(cancel)).json()).toEqual({ status: 'cancelled' })
     expect(signal.aborted).toBe(true)
   } finally {
+    connected = true
     held.resolve()
   }
   expect((await request(poll)).status).toBe(409)

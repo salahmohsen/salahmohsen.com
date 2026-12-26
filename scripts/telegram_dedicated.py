@@ -72,7 +72,10 @@ class Dedicated:
         chunks.sort(key=lambda u: (u["message"]["message_id"], u["update_id"]))
         last = chunks[-1]
         text = "\n".join(u["message"]["text"] for u in chunks)
-        await self.chat(dict(last, message=dict(last["message"], text=text)))
+        message = dict(last["message"], text=text)
+        if len(chunks) > 1:
+            message.pop("entities", None)
+        await self.chat(dict(last, message=message))
 
     async def chat(self, update):
         dialogue = self.brain.dialogue

@@ -440,6 +440,8 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
 
         async def site(path, body):
             self.assertEqual(path, TELEGRAM)
+            if body.get("action") == "cancel":
+                return dict(status="cancelled")
             attempts.append(body)
             if len(attempts) == 1:
                 self.started.set()
@@ -690,6 +692,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         proxy, dialogue, private = await self.start(cfg, site=site)
         dialogue.poll_wait = advance_time
         chunks = [update(i, str(i) * 4096) for i in (2, 1, 4, 3)]
+        chunks[2]["message"]["entities"] = [dict(type="text_link", offset=0, length=4,
+                                               url="https://example.invalid")]
         for chunk in chunks:
             await private.route(chunk)
         await private.task
@@ -727,6 +731,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
 
         async def site(path, body):
             calls.append(body)
+            if body.get("action") == "cancel":
+                return dict(status="cancelled")
             started.set()
             await asyncio.Future()
 
@@ -756,6 +762,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                 task = private.task
                 await private.route(update(101, "/stop"))
                 self.assertTrue(task.cancelled())
+                self.assertEqual(calls, [calls[0], dict(turn=calls[0]["turn"], action="cancel")])
         proxy.db.close()
         _, _, again = await self.start(cfg, site=site)
         await again.route(accepted)
@@ -768,6 +775,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         turns = asyncio.Queue()
 
         async def site(path, body):
+            if body.get("action") == "cancel":
+                return dict(status="cancelled")
             turns.put_nowait(body["turn"])
             await asyncio.Future()
 

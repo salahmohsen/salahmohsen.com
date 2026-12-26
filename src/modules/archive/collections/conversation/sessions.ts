@@ -155,16 +155,15 @@ export class Conversations {
     return { key, session, prior, pending }
   }
 
-  cancelTelegram(admission: string, turnId: string) {
-    const session = this.sessions.get('telegram')
-    if (
-      !session?.pending ||
-      session.pending.id !== turnId ||
-      session.pending.admission !== admission
-    )
-      throw new ConversationError('restart')
-    this.retire('telegram', session)
-    return { status: 'cancelled' }
+  cancel(admission: string, turnId?: string) {
+    for (const session of this.sessions.values()) {
+      const pending = session.pending
+      if (pending?.admission !== admission || (turnId && pending.id !== turnId)) continue
+      pending.controller.abort()
+      session.pending = undefined
+      return { status: 'cancelled' }
+    }
+    throw new ConversationError('restart')
   }
 
   private release(key: string, session: Session, pending: Pending) {
@@ -181,17 +180,12 @@ export class Conversations {
     req: PayloadRequest,
     actor: Principal,
     identity: string,
-    input: { action: 'poll' | 'cancel'; turnId: string; signal: AbortSignal },
+    input: { turnId: string; signal: AbortSignal },
   ) {
     const { key, session } = this.session(actor)
     const pending = session.pending
     if (!pending || pending.id !== input.turnId || identity !== pending.identity)
       throw new Error('Unavailable')
-    if (input.action === 'cancel') {
-      pending.controller.abort()
-      session.pending = undefined
-      return { status: 'cancelled' }
-    }
     if (pending.failure) {
       session.pending = undefined
       return { status: 'failed', error: pending.failure }

@@ -18,11 +18,13 @@ import { observed, withhold } from './failure'
 import type { Admission, Broker } from './broker'
 
 const closed = () => reply({ error: 'Unavailable' }, 409)
+const interrupt = z.strictObject({ turn: z.uuid(), action: z.literal('cancel') })
 const event = z.union([
+  interrupt,
   z.strictObject({ turn: z.uuid(), confirm: z.uuid().optional() }),
   turnControl.extend({ turn: z.uuid() }),
 ])
-type Operation = z.infer<typeof turnControl>
+type Operation = z.infer<typeof turnControl> | z.infer<typeof interrupt>
 function refuse(): never {
   return withhold('identity_recheck')
 }
@@ -170,6 +172,10 @@ function delivery(live: Awaited<ReturnType<Broker['inspect']>>, identity: string
   return { deliveryIdentity: identity, sourceLinks: live.sourceLinks }
 }
 
+function cancellationKey(actor: Principal, admission: Admission) {
+  return digest([actor.owner, actor.environment, actor.session, admission.turn])
+}
+
 function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, broker?: Broker) {
   async function dashboardBoundary(req: PayloadRequest, principal: Principal) {
     const grant = await status(req, principal, 'dashboard')
@@ -180,7 +186,7 @@ function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, 
     req: PayloadRequest,
     actor: Principal,
     { confirm, signal, ...admission }: Admission & { confirm?: string; signal: AbortSignal },
-    turn?: Extract<Control, { action: 'ask' | 'boundary' | 'reset' }> | Operation,
+    turn?: Extract<Control, { action: 'ask' | 'boundary' | 'reset' }> | z.infer<typeof turnControl>,
   ) {
     if (!broker) throw new ConversationError('access')
     const boundary = admission.turn ? chats.boundary(actor).boundary : undefined
@@ -212,7 +218,7 @@ function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, 
       {
         boundary,
         identity,
-        admission: admission.turn,
+        admission: cancellationKey(actor, admission),
         signal,
         ...(turn ?? telegramInput(live)),
         ...transport,
@@ -225,10 +231,12 @@ function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, 
     req: PayloadRequest,
     actor: Principal,
     admission: Admission & { confirm?: string },
-    turn?: Parameters<typeof answer>[3],
+    turn?: Parameters<typeof answer>[3] | Operation,
   ) => {
-    if (turn?.action === 'cancel' && admission.turn)
-      return reply(chats.cancelTelegram(admission.turn, turn.turnId))
+    if (turn?.action === 'cancel')
+      return reply(
+        chats.cancel(cancellationKey(actor, admission), 'turnId' in turn ? turn.turnId : undefined),
+      )
     const timeout = AbortSignal.timeout(1800)
     const result = await Promise.race([
       answer(
