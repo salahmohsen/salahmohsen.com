@@ -262,7 +262,7 @@ export class Conversations {
           },
         })
         active()
-        const reply = formatReply(released, mode, session.host, turn.sourceLinks)
+        const reply = formatReply(released, mode, session.host, turn)
         messages.push({ role: 'assistant', text: reply.answer })
         locations.push(reply.ranges)
         pending.result = { context: context(mode, messages, locations), reply }

@@ -6,6 +6,9 @@ from uuid import UUID
 
 from wcwidth import iter_graphemes
 
+MESSAGE_LIMIT = 4096
+SOURCE_LIMIT = 16
+
 TOO_LONG = ("That paste exceeds 24,000 UTF-16 units. Send a shorter question.\n"
             "النص أطول من ٢٤٬٠٠٠ وحدة UTF-16. ابعت سؤال أقصر.")
 TEMPORARY = ("Follow up within 10 minutes. Brain saves no chat and learns nothing from it. "
@@ -28,13 +31,13 @@ def parts(text):
     if not text or len(text.encode("utf-16-le")) > 65536:
         raise ValueError("Invalid answer")
     chunks = []
-    while len(text) > 4096:
+    while len(text) > MESSAGE_LIMIT:
         end = line = space = 0
         for cluster in iter_graphemes(text):
-            if end + len(cluster) > 4096:
+            if end + len(cluster) > MESSAGE_LIMIT:
                 break
             end += len(cluster)
-            if end >= 2048 and cluster.isspace():
+            if end >= MESSAGE_LIMIT // 2 and cluster.isspace():
                 space = end
                 if "\n" in cluster:
                     line = end
@@ -57,14 +60,16 @@ def is_bot(actor, bot):
 def source_keyboard(host, evidence):
     locale = evidence["locale"]
     sources = evidence["sources"]
-    if not re.fullmatch(r"[a-z0-9.-]+", host) or locale not in ("ar", "en") or not 1 <= len(sources) <= 11:
+    if not re.fullmatch(r"[a-z0-9.-]+", host) or locale not in ("ar", "en") or not 1 <= len(sources) <= SOURCE_LIMIT:
         raise ValueError("Invalid sources")
     root = f"https://{host}/admin?read=source&locale={locale}#source="
     rows = []
+    seen = set()
     for source in sources:
         key = source["key"]
-        if str(UUID(key)) != key or set(source) != {"key", "label", "detail"}:
+        if key in seen or str(UUID(key)) != key or set(source) != {"key", "label", "detail"}:
             raise ValueError("Invalid source")
+        seen.add(key)
         rows.append([dict(text=source["label"], url=root + key)])
     return dict(inline_keyboard=rows)
 
@@ -91,7 +96,7 @@ class ProtectedSend:
         self.last = 0
 
     async def __call__(self, text, *, keyboard=None, after=None):
-        if not 0 < len(text) <= 4096:
+        if not 0 < len(text) <= MESSAGE_LIMIT:
             raise ValueError("Invalid message")
         try:
             async with asyncio.timeout(10):

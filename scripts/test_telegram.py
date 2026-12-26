@@ -249,6 +249,15 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 source_keyboard("fixture.invalid", dict(locale="en", sources=[invalid]))
 
+    def test_source_keyboard_capacity(self):
+        sources = [dict(key=str(uuid4()), label=str(i), detail="unknown") for i in range(17)]
+        for locale in ("ar", "en"):
+            keyboard = source_keyboard("fixture.invalid", dict(locale=locale, sources=sources[:16]))
+            self.assertEqual(len(keyboard["inline_keyboard"]), 16)
+            for invalid in (sources, [], sources[:2] * 2):
+                with self.assertRaises(ValueError):
+                    source_keyboard("fixture.invalid", dict(locale=locale, sources=invalid))
+
     async def test_single_use_answer_is_never_split(self):
         api = Telegram(12345)
         async def partner(turn, ids, question, send):
@@ -1166,6 +1175,59 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     return reply
         return cfg, site, owner
 
+    async def test_deep_sources_on_final_protected_part(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            cfg, site, owner = await self.site_fixture(folder)
+            samples = cfg.pop("samples")[:15]
+            old, new = Telegram(12345), Telegram(56789)
+
+            async def infer(body):
+                opened = [json.loads(item["output"]) for item in body["input"]
+                          if item.get("type") == "function_call_output"]
+                index = len(opened)
+                if index < len(samples):
+                    return [dict(type="function_call", name="reread_original", call_id=str(index),
+                                 arguments=json.dumps(dict(entryId=samples[index])))]
+                passages = [(row, "Rain مطر" if "Rain" in row["passage"] else "Drought جفاف")
+                            for row in opened]
+                return [grounded(*(claim(reading, passages[i % 15], passages[(i + 1) % 15])
+                                   for i in range(40)))]
+
+            Proxy(Path(folder) / ".brain.sqlite", cfg, old, None).db.close()
+            proxy, dialogue, private = await configure(Path(folder), separate(cfg), True, old, new, site, infer)
+            self.addCleanup(proxy.db.close)
+            self.addCleanup(private.db.close)
+            self.addAsyncCleanup(private.stop)
+            private.started -= 1
+            private.debounce = 0
+            dialogue.poll_wait = advance
+            async with aclosing(dialogue.serve(None)) as listener:
+                await anext(listener)
+                await private.route(update(1, "Hello"))
+                await private.task
+                await owner("grant", environment="telegram", scope="with-diaries")
+                for mid, (question, phrase) in enumerate((("Compare", "Maybe the seasons changed. "),
+                                                          ("قارن", "يمكن الجو اتغير مع الوقت. ")), 2):
+                    reading = (phrase * 9).strip()
+                    start = len(new.sent)
+                    await private.route(update(mid, question))
+                    await private.task
+                    batch = new.sent[start:]
+                    text = "".join(item["text"] for item in batch)
+                    self.assertGreater(len(text), 10000)
+                    self.assertEqual(text.count(reading), 40)
+                    for item in batch:
+                        self.assertTrue(item["protect_content"])
+                        self.assertTrue(item["link_preview_options"]["is_disabled"])
+                        self.assertLessEqual(len(item["text"]), 4096)
+                    self.assertTrue(all("reply_markup" not in item for item in batch[:-1]))
+                    rows = batch[-1]["reply_markup"]["inline_keyboard"]
+                    self.assertEqual(len(rows), 15)
+                    self.assertEqual(len({button["url"] for button, in rows}), 15)
+                    for (button,), entry in zip(rows, samples, strict=True):
+                        self.assertIn(str(entry), button["text"])
+                        self.assertIn(button["text"], text)
+
     async def test_dedicated_sources_open_only_while_authorized_and_never_replay(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
             cfg, site, owner = await self.site_fixture(folder)
@@ -1687,7 +1749,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     previous, answer = answer, "فيه احتمال تاني."
                     self.assertEqual(await ask(3, "وإيه العكس؟"), [answer])
                     self.assertEqual([m["content"] for m in histories[-1]], ["What changed?", previous, "وإيه العكس؟"])
-                    for mid, size in enumerate((4096, 4097, 11800), 4):
+                    for mid, size in enumerate((4096, 4097, 12000), 4):
                         answer = "https://example.invalid/\n".ljust(size, "س")
                         chunks = await ask(mid, "Check length")
                         self.assertEqual(len(chunks), (size + 4095) // 4096)

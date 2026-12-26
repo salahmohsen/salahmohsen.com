@@ -1,7 +1,6 @@
 import { z } from 'zod'
-import { question, type Mode } from '../../model/conversation'
+import { dashboardReplyLimit, question, type Mode } from '../../model/conversation'
 import type { Principal, trustedRead } from '../access/trust'
-import { dashboardLimits } from './citations'
 import { inference, maxExchanges, type Message } from './dialogue'
 import { turnTime } from './time'
 
@@ -22,7 +21,7 @@ type History = {
 }
 
 const id = z.uuid()
-const answer = z.string().max(dashboardLimits.answer).trim().min(1)
+const answer = z.string().max(dashboardReplyLimit).trim().min(1)
 const request = z.strictObject({
   boundary: id,
   continuation: id,

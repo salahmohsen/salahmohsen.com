@@ -10,7 +10,9 @@ export function webStopped(result: WebResult) {
     ? result.reason
     : undefined
 }
-export type WebResult = { reason: WebFailure } | { content: string; creditsCost?: number }
+export type WebResult =
+  | { reason: WebFailure | 'timeout' }
+  | { content: string; creditsCost?: number }
 export type WebAccessProvider = {
   checkHealth: () => Promise<'connected' | Exclude<WebFailure, 'blocked' | 'budget'>>
   turn: (

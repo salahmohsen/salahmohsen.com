@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { it, expect } from 'vitest'
+import { it, expect, vi, onTestFinished } from 'vitest'
 import { firecrawl } from './firecrawl'
 
 const url = 'https://x.com/example/status/123?lang=ar'
@@ -24,6 +24,36 @@ function provider(reply: () => Response, addresses = ['93.184.216.34']) {
   })!
   return { client, calls, turn: client.turn(url + ' ' + query, all, signal) }
 }
+
+it('logs only the operation, fixed outcome and elapsed milliseconds for each action', async () => {
+  const log = vi.spyOn(console, 'info')
+  onTestFinished(() => log.mockRestore())
+  const body = 'synthetic private response'
+  const page = provider(() => Response.json({ success: true, data: { markdown: body } }))
+  await page.turn.readPastedUrl!(url)
+  await page.turn.readPastedUrl!(url + '/changed')
+  for (const status of [402, 429, 500]) {
+    await provider(() => new Response(body, { status })).turn.searchWeb!(query)
+  }
+  const timeout = AbortSignal.abort(new DOMException(body, 'TimeoutError'))
+  await page.client.turn(url, all, timeout).readPastedUrl!(url)
+  expect(log.mock.calls).toEqual([
+    [expect.stringMatching(/^\[archive-web\] action=read_pasted_url outcome=ok durationMs=\d+$/u)],
+    [
+      expect.stringMatching(
+        /^\[archive-web\] action=read_pasted_url outcome=blocked durationMs=\d+$/u,
+      ),
+    ],
+    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_402 durationMs=\d+$/u)],
+    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_429 durationMs=\d+$/u)],
+    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=error durationMs=\d+$/u)],
+    [
+      expect.stringMatching(
+        /^\[archive-web\] action=read_pasted_url outcome=timeout durationMs=\d+$/u,
+      ),
+    ],
+  ])
+})
 
 it('boots without a credential and only checks credit status on request', async () => {
   expect(firecrawl()).toBeUndefined()

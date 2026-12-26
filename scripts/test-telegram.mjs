@@ -103,7 +103,7 @@ try {
       samples.push(id)
     }
   }
-  send({ owner, agent, telegram, entry, tag })
+  send({ owner, agent, telegram, entry, tag, samples })
   const pending = new Set()
   for await (const line of createInterface({ input: process.stdin })) {
     const reply = dispatch(JSON.parse(line))

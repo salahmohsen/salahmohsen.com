@@ -4,7 +4,7 @@
 
 ## Build and check offline
 
-Use a trusted full checkout including #39, an independently selected full commit ID `REV`, and a new private output directory `OUT` outside the checkout. Keep the prior approved bundle. Use Python 3.14 with bytecode writes off. Build from the commit even when the working tree contains other files.
+Use a trusted full checkout including #43, an independently selected full commit ID `REV`, and a new private output directory `OUT` outside the checkout. Keep the prior approved bundle. Use Python 3.14 with bytecode writes off. Build from the commit even when the working tree contains other files.
 
 ```sh
 python3.14 -B scripts/brain_release.py bundle "$REV" "$OUT"
@@ -39,7 +39,9 @@ Repeat the checks for each staged interpreter. Require a clean Hermes tree, its 
 3. The [signed worker](archive-worker.md) has its own account, HOME, HERMES_HOME, native subscription, signing key and host pin. No Telegram credentials, broker socket, site login or provider API key. Preserve the baseline, exclusions, lease, request timestamp, attempts and daily counters in site KV. No refresh, inference fallback or new grant.
 4. Preserve the [broker installation rules](telegram-brain.md), including no body, header, debug or trace logging. The dedicated client uses [standalone Bot](https://docs.python-telegram-bot.org/en/v22.8/telegram.bot.html#telegram.Bot.do_api_request) with separate requests for long polling and other calls. The raw result API emits a static method advisory. It keeps nulls and field presence intact for Brain checks. Typed messages collapse omitted and null preview options. The ordinary proxy continues handling ordinary files, forms and offsets independently.
 
-## Async conversations require a matched pair
+## Async conversations and deep replies require a matched pair
+
+The deep reply release raises the keyboard ceiling from 11 to 16 distinct originals. An older broker can reject a valid reply before sending any part. Hold traffic before the site auto-deploy and replace both components together. Confirm all buttons arrive on the final protected part. Coordinated preflight requires #43 (`deffc466bbb32bd614a501bdd8926f1c2c10d73d`) or a descendant. Use the previously verified matched set for rollback, with #43 as the earliest compatible async baseline.
 
 The site and broker must cross the async conversation change together. Use the coordinated procedure below for upgrade and rollback. Preflight refuses broker-only replacement across a change to the conversation protocol model. Keep one site process behind one replica for admission, polling, release and cancellation. A restart discards in-flight work. Do not replay a paste or restore earlier receipt files. There is no transcript migration.
 
@@ -64,6 +66,6 @@ This also verifies the previous immutable broker source tree against its Git arc
 
 Only with separate operational approval, pause worker dispatch and its existing job. Quiesce turns and stop ordinary polling, the broker group and the old site before replacement. Confirm zero overlapping processes, webhooks or external pollers. Reconcile uncertain work without replay. Preserve the receipt files and any journals in place, handover epoch, boundary IDs, permits, grants and KV. Never restore an older data snapshot with older code.
 
-Preflight the whole matched set again. Restore one site, then one isolated broker, then the ordinary gateway through its proxy only when separately authorized. Sessions restart empty. Keep the worker paused pending its own checks and authorization. If checks fail, keep polling stopped and restore the previous verified matched set using the same procedure. Use only revisions retaining #39 and the same routing and schema protections. Follow the [hold procedure](telegram-brain.md#separate-bots-only-after-explicit-cutover-approval) if isolation is uncertain. No migration, reset, pending-update drop or replay.
+Preflight the whole matched set again. Restore one site, then one isolated broker, then the ordinary gateway through its proxy only when separately authorized. Sessions restart empty. Keep the worker paused pending its own checks and authorization. If checks fail, keep polling stopped and restore the previous verified matched set using the same procedure. Use only revisions retaining #43 and the same routing and schema protections. Follow the [hold procedure](telegram-brain.md#separate-bots-only-after-explicit-cutover-approval) if isolation is uncertain. No migration, reset, pending-update drop or replay.
 
 For rehearsal run `"$VENV/bin/python" -B scripts/test_brain_release.py -v` in the full Git checkout with the pinned Hermes source on PYTHONPATH and Node on PATH. Follow [the synthetic suites](telegram-brain.md#synthetic-verification-and-rollback). Check both staged revisions, deliberately mix components and require refusal. With fictional input only, reopen the same two temporary SQLite stores on upgrade, restart and rollback. Check ordinary boundary, dedicated duplicate and stale switch rejection, empty continuation and unchanged worker high water marks. Never use live state as a fixture.

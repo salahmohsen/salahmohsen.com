@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { z } from 'zod'
 import {
   conversationPath,
+  dashboardReplyLimit,
   evidence,
   idleWindow,
   command,
@@ -16,7 +17,7 @@ import { post } from './requests'
 const admitted = z.strictObject({ turnId: z.uuid(), pollAfterMs: z.int().min(2000).max(3000) })
 const reply = z.strictObject({
   status: z.literal('completed'),
-  answer: z.string().max(4000).regex(/\S/),
+  answer: z.string().max(dashboardReplyLimit).regex(/\S/),
   continuation: z.uuid(),
   evidence: evidence.optional(),
 }) satisfies z.ZodType<Answer>

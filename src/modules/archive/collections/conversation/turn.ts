@@ -43,10 +43,12 @@ export function formatReply(
   released: Awaited<ReturnType<typeof readReply>>,
   mode: Mode,
   host: Environment,
-  sourceLinks?: boolean,
+  { sourceLinks, deliveryIdentity }: Turn,
 ) {
   const linked = mode !== 'incognito' && (host === 'dashboard' || sourceLinks)
   const answer = linked && sourceLinks && released.grouped ? released.grouped : released.answer
+  if (host === 'telegram' && !deliveryIdentity && answer.length > 4096)
+    throw new ConversationError('length')
   return {
     answer,
     evidence: linked ? released.evidence : undefined,

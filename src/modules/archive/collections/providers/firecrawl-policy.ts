@@ -70,6 +70,24 @@ type Transport = (
   body: { url: string } | { query: string },
   signal: AbortSignal,
 ) => Promise<WebResult>
+
+function outcome(result: WebResult) {
+  if ('content' in result) return 'ok'
+  switch (result.reason) {
+    case 'credits_exhausted':
+      return 'http_402'
+    case 'rate_limited':
+      return 'http_429'
+    case 'timeout':
+      return 'timeout'
+    case 'blocked':
+    case 'budget':
+      return 'blocked'
+    case 'unavailable':
+      return 'error'
+  }
+}
+
 export function guardedTurn(send: Transport) {
   const turn: WebAccessProvider['turn'] = (prompt, grant, signal) => {
     const pasted = new Set(
@@ -78,7 +96,10 @@ export function guardedTurn(send: Transport) {
         .filter(publicHost),
     )
     let stop: WebResult | undefined
-    function limited(action: (input: string) => Parameters<Transport>[0] | undefined) {
+    function limited(
+      name: 'read_pasted_url' | 'search_web',
+      action: (input: string) => Parameters<Transport>[0] | undefined,
+    ) {
       let remaining = webLimit
       const run: (input: string) => Promise<WebResult> = async (input) => {
         if (stop) return stop
@@ -90,15 +111,23 @@ export function guardedTurn(send: Transport) {
         if (webStopped(result)) stop = result
         return result
       }
-      return run
+      return async (input: string) => {
+        const start = performance.now()
+        const result = await run(input)
+        const durationMs = Math.round(performance.now() - start)
+        console.info(
+          `[archive-web] action=${name} outcome=${outcome(result)} durationMs=${durationMs}`,
+        )
+        return result
+      }
     }
     return {
       readPastedUrl:
         grant.links && pasted.size
-          ? limited((url) => (pasted.has(url) ? { url } : undefined))
+          ? limited('read_pasted_url', (url) => (pasted.has(url) ? { url } : undefined))
           : undefined,
       searchWeb: grant.search
-        ? limited((query) => (publicTopic(query, prompt) ? { query } : undefined))
+        ? limited('search_web', (query) => (publicTopic(query, prompt) ? { query } : undefined))
         : undefined,
     }
   }

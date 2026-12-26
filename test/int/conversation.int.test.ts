@@ -412,7 +412,7 @@ it.each(['dashboard', 'telegram'] as const)(
       (handle: string) => ({ text: text + '\n\n' + limit, sources: [source(handle)] }),
       (handle: string) => ({ text: 'Shall we meet', sources: [source(handle)] }),
       (handle: string) => ({ text: 'See forged.example', sources: [source(handle)] }),
-      (handle: string) => ({ text: limit, sources: Array(11).fill(source(handle)) }),
+      (handle: string) => ({ text: limit, sources: Array(17).fill(source(handle)) }),
     ]
     for (const last of invalid) {
       output = (handle) => ({ claims: [{ text, sources: [source(handle)] }, last(handle)] })
@@ -761,6 +761,11 @@ it('withholds unopened, altered and inline evidence before creating a continuati
   const entry = await archive.entry(anchor.padEnd(4000, 'x') + hidden)
   const reading = 'Maybe the place mattered.'
   await change('grant')
+  const repeated = (count: number, width: number) => (handle: string) => ({
+    answer: JSON.stringify({
+      claims: Array(count).fill({ text: reading, sources: Array(width).fill({ handle, anchor }) }),
+    }),
+  })
   const invalid: [string, (handle: string) => { answer: string }][] = [
     ['handle_unknown', () => cite(reading, { handle: randomUUID(), anchor })],
     ['anchor_missing', (handle) => cite(reading, { handle, anchor: hidden })],
@@ -797,7 +802,9 @@ it('withholds unopened, altered and inline evidence before creating a continuati
       }),
     ],
     ['json_parse', () => ({ answer: 'Synthetic broken draft' })],
-    ['source_limit', (handle) => cite(reading, ...Array(12).fill({ handle, anchor }))],
+    ['claim_limit', repeated(41, 1)],
+    ['claim_source_limit', repeated(1, 17)],
+    ['source_pair_limit', repeated(9, 9)],
     ['claim_url', (handle) => cite('Read https://example.invalid/private', { handle, anchor })],
     ['claim_url', (handle) => cite('Read http://example.invalid', { handle, anchor })],
     ['claim_reserved_locator', (handle) => cite('See E12.', { handle, anchor })],
@@ -1198,15 +1205,17 @@ it('keeps the grant across logins and denies session, environment and revision r
   expect((await ask()).status).toBe(200)
 })
 
-it('retains the dashboard and original broker limits without a live delivery capability', async () => {
+it('allows deep dashboard replies but requires live multipart capability for long Telegram replies', async () => {
   await change('grant')
   await change('grant', 'telegram')
-  infer = async () => ({ answer: '🌧'.repeat(2000) })
-  expect((await ask()).status).toBe(200)
+  infer = async () => ({ answer: '🌧'.repeat(2048) })
   expect((await chat({ turn })).status).toBe(200)
-  infer = async () => ({ answer: '🌧'.repeat(2001) })
-  const desk = await ask()
+  infer = async () => ({ answer: '🌧'.repeat(2049) })
   const original = await chat({ turn })
+  infer = async () => ({ answer: '🌧'.repeat(6000) })
+  expect((await ask()).status).toBe(200)
+  infer = async () => ({ answer: '🌧'.repeat(6001) })
+  const desk = await ask()
   expect(desk.status).toBe(409)
   expect(await desk.json()).toEqual({ error: 'Unavailable' })
   expect(original.status).toBe(409)

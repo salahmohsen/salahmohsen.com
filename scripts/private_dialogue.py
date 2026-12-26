@@ -166,21 +166,17 @@ class Dialogue:
                 result = await self.exchange(turn)
                 require(self.mode != "/incognito" or "evidence" not in result)
                 continuation = result["continuation"]
-                chunks = parts(result["answer"])
-                keyboard = None
+                delivery = [(chunk, {}) for chunk in parts(result["answer"])]
                 if self.dedicated and "evidence" in result:
-                    keyboard = source_keyboard(self.config["host"], result["evidence"])
-                for index, chunk in enumerate(chunks):
+                    delivery[-1][1]["keyboard"] = source_keyboard(self.config["host"], result["evidence"])
+                for chunk, options in delivery:
                     if sending:
                         await asyncio.sleep(1)
                     approval = await self.exchange(turn, confirm=continuation)
                     require(approval.get("approved") is True)
                     turn.verify()
                     sending = True
-                    if keyboard and index == len(chunks) - 1:
-                        await deliver(chunk, keyboard=keyboard)
-                    else:
-                        await deliver(chunk)
+                    await deliver(chunk, **options)
                 turn.verify()
                 self.seen, self.continuation = time.monotonic(), continuation
         except Exception as error:

@@ -14,6 +14,8 @@ export const command = (text: string) =>
     .trimStart()
     .startsWith('/')
 export const promptLimit = 24000
+export const dashboardReplyLimit = 12000
+export const citationLimits = { claims: 40, perClaim: 16, pairs: 80, entries: 16 } as const
 export const question = z
   .string()
   .refine((value) => value.length <= promptLimit)
@@ -28,7 +30,7 @@ export const evidence = z.strictObject({
   sources: z
     .array(z.strictObject({ key: z.uuid(), label: z.string(), detail: z.string() }))
     .min(1)
-    .max(11),
+    .max(citationLimits.entries),
 })
 export type PassageRange = { start: number; end: number }
 export type CitedOriginal = {
