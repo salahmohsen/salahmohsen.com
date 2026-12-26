@@ -5,12 +5,13 @@ import {
   turnControl,
   conversationPath,
   environment,
-  type Connection,
   type Control,
   type Environment,
 } from '../../model/conversation'
 import { trustedReader, ownerRequest, denied, reply } from '../owner-request'
-import { setTrust, status, type Principal } from '../access/trust'
+import { status, type Principal } from '../access/trust'
+import type { WebAccessProvider } from '../../model/web-access'
+import { settings } from './settings'
 import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
 import { Conversations } from './sessions'
@@ -143,24 +144,6 @@ function telegramInput(live: LiveContact) {
   return { mode: live.reset }
 }
 
-async function connection(
-  inspect: ReturnType<typeof inspector>,
-  req: PayloadRequest,
-  actor: Principal,
-  host: Environment,
-) {
-  const [active, live] = await Promise.all([
-    status(req, actor, host),
-    inspect({ environment: host }).catch(() => null),
-  ])
-  return {
-    environment: host,
-    available: !!live && (!active || live.binding === active.destination),
-    granted: active?.scope ?? null,
-    checkedAt: Date.now(),
-  } satisfies Connection
-}
-
 function delivery(live: LiveContact, identity: string) {
   if (live.environment !== 'telegram' || !live.multipart) return {}
   return { deliveryIdentity: identity, sourceLinks: live.sourceLinks }
@@ -247,16 +230,18 @@ function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, 
   }
 }
 
-function service(owner: number, broker?: Broker, pin?: string) {
-  const chats = new Conversations()
+function service(owner: number, broker?: Broker, pin?: string, web?: WebAccessProvider) {
+  const chats = new Conversations(web)
   const inspect = inspector(owner, broker, pin)
   const respond = responder(chats, inspect, broker)
+  const configure = settings(chats, inspect, web)
   async function manage(req: PayloadRequest, input: Control) {
     if (!Number.isSafeInteger(owner) || owner <= 0) {
       if (input.action !== 'status') return refuse()
       return environment.options.map((host) => ({
         environment: host,
         available: false,
+        configured: !!web,
         granted: null,
         checkedAt: Date.now(),
       }))
@@ -264,28 +249,20 @@ function service(owner: number, broker?: Broker, pin?: string) {
     const actor = dashboard(req, owner)
     if (input.action === 'source')
       return chats.source(req, input.key, sourcePrincipal(actor, inspect, pin))
-    if (!('environment' in input) && input.action !== 'status')
+    if (!('environment' in input) && input.action !== 'status' && input.action !== 'checkWeb')
       return respond(req, actor, { environment: 'dashboard' }, input)
-    if (input.action !== 'status') {
-      const host = input.environment
-      chats.clear(host)
-      const choice =
-        input.action === 'grant'
-          ? { scope: input.scope, destination: (await inspect({ environment: host })).binding }
-          : undefined
-      await setTrust(req, actor, host, choice)
-      chats.clear(host)
-    }
-    return [
-      await connection(inspect, req, actor, 'dashboard'),
-      await connection(inspect, req, actor, 'telegram'),
-    ]
+    return configure(req, actor, input)
   }
 
   return { answer: observed('telegram', respond), manage: observed('dashboard', manage) }
 }
-export function conversationEndpoints(owner: number, broker?: Broker, pin?: string) {
-  const { answer, manage } = service(owner, broker, pin)
+export function conversationEndpoints(
+  owner: number,
+  broker?: Broker,
+  pin?: string,
+  web?: WebAccessProvider,
+) {
+  const { answer, manage } = service(owner, broker, pin, web)
   const telegram = telegramRoute(owner, pin, answer)
   return [
     { path: conversationPath, method: 'post', handler: ownerRequest(control, manage, closed) },

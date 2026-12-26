@@ -36,6 +36,7 @@ import {
   captureEndpoint,
   providerEndpoints,
   conversationEndpoints,
+  firecrawl,
   privateBroker,
   workerEndpoints,
 } from './modules/archive/collections'
@@ -101,6 +102,7 @@ export default buildConfig({
       Number(ENV.ARCHIVE_BRAIN_OWNER?.match(/^users:([1-9]\d*)$/u)?.[1]),
       ENV.ARCHIVE_BRAIN_SOCKET ? privateBroker(ENV.ARCHIVE_BRAIN_SOCKET) : undefined,
       ENV.ARCHIVE_TELEGRAM_PIN,
+      firecrawl(ENV.FIRECRAWL_API_KEY),
     ),
     invitationEndpoint,
     telegramEndpoint(ENV.ARCHIVE_TELEGRAM_PIN),

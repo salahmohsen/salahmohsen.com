@@ -1,7 +1,8 @@
 import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 import { z } from 'zod'
-import { environment, scope, type Environment } from '../../model/conversation'
+import { environment, scope, type Control, type Environment } from '../../model/conversation'
+import { webGrant } from '../../model/web-access'
 import { inOrder, readRows, txRows } from '../db'
 import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
@@ -14,6 +15,7 @@ const grant = z.strictObject({
   destination: z.string(),
   revision: z.uuid(),
   scope,
+  web: webGrant.optional(),
 })
 type Grant = z.infer<typeof grant>
 export type Principal = {
@@ -57,16 +59,34 @@ export const status = (req: PayloadRequest, actor: Principal, host: Environment)
     return active && permitted(active.revision) ? active : null
   })
 
+type Change = Pick<Grant, 'scope' | 'destination'> | Extract<Control, { action: 'web' }>
+
+function update(prior: Grant | null, change: Change) {
+  if (!('feature' in change)) {
+    if (prior?.destination === change.destination && permitted(prior.revision))
+      return { ...change, web: prior.web }
+    return change
+  }
+  if (!prior || !permitted(prior.revision)) return unavailable()
+  const web = { links: false, search: false, ...prior.web, [change.feature]: change.enabled }
+  return {
+    scope: prior.scope,
+    destination: prior.destination,
+    web: web.links || web.search ? web : undefined,
+  }
+}
+
 export const setTrust = (
   req: PayloadRequest,
   actor: Principal,
   host: Environment,
-  choice?: Pick<Grant, 'scope' | 'destination'>,
+  change?: Change,
 ) =>
   serialized(req, async () => {
     if (actor.environment !== 'dashboard') return unavailable()
     const prior = await load(req, actor.owner, host)
     await verify(req, actor)
+    const choice = change && update(prior, change)
     if (prior) await revoke(prior.revision)
     const key = slot(actor.owner, host)
     if (!choice) {
@@ -140,6 +160,7 @@ export function trustedRead(req: PayloadRequest, actor: Principal, deadline: num
         version,
         rows,
         scope: permission.scope,
+        web: permission.web,
         stillAuthorized: async () =>
           (await stillAuthorized(req, actor, permission)) && Date.now() < deadline,
       }

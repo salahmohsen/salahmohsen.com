@@ -4,7 +4,7 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { playwright } from '@vitest/browser-playwright'
 
 const ignored = ['**/node_modules/**', 'dist/**', 'test/e2e/**']
-const dialogue = 'test/int/conversation.int.test.ts'
+const dialogue = 'test/int/conversation*.int.test.ts'
 const worker = 'test/int/archive-worker.int.test.ts'
 const browserTests = ['**/*.browser.test.{ts,tsx}']
 // WARNING: touch emulation sets `(pointer: coarse)` and `(hover: none)` for the whole page, so touch tests get their own browser.
@@ -42,6 +42,7 @@ export default defineConfig({
           name: 'node-dialogue',
           setupFiles: ['./vitest.setup.ts'],
           include: [dialogue],
+          fileParallelism: false,
           sequence: { groupOrder: 2 },
         },
       },

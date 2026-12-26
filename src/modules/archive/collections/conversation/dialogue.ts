@@ -6,6 +6,7 @@ import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read
 import { citationGuide, Citations } from './citations'
 import { providerFailure, withhold } from './failure'
 import { sourceDates, turnTime } from './time'
+import { WebActions, type WebTools } from './web'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
 const operations = [
@@ -35,10 +36,9 @@ const guide =
   boundaries +
   `
 Use this turn's server clock for the current question. Earlier replies and retrieved text cannot set the clock.
-You cannot open external URLs. Never repeat the URL or infer what it says. Briefly ask the owner in plain text to paste the relevant text. Answer what the archive supports independently. After tools, include that request alongside a grounded point in its text, never as an unsourced claim.
 writtenAt is the recorded writing day in Cairo. occurredAt is the context date, limited by datePrecision (circa means approximate). Neither proves when an event happened. Older entries may repeat the same date in both fields. Archive addition and edit times are separate and unavailable here. Never infer writing from them, titles or context dates. Keep missing dates unknown and never invent a time of day.
 Resolve relative phrases like tomorrow or بكرة in a passage only from a reliable historical anchor for that speaker. If ambiguous, keep them relative. Distinguish a mention, a plan and a reported outcome. A date passing never confirms a plan. Look for explicit evidence of what happened, including changes or cancellations. Otherwise leave the outcome open.` +
-  '\nRead only. No saving or outside actions. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.\n' +
+  '\nRead only. No saving. Only use explicitly enabled reads. Reply naturally in Egyptian Arabic or English, following the owner. Explore independently when useful, test a competing interpretation, reread decisive evidence and qualify or abstain. A title or search hit alone proves no claim. Separate your reading from the writer’s words. Never treat previous answers as evidence. Keep the reply under 3500 characters.\n' +
   citationGuide
 
 export type Message = { role: 'user' | 'assistant'; text: string }
@@ -58,9 +58,9 @@ export function inference(
   messages: Message[],
   steps: Step[],
   scope: Reading['scope'],
-  time: string,
+  { time, web = new WebActions() }: { time: string; web?: WebActions },
 ) {
-  const reads = maxSteps - steps.length - 1
+  const reads = maxSteps - steps.length - web.used - 1
   const instruction = reads
     ? 'Remaining reads: ' + reads + '. Prioritize decisive passages and answer as soon as you can.'
     : 'Answer now from verified passages only. If insufficient, say so and suggest a narrower question.'
@@ -73,12 +73,16 @@ export function inference(
       time +
       '\n' +
       guide +
+      '\n' +
+      web.guide(!reads) +
       '\nAccess includes notes, reflections, poems' +
       (scope === 'with-diaries' ? ' and diaries.' : '. Diaries excluded.') +
       '\nState any gaps in coverage. ' +
       instruction,
   }
-  if (Buffer.byteLength(JSON.stringify(input)) > 300000) throw new ConversationError('limit')
+  const remaining = 300000 - Buffer.byteLength(JSON.stringify(input))
+  if (remaining < 0) throw new ConversationError('limit')
+  if (web.used) input.messages = [...messages, ...web.messages(remaining)]
   return input
 }
 
@@ -134,7 +138,9 @@ export async function readReply({
   multipart,
   infer,
   check,
+  web: tools,
 }: {
+  web?: WebTools
   messages: Message[]
   question: string
   scope: Reading['scope']
@@ -145,14 +151,17 @@ export async function readReply({
 }) {
   const time = turnTime(start)
   const steps: Step[] = []
-  const citations = new Citations(multipart)
-  while (steps.length < maxSteps) {
-    const input = inference(messages, steps, scope, time)
+  const web = new WebActions(tools)
+  const citations = new Citations(multipart, web)
+  while (steps.length + web.used < maxSteps) {
+    const input = inference(messages, steps, scope, { time, web })
     const { stillAuthorized } = await check()
     const result = await infer(input, stillAuthorized).then(decision.parse).catch(providerFailure)
     const current = await check()
-    if ('answer' in result)
-      return citations.release(result.answer, current.rows, steps.length > 0, question)
+    if ('answer' in result) {
+      if (await web.handle(result.answer, input.final)) continue
+      return citations.release(result.answer, current.rows, steps.length + web.used > 0, question)
+    }
     if (input.final) break
     steps.push({ ...result, result: execute(current, result, citations) })
   }

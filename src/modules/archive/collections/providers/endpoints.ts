@@ -112,6 +112,8 @@ const traktAction = async (
   return sync(req, input, { clientId, storageKey, scheduled, token: await auth.access() }, prior)
 }
 
+export { firecrawl } from './firecrawl'
+
 const books = 'archive:books:disabled'
 async function bookStatus(req: PayloadRequest, enabled?: boolean) {
   if (enabled !== undefined) await req.payload.kv.set(books, !enabled)

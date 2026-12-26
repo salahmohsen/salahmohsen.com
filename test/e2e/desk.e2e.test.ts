@@ -99,6 +99,14 @@ for (const ar of [false, true]) {
         panel.getByText(ar ? 'مفيش إذن قراءة مستمر.' : 'No ongoing access.'),
       ).toHaveCount(2)
       await expect(panel.getByRole('checkbox')).toHaveCount(0)
+      const web = panel.getByRole('group', { name: 'Firecrawl' })
+      await expect(web.getByRole('status')).toHaveText(ar ? 'غير مُعدّ' : 'Not configured')
+      await expect(web.getByRole('button')).toBeDisabled()
+      await expect(web.getByRole('switch')).toHaveCount(4)
+      for (const toggle of await web.getByRole('switch').all()) {
+        await expect(toggle).toBeDisabled()
+        await expect(toggle).not.toBeChecked()
+      }
       for (const width of [
         360, 390, 479, 480, 481, 640, 768, 943, 944, 945, 1024, 1215, 1216, 1217, 1280, 1440, 1536,
         1920,
@@ -116,7 +124,9 @@ for (const ar of [false, true]) {
       })
       await panel.getByText('Google Books', { exact: true }).press('Enter')
       await panel.getByRole('button', { name: ar ? 'حالة الاتصال' : 'Check status' }).press('Enter')
-      await expect(panel.getByText(ar ? 'غير مُعدّ' : 'Not configured')).toBeVisible()
+      await expect(
+        panel.locator('details').getByText(ar ? 'غير مُعدّ' : 'Not configured'),
+      ).toBeVisible()
     },
   )
 

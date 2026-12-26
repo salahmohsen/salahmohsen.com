@@ -225,7 +225,7 @@ it('counts the full UTF-8 frame including fresh steps at 300000 bytes and one by
       [{ role: 'user', text: 'راجع الدفتر' }],
       [{ call: 'a', name: 'browse_originals', input: {}, result }],
       'writing',
-      time,
+      { time },
     )
   const remaining = 300000 - Buffer.byteLength(JSON.stringify(frame('')))
   const padding = 'س'.repeat(Math.floor(remaining / 2)) + 'x'.repeat(remaining % 2)

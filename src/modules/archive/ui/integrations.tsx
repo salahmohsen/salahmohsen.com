@@ -7,6 +7,7 @@ import { Feedback, useCopy, useOperation } from './desk'
 import { post, provider } from './requests'
 import { Trakt } from './trakt'
 import { Conversation } from './conversation'
+import { WebAccess } from './web-access'
 
 type Place = 'conversation' | 'integrations'
 type Controls = { view: Place; go: (to: Place) => void; refresh: () => void }
@@ -205,6 +206,7 @@ export function Connections({ view, go, refresh }: Controls) {
               'هيرمس لسطح المكتب وT3 Code مش متصلين. التحقق من خصوصية المحادثة غير متاح.',
             )}
           </small>
+          {items && !failed && <WebAccess items={items} submit={submit} pending={loading} />}
           <h2>{t('Library', 'المكتبة')}</h2>
           <Trakt refresh={refresh} />
           <Books />

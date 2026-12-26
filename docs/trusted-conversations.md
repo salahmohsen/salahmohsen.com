@@ -6,6 +6,16 @@ Reading covers current and future live notes, poems and reflections. Diaries req
 
 In **Library**, Trakt disconnect deletes the local authorization, leaving imported records and checkpoints in place. Revoke separately at Trakt to end provider-side access. Disabling Google Books blocks external book lookup and selection while retaining local search. [Library setup](archive-providers.md) and the [signed worker](archive-worker.md) remain independent.
 
+## Optional web access
+
+Keep `FIRECRAWL_API_KEY` in Vaultwarden and supply it only to the site at runtime through Dokploy. With no key the site starts with **Not configured**. **Test connection** checks team credit status without sending a URL or search. Its last result lasts until the site process restarts.
+
+After granting reading, use **Integrations** to allow **Pasted link reading** or **Web search** separately for Dashboard and Private Telegram. Both start off. Each change ends current conversations on that destination. Disconnect clears both permissions. Existing grants work without a migration. Revoke web access before removing the key or rolling back the site.
+
+Firecrawl receives the full pasted URL including its query, or short terms drawn from the current question. Never paste signed links, tokens or private search topics. The site checks the original host and its DNS answers before submitting a scrape. Firecrawl controls its own DNS resolution and redirects. The site rejects disallowed final URLs reported in metadata but cannot prevent the provider from following redirects. A public post may still be inaccessible. Paste the relevant text if reading fails.
+
+The broker accepts exactly three archive functions. The site offers eligible web actions as strict JSON requests in the answer channel. Each turn allows two pasted links and two public searches. A credit or rate limit stops both operations for that turn. There is no retry or alternate provider. Web results are temporary untrusted context. Only passages reopened in the archive can produce source buttons.
+
 ## Temporary conversations
 
 In Conversation choose **New conversation** or **Start Incognito**, or send `/new` or `/incognito` alone. Use the same commands in the dedicated Brain DM. Wait for confirmation before asking a new question. Both start empty, interrupt pending work and expire the previous links for that login or DM. Switching also clears the panel draft. Other logins and the other surface keep their own context.

@@ -94,11 +94,8 @@ function select(current: Current, pairs: Map<string, Exchange>, turn: z.infer<ty
       messages.push({ role: 'user', text: pair.question }, { role: 'assistant', text: pair.answer })
   }
   if (messages.length !== ids.size * 2) return refused
-  inference(
-    [...messages, { role: 'user', text: turn.question }],
-    [],
-    current.scope,
-    turnTime(Date.now()),
-  )
+  inference([...messages, { role: 'user', text: turn.question }], [], current.scope, {
+    time: turnTime(Date.now()),
+  })
   return { kind: turn.ids ? 'explicit' : 'automatic', messages } as const
 }
