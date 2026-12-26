@@ -63,12 +63,12 @@ def reserved(message):
     return False
 
 
-def direct_text(msg, owner):
+def direct_text(msg, owner, *, dedicated=False):
     return (owner_message(msg, owner)
             and msg.keys() <= {"from", "chat", "message_id", "date", "text", "entities",
                                "link_preview_options", "has_protected_content"}
             and isinstance(msg.get("text"), str) and msg["text"].strip()
-            and len(msg["text"].encode("utf-16-le")) <= 6000)
+            and (len(msg["text"]) <= 4096 if dedicated else len(msg["text"].encode("utf-16-le")) <= 6000))
 
 
 def clean(value):

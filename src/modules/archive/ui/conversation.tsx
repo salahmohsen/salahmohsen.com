@@ -3,7 +3,8 @@ import { ArrowUp, ExternalLink, LockKeyhole, SquarePen } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { Button } from '@/components/arc/button/button'
 import { Textarea } from '@/components/arc/textarea/textarea'
-import { command, type Answer, type Mode } from '../model/conversation'
+import { command, promptLimit, type Answer, type Mode } from '../model/conversation'
+import { ComposerHint, Waiting, ConversationStatus } from './conversation-status'
 import { useCopy } from './desk'
 import { useConversation, useConversationSession } from './use-conversation'
 import './conversation.css'
@@ -68,8 +69,6 @@ function Reply({ answer, evidence }: Pick<Answer, 'answer' | 'evidence'>) {
     </p>
   )
 }
-
-const limit = 3000
 
 function SessionNote() {
   const { t } = useCopy()
@@ -150,21 +149,6 @@ function ModeNote({ chat }: { chat: ReturnType<typeof useConversation> }) {
   )
 }
 
-function ComposerHint({ draft }: { draft: string }) {
-  const { t, n } = useCopy()
-  return (
-    <small className="conversation-hint">
-      <span>
-        <bdi dir="ltr">Ctrl + Enter</bdi> {t('or', 'أو')} <bdi dir="ltr">⌘ + Enter</bdi>
-      </span>
-      {draft.length > 0 && (
-        <bdi dir="ltr">
-          {n(draft.length)} / {n(limit)}
-        </bdi>
-      )}
-    </small>
-  )
-}
 function Composer({
   chat,
   log,
@@ -202,7 +186,7 @@ function Composer({
               : undefined
           }
           rows={3}
-          maxLength={limit}
+          maxLength={promptLimit}
           readOnly={waiting}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           onKeyDown={sendShortcut}
@@ -216,7 +200,7 @@ function Composer({
             {t('Send', 'ابعت')}
           </Button>
         )}
-        {waiting && <small role="status">{t('Waiting for a reply…', 'مستنيين الرد…')}</small>}
+        {waiting && <Waiting stop={chat.stop} />}
         <Button
           ref={fresh}
           type="button"
@@ -270,22 +254,7 @@ function Thread() {
           </article>
         ))}
       </div>
-      {phase === 'checking' && (
-        <small role="status">{t('Checking access…', 'بنتأكد من إذن القراءة…')}</small>
-      )}
-      {(phase === 'failed' || phase === 'expired') && (
-        <p role="alert">
-          {phase === 'expired'
-            ? t(
-                'This conversation expired after ten minutes of inactivity. Start a new conversation.',
-                'عدّت عشر دقايق من غير ما تبعت حاجة. ابدأ محادثة جديدة.',
-              )
-            : t(
-                'No reply is available. Start a new conversation or check access in Integrations.',
-                'مفيش رد متاح. ابدأ محادثة جديدة أو راجع إذن القراءة في الربط.',
-              )}
-        </p>
-      )}
+      <ConversationStatus phase={phase} />
       <Composer chat={chat} log={log} />
     </section>
   )

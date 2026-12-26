@@ -39,6 +39,10 @@ Repeat the checks for each staged interpreter. Require a clean Hermes tree, its 
 3. The [signed worker](archive-worker.md) has its own account, HOME, HERMES_HOME, native subscription, signing key and host pin. No Telegram credentials, broker socket, site login or provider API key. Preserve the baseline, exclusions, lease, request timestamp, attempts and daily counters in site KV. No refresh, inference fallback or new grant.
 4. Preserve the [broker installation rules](telegram-brain.md), including no body, header, debug or trace logging. The dedicated client uses [standalone Bot](https://docs.python-telegram-bot.org/en/v22.8/telegram.bot.html#telegram.Bot.do_api_request) with separate requests for long polling and other calls. The raw result API emits a static method advisory. It keeps nulls and field presence intact for Brain checks. Typed messages collapse omitted and null preview options. The ordinary proxy continues handling ordinary files, forms and offsets independently.
 
+## Async conversations require a matched pair
+
+The site and broker must cross the async conversation change together. Use the coordinated procedure below for upgrade and rollback. Preflight refuses broker-only replacement across a change to the conversation protocol model. Keep one site process behind one replica for admission, polling, release and cancellation. A restart discards in-flight work. Do not replay a paste or restore earlier receipt files. There is no transcript migration.
+
 ## Broker-only replacement and rollback
 
 Use this path only for an already healthy separate-bot installation with unchanged routing, proxy protocol, schema, site and worker. Require separate operational approval. Use the actual running Dokploy container ID and the installed worker script. Confirm the scheduler still points there. Record the running `hermes-brain.service` PID, immutable working directory, exact approved prior commit, interpreter, dependencies and unit settings. Verify the PID and paths against the service and release records. Retain that exact installation for rollback. A branch name or a copied SHA alone cannot establish what is running.

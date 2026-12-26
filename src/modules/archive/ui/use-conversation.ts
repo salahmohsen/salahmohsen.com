@@ -13,14 +13,16 @@ import {
 } from '../model/conversation'
 import { post } from './requests'
 
+const admitted = z.strictObject({ turnId: z.uuid(), pollAfterMs: z.int().min(2000).max(3000) })
 const reply = z.strictObject({
+  status: z.literal('completed'),
   answer: z.string().max(4000).regex(/\S/),
   continuation: z.uuid(),
   evidence: evidence.optional(),
 }) satisfies z.ZodType<Answer>
 
 type Exchange = Answer & { question: string }
-type End = 'expired' | 'failed' | 'checking'
+type End = 'stopped' | 'expired' | 'failed' | 'checking'
 type Thread = {
   phase: 'ready' | 'waiting' | End
   messages: Exchange[]
@@ -52,6 +54,35 @@ async function start(signal: AbortSignal, selected?: Mode, previous?: string) {
   return { ...result, phase: 'ready' as const, messages: [], expires: Date.now() + idleWindow }
 }
 
+const running = z.strictObject({ status: z.literal('running') })
+
+async function pollReply(turnId: string, pollAfterMs: number, signal: AbortSignal) {
+  for (;;) {
+    const response = await post<unknown>(conversationPath, { action: 'poll', turnId }, signal)
+    if (!running.safeParse(response).success) return reply.parse(response)
+    await new Promise<void>((resolve) => window.setTimeout(resolve, pollAfterMs))
+    signal.throwIfAborted()
+  }
+}
+
+async function waitForReply(input: object, signal: AbortSignal) {
+  const { turnId, pollAfterMs } = admitted.parse(await post(conversationPath, input))
+  const cancel = () => {
+    void post(conversationPath, { action: 'cancel', turnId }).catch(() => undefined)
+  }
+  if (signal.aborted) cancel()
+  signal.throwIfAborted()
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    return await pollReply(turnId, pollAfterMs, signal)
+  } catch (error) {
+    if (!signal.aborted) cancel()
+    throw error
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}
+
 async function followUp(thread: Thread, question: string, signal: AbortSignal) {
   const input = {
     action: 'ask',
@@ -59,7 +90,7 @@ async function followUp(thread: Thread, question: string, signal: AbortSignal) {
     continuation: thread.continuation,
     boundary: thread.boundary,
   }
-  const result = reply.parse(await post<unknown>(conversationPath, input, signal))
+  const result = await waitForReply(input, signal)
   const messages = [...thread.messages.slice(1 - visibleTurns), { question, ...result }]
   return {
     ...thread,
@@ -159,12 +190,10 @@ export function useConversation() {
     if (expired(expires)) return clear('expired')
     const controller = new AbortController()
     pending.current = controller
-    const deadline = thread.continuation ? expires : undefined
-    set({ ...thread, phase: 'waiting', expires: deadline })
+    set({ ...thread, phase: 'waiting', expires: undefined })
     try {
       const next = await followUp(thread, question, controller.signal)
       if (controller.signal.aborted) return
-      if (expired(deadline)) return clear('expired')
       set(next)
       write('')
     } catch {
@@ -173,5 +202,15 @@ export function useConversation() {
       if (pending.current === controller) pending.current = null
     }
   }
-  return { messages, draft, write, phase, ended, ask, reset, mode: thread.mode }
+  return {
+    messages,
+    draft,
+    write,
+    phase,
+    ended,
+    ask,
+    reset,
+    stop: () => clear('stopped'),
+    mode: thread.mode,
+  }
 }

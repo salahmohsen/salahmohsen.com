@@ -6,6 +6,7 @@ import { revoke } from '@/modules/archive/collections/access/permits'
 import { conversationEndpoints } from '@/modules/archive/collections/conversation/endpoints'
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
 import { conversationPath, type Environment } from '@/modules/archive/model/conversation'
+import { deferred, finishTurn } from '../conversation.test-utils'
 import { archiveMcp } from '../archive-mcp.test-utils'
 
 const archive = archiveMcp({ scopedReader: true })
@@ -53,7 +54,7 @@ const login = async () =>
   archive.sanitized.cookiePrefix +
   '-token=' +
   (await archive.payload.login({ collection: 'users', data: credentials })).token
-const post = (
+const request = (
   body: object,
   headers: Record<string, string> = { cookie, origin },
   path = conversationPath,
@@ -66,6 +67,10 @@ const post = (
       body: JSON.stringify(body),
     }),
   })
+const post = (body: object, headers?: Record<string, string>, path?: string) =>
+  finishTurn(request(body, headers, path), (input) =>
+    request('turn' in body ? { ...input, turn: body.turn } : input, headers, path),
+  )
 const chat = (body: object) =>
   post(
     body,
@@ -1292,7 +1297,7 @@ it('closes Telegram reads on the last step and rechecks access before release', 
       calls++
       const read = { call: String(calls), name: 'reread_original', input: { entryId: entry.id } }
       if (tools.length) return read
-      expect(steps).toHaveLength(11)
+      expect(steps).toHaveLength(15)
       if (outcome === 'read') return read
       if (outcome === 'edit') await archive.rewrite(entry.id, 'Changed orchard')
       else {
@@ -1304,7 +1309,7 @@ it('closes Telegram reads on the last step and rechecks access before release', 
     const response = await chat({ turn })
     if (outcome === 'withdraw') expect(withdrawal).toBeDefined()
     await withdrawal
-    expect(calls).toBe(12)
+    expect(calls).toBe(16)
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error })
   }
@@ -1380,5 +1385,84 @@ it.each(['answer', 'search'])(
     await change('grant')
     expect((await ask(continuation)).status).toBe(409)
     expect(calls).toBe(1)
+  },
+)
+
+it('binds the in-flight question to its login and aborts on stop', async () => {
+  await change('grant')
+  const other = { origin, cookie: await login() }
+  const held = deferred<void>()
+  const entered = deferred<AbortSignal>()
+  infer = async (_, input, signal) => {
+    entered.resolve(signal)
+    await held.promise
+    return { answer: 'Late' }
+  }
+  const question = '🌧'.repeat(12000)
+  expect((await request({ action: 'ask', question: question + 'a' })).status).toBe(400)
+  const start = await request({ action: 'ask', question })
+  expect(start.status).toBe(202)
+  const { turnId } = await start.json()
+  const signal = await entered.promise
+  const poll = { action: 'poll', turnId }
+  const cancel = { action: 'cancel', turnId }
+  try {
+    expect((await request(poll, other)).status).toBe(409)
+    expect((await request(cancel, other)).status).toBe(409)
+    expect(await (await request(poll)).json()).toEqual({ status: 'running' })
+    expect(await (await request(cancel)).json()).toEqual({ status: 'cancelled' })
+    expect(signal.aborted).toBe(true)
+  } finally {
+    held.resolve()
+  }
+  expect((await request(poll)).status).toBe(409)
+})
+
+it('survives idle expiry during a long follow-up and starts a fresh idle window', async () => {
+  await change('grant')
+  infer = async () => ({ answer: 'First' })
+  const first = await (await ask()).json()
+  const now = Date.now()
+  try {
+    vi.setSystemTime(now + 590000)
+    infer = async () => {
+      vi.setSystemTime(now + 1060000)
+      return { answer: 'Deep' }
+    }
+    const next = await (await ask(first.continuation)).json()
+    expect(next.answer).toBe('Deep')
+    vi.setSystemTime(now + 1100000)
+    infer = async () => ({ answer: 'Still active' })
+    expect((await ask(next.continuation)).status).toBe(200)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(['expired', 'edited', 'released'])(
+  'withholds an %s result on a later poll',
+  async (outcome) => {
+    await change('grant')
+    const entry = await archive.entry('Synthetic lantern')
+    infer = async () => ({ answer: 'Verified reply' })
+    const { turnId } = await (await request({ action: 'ask', question: 'Synthetic' })).json()
+    const poll = () => request({ action: 'poll', turnId })
+    await expect
+      .poll(async () => (await (await request({ action: 'boundary' })).json()).remaining)
+      .toBeLessThanOrEqual(60000)
+    try {
+      if (outcome === 'expired') vi.setSystemTime(Date.now() + 61000)
+      if (outcome === 'edited') await archive.rewrite(entry.id, 'Revised lantern')
+      if (outcome === 'released')
+        expect(await (await poll()).json()).toMatchObject({
+          status: 'completed',
+          answer: 'Verified reply',
+        })
+      const refused = await poll()
+      expect(refused.status).toBe(409)
+      expect(await refused.text()).not.toContain('Verified reply')
+    } finally {
+      vi.useRealTimers()
+    }
   },
 )

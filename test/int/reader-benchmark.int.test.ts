@@ -1,3 +1,4 @@
+import { finishTurn } from '../conversation.test-utils'
 import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { getPayload, handleEndpoints } from 'payload'
@@ -120,13 +121,16 @@ async function dashboard(library: ReturnType<typeof corpus>) {
   settings.endpoints.unshift(...conversationEndpoints(owner, broker))
   const origin = process.env.SERVER_URL ?? 'http://localhost'
   const cookie = settings.cookiePrefix + '-token=' + session.token
-  async function post(body: Control) {
+  function send(body: Control) {
     const request = new Request(origin + '/api' + conversationPath, {
       method: 'POST',
       headers: { cookie, origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-    const response = await handleEndpoints({ config: settings, request })
+    return handleEndpoints({ config: settings, request })
+  }
+  async function post(body: Control) {
+    const response = await finishTurn(send(body), send)
     expect(response.status).toBe(200)
     return response.json()
   }
@@ -177,7 +181,7 @@ if (size)
             const ms = performance.now() - start
             const result = score(library, item, lang, { trace, answer })
             expect(result.broken).toBe(0)
-            expect(result.reads).toBe(Array.isArray(plan) ? plan.length : 11)
+            expect(result.reads).toBe(Array.isArray(plan) ? plan.length : 15)
             expect(result.opens).toBe(Array.isArray(plan) ? plan.length : 7)
             if (policy === 'supplied') expect(result.covered).toBe(item.sides.length)
             for (const [key, value] of Object.entries({ ...result, ms }))

@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest'
-import { sourceDates, turnTime } from './time'
+import { expect, it, vi } from 'vitest'
+import { sourceDates, thinking, turnBudget, turnTime } from './time'
 
 it.each([
   ['2026-04-23T21:59:59.000Z', '2026-04-23 23:59:59 GMT+02:00'],
@@ -27,4 +27,18 @@ it.each([
     datePrecision,
     writtenAt: null,
   })
+})
+
+it('checks the eight-minute deadline again after an awaited read', async () => {
+  const start = Date.now()
+  const { within } = turnBudget(new AbortController().signal, start + thinking)
+  try {
+    vi.setSystemTime(start + 479999)
+    await expect(within(async () => true)).resolves.toBe(true)
+    await expect(within(async () => vi.setSystemTime(start + 480000))).rejects.toMatchObject({
+      reason: 'timeout',
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 })

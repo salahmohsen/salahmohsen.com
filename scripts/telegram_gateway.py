@@ -84,7 +84,7 @@ def subscription_headers():
 
 async def infer(http, body):
     headers = await asyncio.get_running_loop().run_in_executor(None, subscription_headers)
-    async with http.post(CODEX + "/responses", headers=headers, json=body,
+    async with http.post(CODEX + "/responses", headers=headers, json=body, timeout=ClientTimeout(total=480),
                          allow_redirects=False) as response:
         result = await completed(response)
         allowed = {tool["name"] for tool in body["tools"]}
@@ -199,8 +199,13 @@ async def gateway(enabled):
                              headers=headers, allow_redirects=False) as r:
             if path == TELEGRAM and r.status == 409:
                 return dict(error=(await r.json())["error"])
-            require(r.status == 200)
-            return await r.json()
+            result = await r.json()
+            if path == TELEGRAM:
+                require(isinstance(result, dict))
+                require(r.status == (202 if "turnId" in result else 200))
+            else:
+                require(r.status == 200)
+            return result
 
     async def model(body):
         return (await infer(http, body))["output"]

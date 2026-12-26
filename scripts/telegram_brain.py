@@ -16,6 +16,7 @@ from plugins.platforms.telegram.adapter import TelegramAdapter
 from telegram import Update
 from telegram_delivery import DeliveryUnknown
 
+PROMPT_LIMIT = 24000
 PROFILE = "brain"
 FIELDS = ("ACTOR_ID CHAT_ID PLATFORM PROFILE KEY ID CHAT_TYPE THREAD_ID PARENT_CHAT_ID SCOPE_ID").split()
 SOURCE = ("profile user_id chat_id chat_type thread_id scope_id parent_chat_id detached_route "
@@ -101,6 +102,8 @@ class Admission:
 
 
 class Brain(TelegramAdapter):
+    _SPLIT_THRESHOLD = PROMPT_LIMIT + 1
+
     def __init__(self, owner, partner, deliver, dialogue=None):
         self.dialogue = dialogue
         super().__init__(PlatformConfig(enabled=True, extra={"allow_from": [owner]}))
@@ -116,7 +119,9 @@ class Brain(TelegramAdapter):
         if not owner_message(msg, self.owner):
             return
         text = msg.get("text", "")
-        if not fresh(raw) or not text.strip() or len(text) > 3000 or not (
+        oversized = (len(text.encode("utf-16-le")) > 2 * PROMPT_LIMIT if self.in_dialogue(text)
+                     else len(text) > 3000)
+        if not fresh(raw) or not text.strip() or oversized or not (
                 self.in_dialogue(text) or text.startswith("/brain ") and text.endswith(" /end")):
             return HELP
         try:

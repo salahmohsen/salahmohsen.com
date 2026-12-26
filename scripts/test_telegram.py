@@ -19,12 +19,16 @@ from telegram.error import RetryAfter
 from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
 from telegram_dedicated import check_batch
-from telegram_delivery import CONFIRMATION, DeliveryUnknown, ProtectedSend, is_bot, parts, source_keyboard
+from telegram_delivery import CONFIRMATION, TOO_LONG, DeliveryUnknown, ProtectedSend, is_bot, parts, source_keyboard
 from telegram_gateway import client, completed, configure, lock_broker, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
 from telegram_transport import BrainRequest, dedicated_api
 
 OWNER = "747474"
+
+
+async def advance(seconds):
+    await asyncio.sleep(0)
 
 
 def update(mid, text="/brain question /end"):
@@ -577,6 +581,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(dedicated.db.close)
             self.addAsyncCleanup(dedicated.stop)
             dedicated.started -= 1
+            dedicated.debounce = 0
         return proxy, dialogue, dedicated
 
     async def test_identity_and_sticky_rollback(self):
@@ -656,6 +661,66 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.new.sent)
         self.assertNotIn("pending private", str(self.old.sent))
         self.assertNotIn("suffix", "".join(proxy.db.iterdump()))
+
+    async def test_paste_receipts_polling_stop_and_restart(self):
+        calls, elapsed, prompts = [], [], []
+        turn_id = str(uuid4())
+        running = asyncio.Event()
+
+        async def site(path, body):
+            calls.append(body)
+            if "confirm" in body:
+                return dict(approved=True)
+            if "action" not in body:
+                prompts.append((await dialogue.inspect("telegram", body["turn"]))["question"])
+                return dict(turnId=turn_id, pollAfterMs=2000)
+            if body["action"] == "cancel":
+                return dict(status="cancelled")
+            if len(prompts) > 1:
+                running.set()
+                await asyncio.Future()
+            if sum(elapsed) < 130:
+                return dict(status="running")
+            return dict(status="completed", answer="Done", continuation=str(uuid4()))
+
+        async def advance_time(seconds):
+            elapsed.append(seconds)
+
+        cfg = separate(self.cfg)
+        proxy, dialogue, private = await self.start(cfg, site=site)
+        dialogue.poll_wait = advance_time
+        chunks = [update(i, str(i) * 4096) for i in (2, 1, 4, 3)]
+        for chunk in chunks:
+            await private.route(chunk)
+        await private.task
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(prompts, ["\n".join(str(i) * 4096 for i in range(1, 5))])
+        self.assertEqual(sum(elapsed), 130)
+        self.assertEqual([x["text"] for x in self.new.sent], ["Done"])
+        self.assertEqual(private.db.execute("SELECT count(*) FROM receipts").fetchone(), (4,))
+        for mid in range(5, 8):
+            await private.route(update(mid, "🌧" * 4096))
+        await private.task
+        notice = self.new.sent[-1]
+        self.assertEqual(notice["text"], TOO_LONG)
+        self.assertTrue(notice["protect_content"])
+        self.assertEqual(notice["link_preview_options"], {"is_disabled": True})
+        await private.route(update(8, "Discard"))
+        await private.route(update(9, "/stop"))
+        self.assertIsNone(private.task)
+        await private.route(update(10, "Running"))
+        await asyncio.wait_for(running.wait(), 2)
+        await private.route(update(11, "/stop"))
+        self.assertEqual(calls[-1]["action"], "cancel")
+        self.assertEqual(calls[-1]["turnId"], turn_id)
+        self.assertEqual(len(prompts), 2)
+        self.assertNotIn("Running", "".join(private.db.iterdump()))
+        private.db.close()
+        proxy.db.close()
+        _, _, again = await self.start(cfg, site=site)
+        for chunk in chunks:
+            await again.route(chunk)
+        self.assertIsNone(again.task)
 
     async def test_independent_poll_interruption_and_replay(self):
         calls, started = [], asyncio.Event()
@@ -1053,12 +1118,18 @@ class Site(unittest.IsolatedAsyncioTestCase):
             reply = replies.pop(key)
             if path == TELEGRAM and reply["status"] == 409:
                 return dict(error=reply["data"]["error"])
-            if reply["status"] != 200:
+            if reply["status"] not in (200, 202):
                 raise ValueError()
             return reply["data"]
 
         async def owner(action, **fields):
-            return await site("archive/conversation", dict(action=action, **fields))
+            result = await site("archive/conversation", dict(action=action, **fields))
+            if action != "ask":
+                return result
+            while True:
+                reply = await site("archive/conversation", dict(action="poll", turnId=result["turnId"]))
+                if reply["status"] != "running":
+                    return reply
         return cfg, site, owner
 
     async def test_dedicated_sources_open_only_while_authorized_and_never_replay(self):
@@ -1082,6 +1153,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(private.db.close)
             self.addAsyncCleanup(private.stop)
             private.started -= 1
+            private.debounce = 0
+            dialogue.poll_wait = advance
             async with aclosing(dialogue.serve(None)) as listener:
                 await anext(listener)
 
@@ -1192,6 +1265,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(private.db.close)
             self.addAsyncCleanup(private.stop)
             private.started -= 1
+            private.debounce = 0
+            dialogue.poll_wait = advance
 
             async def submit(mid, text):
                 nonlocal latest
@@ -1281,6 +1356,8 @@ class Site(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(private.db.close)
             self.addAsyncCleanup(private.stop)
             private.started -= 1
+            private.debounce = 0
+            dialogue.poll_wait = advance
             async with aclosing(dialogue.serve(None)) as listener:
                 await anext(listener)
                 await private.route(update(1, "Before permission"))
@@ -1384,7 +1461,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
                 notices.append(data["text"])
                 return receipt(800 + len(notices), data["text"])
 
-            dialogue = Dialogue(cfg, site, infer)
+            dialogue = Dialogue(cfg, site, infer, poll_wait=advance)
             listener = dialogue.serve(None)
             await anext(listener)
             async def cleanup():
@@ -1458,7 +1535,7 @@ class Site(unittest.IsolatedAsyncioTestCase):
 
             dialogue.infer = broad
             await private(905, "قارن المطر والجفاف في البستان على مر السنين")
-            self.assertEqual(len(frames), 12)
+            self.assertEqual(len(frames), 16)
             self.assertTrue(all(len(frame["tools"]) == 3 for frame in frames[:-1]))
             self.assertEqual(frames[-1]["tools"], [])
             self.assertIn("gaps in coverage", frames[-1]["instructions"])
@@ -1544,6 +1621,9 @@ class Site(unittest.IsolatedAsyncioTestCase):
                     Path(folder), config, True, old, await loopback(self, new), site, infer)
                 route = dedicated or proxy
                 route.started -= 1
+                dialogue.poll_wait = advance
+                if dedicated:
+                    dedicated.debounce = 0
                 async with aclosing(dialogue.serve(None)) as listener:
                     await anext(listener)
 

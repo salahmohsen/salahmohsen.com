@@ -12,6 +12,8 @@ import {
 } from '../../src/modules/archive/model/conversation.js'
 import { capturePath } from '../../src/modules/archive/model/capture.js'
 
+import { deferred } from '../conversation.test-utils.js'
+
 const origin = 'http://localhost:3000'
 const url = origin + '/api' + conversationPath
 const user = { email: randomUUID() + '@example.org', password: randomUUID() }
@@ -401,6 +403,29 @@ test('uses only the latest continuation, then clears an idle conversation', asyn
   })
 })
 
+test('stops a long paste without releasing late text', async ({ page }) => {
+  const { field, panel, log } = await openPanel(page)
+  const started = deferred<AbortSignal>()
+  const release = deferred<void>()
+  infer = async (_, { messages }, signal) => {
+    expect(messages[0]?.text.length).toBe(24000)
+    started.resolve(signal)
+    await release.promise
+    return { answer: 'Late text' }
+  }
+  await field.fill('س'.repeat(24000))
+  await field.press('Control+Enter')
+  const signal = await started.promise
+  try {
+    await panel.getByRole('button', { name: 'Stop', exact: true }).click()
+    await expect.poll(() => signal.aborted).toBe(true)
+  } finally {
+    release.resolve()
+  }
+  await expect(log).toBeEmpty()
+  await expect(panel.getByRole('status')).toContainText('Stopped')
+})
+
 test('submits once and discards an outstanding answer on reset', async ({ page }) => {
   await page.clock.install()
   const { field, panel, fresh, log } = await openPanel(page)
@@ -426,7 +451,9 @@ test('submits once and discards an outstanding answer on reset', async ({ page }
   await expect(log).toBeEmpty()
   await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled()
   expect(asks).toHaveLength(1)
-  const aborted = page.waitForEvent('requestfailed', (req) => req.url() === url)
+  const aborted = page.waitForRequest(
+    (req) => req.url() === url && req.postDataJSON().action === 'cancel',
+  )
   await fresh.click()
   release()
   await aborted

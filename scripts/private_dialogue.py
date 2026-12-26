@@ -113,7 +113,8 @@ class Typing:
 
 
 class Dialogue:
-    def __init__(self, config, site, infer, *, dedicated=None, typing_api=None):
+    def __init__(self, config, site, infer, *, dedicated=None, typing_api=None, poll_wait=asyncio.sleep):
+        self.poll_wait = poll_wait
         self.config, self.site, self.infer = config, site, infer
         self.dedicated = dedicated
         self.typing_api = typing_api
@@ -160,7 +161,7 @@ class Dialogue:
         self.seen = time.monotonic()
         sending = False
         try:
-            async with asyncio.timeout(120):
+            async with asyncio.timeout(600):
                 result = await self.exchange(turn)
                 require(self.mode != "/incognito" or "evidence" not in result)
                 continuation = result["continuation"]
@@ -180,7 +181,7 @@ class Dialogue:
                     else:
                         await deliver(chunk)
                 turn.verify()
-                self.continuation = continuation
+                self.seen, self.continuation = time.monotonic(), continuation
         except Exception as error:
             if sending:
                 raise DeliveryUnknown() from None
@@ -188,11 +189,32 @@ class Dialogue:
                 raise PrivateFailure("timeout") from None
             raise
 
+    async def request_turn(self, turn, fields):
+        result = await self.site(TELEGRAM, dict(turn=turn.sid, **fields))
+        if "turnId" not in result:
+            return result
+        require(not fields and turn.text not in SWITCHES and set(result) == {"turnId", "pollAfterMs"})
+        turn_id = str(UUID(result["turnId"]))
+        delay = result["pollAfterMs"]
+        require(type(delay) is int and 2000 <= delay <= 3000)
+        target = dict(turn=turn.sid, turnId=turn_id)
+        try:
+            while True:
+                await self.poll_wait(delay / 1000)
+                result = await self.site(TELEGRAM, dict(target, action="poll"))
+                if "error" in result or result.get("status") == "completed":
+                    return result
+                require(result == {"status": "running"})
+        except BaseException:
+            async with asyncio.timeout(2):
+                await self.site(TELEGRAM, dict(target, action="cancel"))
+            raise
+
     async def exchange(self, turn, **fields):
         turn.verify()
         checks = asyncio.Queue()
         self.active = Exchange(turn, checks, generating="confirm" not in fields and turn.text not in SWITCHES)
-        request = asyncio.create_task(self.site(TELEGRAM, dict(turn=turn.sid, **fields)))
+        request = asyncio.create_task(self.request_turn(turn, fields))
         pending = None
         try:
             while not request.done():

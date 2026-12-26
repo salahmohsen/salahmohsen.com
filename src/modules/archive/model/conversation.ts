@@ -12,11 +12,12 @@ export const command = (text: string) =>
     .replaceAll(/\p{Cf}/gu, '')
     .trimStart()
     .startsWith('/')
+export const promptLimit = 24000
 export const question = z
   .string()
+  .refine((value) => value.length <= promptLimit)
   .trim()
   .min(1)
-  .max(3000)
   .refine((text) => !command(text))
 export const scope = z.enum(['writing', 'with-diaries'])
 export const visibleTurns = 4
@@ -36,7 +37,12 @@ export type CitedOriginal = {
   remaining: number
 }
 
+export const turnControl = z.strictObject({
+  action: z.enum(['poll', 'cancel']),
+  turnId: z.uuid(),
+})
 export const control = z.discriminatedUnion('action', [
+  turnControl,
   z.strictObject({ action: z.literal('status') }),
   z.strictObject({ action: z.literal('grant'), environment, scope }),
   z.strictObject({ action: z.literal('disconnect'), environment }),

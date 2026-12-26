@@ -1,6 +1,7 @@
 import { cairoDay } from '../../model/correspondence'
 import { ConversationError } from '../error'
 
+export const thinking = 480000
 const zone = 'Africa/Cairo'
 const clock = new Intl.DateTimeFormat('en-US', {
   timeZone: zone,

@@ -60,7 +60,7 @@ async function exchange(socketPath: string, body: object, signal: AbortSignal) {
         res.on('error', reject)
         res.on('data', (chunk: string) => {
           data += chunk
-          if (data.length > 64000) res.destroy(new Error('Oversized'))
+          if (data.length > ('input' in body ? 64000 : 150000)) res.destroy(new Error('Oversized'))
         })
         res.on('end', () => {
           try {

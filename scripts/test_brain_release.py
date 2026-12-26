@@ -13,6 +13,9 @@ from pathlib import Path
 from brain_release import FIRST_SEPARATE_ROLLBACK, ROOT, bundle, git, site_revision, staged, verify
 
 
+SYNC_REVISION = "54fd41024138bd388c50e1fb0a1d08a660f2e79e"
+
+
 async def reopen(home, previous, current):
     from private_dialogue import Dialogue
     from telegram_dedicated import Dedicated
@@ -47,6 +50,20 @@ async def reopen(home, previous, current):
     finally:
         proxy.db.close()
         dedicated.db.close()
+
+
+def check_epochs(home, old, broker):
+    home.mkdir()
+    epochs = set()
+    for tree, previous, current in ((old, 0, 10), (broker, 10, 20), (old, 20, 30)):
+        epochs.add(subprocess.check_output([
+            sys.executable, "-B", "-c",
+            "import asyncio, pathlib, sys; from test_brain_release import reopen; "
+            "sys.path.insert(0, sys.argv[1]); "
+            f"asyncio.run(reopen(pathlib.Path.home(), {previous}, {current}))",
+            tree / "scripts",
+        ], cwd=ROOT / "scripts", env=dict(os.environ, HOME=str(home), HERMES_HOME=str(home))))
+    assert len(epochs) == 1
 
 
 class Release(unittest.TestCase):
@@ -102,7 +119,7 @@ class Release(unittest.TestCase):
                 site_revision(*inputs)
 
     def test_broker_only_upgrade_and_rollback(self):
-        revision = git("rev-parse", "HEAD").decode().strip()
+        revision = SYNC_REVISION
         prior = FIRST_SEPARATE_ROLLBACK
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -122,18 +139,7 @@ class Release(unittest.TestCase):
             with self.assertRaises(ValueError):
                 staged(revision, folder, prior, broker, worker, (prior, old))
 
-            home = root / "synthetic"
-            home.mkdir()
-            epochs = set()
-            for tree, previous, current in ((old, 0, 10), (broker, 10, 20), (old, 20, 30)):
-                epochs.add(subprocess.check_output([
-                    sys.executable, "-B", "-c",
-                    "import asyncio, pathlib, sys; from test_brain_release import reopen; "
-                    "sys.path.insert(0, sys.argv[1]); "
-                    f"asyncio.run(reopen(pathlib.Path.home(), {previous}, {current}))",
-                    tree / "scripts",
-                ], cwd=ROOT / "scripts", env=dict(os.environ, HOME=str(home), HERMES_HOME=str(home))))
-            self.assertEqual(len(epochs), 1)
+            check_epochs(root / "synthetic", old, broker)
             (old / "scripts/telegram_gateway.py").write_bytes(b"")
             with self.assertRaises(ValueError):
                 staged(revision, folder, revision, broker, worker, (prior, old))
@@ -153,6 +159,12 @@ class Release(unittest.TestCase):
                 staged(revision, folder, site, broker, worker)
 
             preflight()
+            previous = root / "previous"
+            with tarfile.open(fileobj=io.BytesIO(git("archive", SYNC_REVISION))) as archive:
+                archive.extractall(previous, filter="data")
+            check_epochs(root / "synthetic", previous, broker)
+            with self.assertRaises(ValueError):
+                staged(revision, folder, revision, broker, worker, (SYNC_REVISION, previous))
             with self.assertRaises(ValueError):
                 preflight("0" * 40)
             for path in (worker, broker / "scripts/telegram_gateway.py", folder / "release.json",

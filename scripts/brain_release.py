@@ -130,6 +130,8 @@ def staged(revision, folder, site, broker, worker, broker_only=None):
         git("merge-base", "--is-ancestor", LOCKED_BROKER, revision)
         source = source_archive(prior, FIRST_SEPARATE_ROLLBACK)
         git("merge-base", "--is-ancestor", prior, revision)
+        contract = "src/modules/archive/model/conversation.ts"
+        check(git("show", prior + ":" + contract) == git("show", revision + ":" + contract))
         check(prior != revision and Path(previous).resolve() != broker.resolve())
         verify_broker(io.BytesIO(source), Path(previous))
         if git("merge-base", FLOOR, prior).decode().strip() != FLOOR:
