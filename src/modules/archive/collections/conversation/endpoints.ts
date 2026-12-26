@@ -13,12 +13,13 @@ import { setTrust, status, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
 import { Conversations } from './sessions'
+import { observed, withhold } from './failure'
 import type { Admission, Broker } from './broker'
 
 const closed = () => reply({ error: 'Unavailable' }, 409)
 const event = z.strictObject({ turn: z.uuid(), confirm: z.uuid().optional() })
 function refuse(): never {
-  throw new Error('Unavailable')
+  return withhold('identity_recheck')
 }
 
 function dashboard(req: PayloadRequest, owner: number) {
@@ -89,7 +90,10 @@ function telegramRoute(
 function inspector(owner: number, broker?: Broker, pin?: string) {
   return async (admission: Admission) => {
     if (!broker) return refuse()
-    const live = await broker.inspect(admission)
+    const live = await broker.inspect(admission).catch((error: unknown) => {
+      if (error instanceof ConversationError) throw error
+      return withhold('broker_inspect')
+    })
     if (
       live.owner !== owner ||
       live.environment !== admission.environment ||
@@ -238,7 +242,7 @@ function service(owner: number, broker?: Broker, pin?: string) {
     ]
   }
 
-  return { answer, manage }
+  return { answer: observed('telegram', answer), manage: observed('dashboard', manage) }
 }
 export function conversationEndpoints(owner: number, broker?: Broker, pin?: string) {
   const { answer, manage } = service(owner, broker, pin)

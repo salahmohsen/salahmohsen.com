@@ -8,8 +8,10 @@ export class ArchiveToolError extends Error {
   }
 }
 
+export const conversationReasons = ['access', 'restart', 'limit', 'timeout', 'length'] as const
+
 export class ConversationError extends Error {
-  constructor(readonly reason: 'access' | 'restart' | 'limit' | 'timeout' | 'length') {
+  constructor(readonly reason: (typeof conversationReasons)[number]) {
     super(reason)
   }
 }

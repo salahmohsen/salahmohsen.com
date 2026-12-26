@@ -1,7 +1,79 @@
 import { expect, it } from 'vitest'
+import { rereadOriginal } from '../access/read'
 import { Citations } from './citations'
 
 const telegram = new Citations(true)
+
+function reading() {
+  const original = {
+    id: 7,
+    body: 'The seedlings sprouted before the storm. Two pots survived.',
+    kind: 'diary',
+    language: 'en',
+    title: 'Pots',
+    writtenAt: null,
+    occurredAt: null,
+    datePrecision: null,
+    sourceUrl: null,
+    fingerprint: 'test',
+    updatedAt: '',
+    transaction: '',
+    relation: '',
+  }
+  const rows = new Map([[original.id, original]])
+  const citations = new Citations(true)
+  const opened = citations.open(rereadOriginal(rows, { entryId: original.id, offset: 0 }))
+  if (!('handle' in opened)) throw new Error('Missing handle')
+  return (text: string, body = original.body) => {
+    const sources = [{ handle: opened.handle, anchor: 'before the storm' }]
+    const draft = JSON.stringify({ claims: [{ text, sources }] })
+    return citations.release(
+      draft,
+      new Map([[original.id, { ...original, body }]]),
+      true,
+      'Garden?',
+    )
+  }
+}
+
+it.each([
+  "I'd suggest this: try 3 pots.",
+  'First: I’d count again in 2028.',
+  'الأخطاء المتكررة: فيه 3 نقاط.',
+  'أولاً: بعد 5 سنوات. الخلاصة: نجرب ٥ سنين.',
+])('keeps numeric prose and punctuation intact in %s', (text) => {
+  expect(reading()(text).answer).toMatch(text + '\n\nPassages checked\nEntry 7')
+})
+
+it.each([
+  'E12',
+  'E ١٢',
+  'entry:12',
+  'entryId: 5',
+  'id: unknown',
+  'I’d: unknown',
+  'source: invented',
+  'claim:5',
+  'handle: fake',
+  'url: fake',
+  'offset: 5',
+  'reference 9',
+  'مصدر ١٢',
+  'المرجع رقم ٥',
+  'المصـادِر: سبعة',
+  'See E\u200b12.',
+  'See 80c26cf0-5ecb-4815-9223-223a2a601b91.',
+])('withholds a forged locator in %s', (text) => {
+  expect(() => reading()(text)).toThrow(
+    expect.objectContaining({ reason: 'claim_reserved_locator' }),
+  )
+})
+
+it('rechecks the entire opened passage even if its anchor still matches', () => {
+  expect(() => reading()('A possible loss.', 'Nothing sprouted before the storm.')).toThrow(
+    expect.objectContaining({ reason: 'passage_changed' }),
+  )
+})
 
 it.each([
   [
