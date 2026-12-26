@@ -25,6 +25,8 @@ const event = z.union([
   turnControl.extend({ turn: z.uuid() }),
 ])
 type Operation = z.infer<typeof turnControl> | z.infer<typeof interrupt>
+type LiveContact = Awaited<ReturnType<Broker['inspect']>>
+type Answer = ReturnType<typeof service>['answer']
 function refuse(): never {
   return withhold('identity_recheck')
 }
@@ -54,11 +56,7 @@ function dashboard(req: PayloadRequest, owner: number) {
   } satisfies Principal
 }
 
-function telegramRoute(
-  owner: number,
-  pin: string | undefined,
-  answer: ReturnType<typeof service>['answer'],
-) {
+function telegramRoute(owner: number, pin: string | undefined, answer: Answer) {
   return async (req: PayloadRequest) => {
     const user = trustedReader(req, pin)
     const parsed = event.safeParse(await req.json?.().catch(() => null))
@@ -109,11 +107,7 @@ function inspector(owner: number, broker?: Broker, pin?: string) {
     return live
   }
 }
-function inferenceFor(
-  broker: Broker,
-  admission: Admission,
-  live: Awaited<ReturnType<Broker['inspect']>>,
-) {
+function inferenceFor(broker: Broker, admission: Admission, live: LiveContact) {
   const session = { ...admission, instance: live.instance }
   let typing = admission.environment === 'telegram' && live.typing
   const stop = () => {
@@ -143,7 +137,7 @@ function sourcePrincipal(actor: Principal, inspect: ReturnType<typeof inspector>
   }
 }
 
-function telegramInput(live: Awaited<ReturnType<Broker['inspect']>>) {
+function telegramInput(live: LiveContact) {
   if (!live.reset) return { question: live.question ?? refuse(), continuation: live.continuation }
   if (!live.turn || !live.multipart || live.question || live.continuation) return refuse()
   return { mode: live.reset }
@@ -167,15 +161,13 @@ async function connection(
   } satisfies Connection
 }
 
-function delivery(live: Awaited<ReturnType<Broker['inspect']>>, identity: string) {
+function delivery(live: LiveContact, identity: string) {
   if (live.environment !== 'telegram' || !live.multipart) return {}
   return { deliveryIdentity: identity, sourceLinks: live.sourceLinks }
 }
-
 function cancellationKey(actor: Principal, admission: Admission) {
   return digest([actor.owner, actor.environment, actor.session, admission.turn])
 }
-
 function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, broker?: Broker) {
   async function dashboardBoundary(req: PayloadRequest, principal: Principal) {
     const grant = await status(req, principal, 'dashboard')
