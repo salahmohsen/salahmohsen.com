@@ -35,28 +35,19 @@ export function ConversationStatus({ phase }: Pick<ReturnType<typeof useConversa
   const feedback = {
     ready: null,
     waiting: null,
-    checking: <small role="status">{t('Checking access…', 'بنتأكد من إذن القراءة…')}</small>,
-    stopped: (
-      <small role="status">
-        {t('Stopped. Start a new conversation.', 'وقفنا. ابدأ محادثة جديدة.')}
-      </small>
+    checking: t('Checking access…', 'بنتأكد من إذن القراءة…'),
+    stopped: t('Stopped. Start a new conversation.', 'وقفنا. ابدأ محادثة جديدة.'),
+    expired: t(
+      'This conversation expired after ten minutes of inactivity. Start a new conversation.',
+      'عدّت عشر دقايق من غير ما تبعت حاجة. ابدأ محادثة جديدة.',
     ),
-    expired: (
-      <p role="alert">
-        {t(
-          'This conversation expired after ten minutes of inactivity. Start a new conversation.',
-          'عدّت عشر دقايق من غير ما تبعت حاجة. ابدأ محادثة جديدة.',
-        )}
-      </p>
-    ),
-    failed: (
-      <p role="alert">
-        {t(
-          'No reply is available. Start a new conversation or check access in Integrations.',
-          'مفيش رد متاح. ابدأ محادثة جديدة أو راجع إذن القراءة في الربط.',
-        )}
-      </p>
+    failed: t(
+      'No reply is available. Start a new conversation or check access in Integrations.',
+      'مفيش رد متاح. ابدأ محادثة جديدة أو راجع إذن القراءة في الربط.',
     ),
   }
-  return feedback[phase]
+  const text = feedback[phase]
+  if (!text) return null
+  if (phase === 'expired' || phase === 'failed') return <p role="alert">{text}</p>
+  return <small role="status">{text}</small>
 }
