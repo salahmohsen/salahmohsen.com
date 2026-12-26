@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { PayloadRequest } from 'payload'
 import {
   idleWindow,
-  visibleTurns,
   type CitedOriginal,
   type Control,
   type Environment,
@@ -11,58 +10,28 @@ import {
 import type { Location } from './sources'
 import { trustedRead, type Principal } from '../access/trust'
 import { ConversationError } from '../error'
-import { turnBudget } from './time'
-import { maxExchanges, readReply, type Message, type Infer } from './dialogue'
+import { observed, pollInterrupted } from './failure'
+import { thinking, turnBudget } from './time'
+import { resume, formatReply, telegramFailure, type Context, type Turn } from './turn'
+import { readReply, type Message, type Infer } from './dialogue'
 
-type Context = {
-  mode: Mode
-  version: string
-  deliveryIdentity?: string
-  deliveryDeadline: number
-  messages: Message[]
-  locations: Location[][]
-  continuation: string
-  expires: number
+const retention = 60000
+
+type Pending = {
+  controller: AbortController
+  id: string
+  identity: string
+  result?: { context: Context; reply: ReturnType<typeof formatReply> }
+  failure?: string
+  admission?: string
 }
 type Session = {
   host: Environment
   boundary: string
   context?: Context
-  pending?: AbortController
+  pending?: Pending
   timer?: NodeJS.Timeout
   expires: number
-}
-type Turn = ({ question: string } | { mode: Mode }) & {
-  boundary?: string
-  continuation?: string
-  deliveryIdentity?: string
-  sourceLinks?: boolean
-}
-
-function resume(turn: Turn, prior: Context | undefined, version: string) {
-  if (!turn.continuation) return { mode: 'new' as const, messages: [], locations: [] }
-  if (!prior || prior.version !== version || prior.expires <= Date.now())
-    throw new ConversationError('restart')
-  return {
-    mode: prior.mode,
-    messages: prior.messages.slice(-2 * maxExchanges),
-    locations: prior.locations.slice(1 - visibleTurns),
-  }
-}
-
-function formatReply(
-  released: Awaited<ReturnType<typeof readReply>>,
-  mode: Mode,
-  host: Environment,
-  sourceLinks?: boolean,
-) {
-  const linked = mode !== 'incognito' && (host === 'dashboard' || sourceLinks)
-  const answer = linked && sourceLinks && released.grouped ? released.grouped : released.answer
-  return {
-    answer,
-    evidence: linked ? released.evidence : undefined,
-    ranges: linked ? (released.locations ?? []) : [],
-  }
 }
 
 export class Conversations {
@@ -76,13 +45,14 @@ export class Conversations {
     if (this.sessions.get(key) !== session) return
     this.sessions.delete(key)
     clearTimeout(session.timer)
-    session.pending?.abort()
+    session.pending?.controller.abort()
+    session.pending = undefined
   }
 
-  private renew(key: string, session: Session) {
+  private renew(key: string, session: Session, duration = idleWindow) {
     clearTimeout(session.timer)
-    session.expires = Date.now() + idleWindow
-    session.timer = setTimeout(() => this.retire(key, session), idleWindow)
+    session.expires = Date.now() + duration
+    session.timer = setTimeout(() => this.retire(key, session), duration)
     session.timer.unref()
   }
 
@@ -171,82 +141,160 @@ export class Conversations {
         (session.pending || (prior && turn.continuation !== prior.continuation)))
     )
       throw new ConversationError('restart')
-    session.pending?.abort()
+    session.pending?.controller.abort()
     session.context = undefined
     if ('mode' in turn || session.host === 'telegram') session.boundary = randomUUID()
-    if (!turn.continuation) this.renew(key, session)
-    const controller = new AbortController()
-    session.pending = controller
-    return { key, session, prior, controller }
+    this.renew(key, session)
+    const pending: Pending = {
+      id: randomUUID(),
+      identity: turn.identity,
+      admission: turn.admission,
+      controller: new AbortController(),
+    }
+    session.pending = pending
+    return { key, session, prior, pending }
+  }
+
+  private admitted(admission: string, turnId?: string) {
+    for (const session of this.sessions.values()) {
+      const pending = session.pending
+      if (pending?.admission !== admission || (turnId && pending.id !== turnId)) continue
+      return { session, pending }
+    }
+  }
+
+  canPoll(admission: string, turnId: string) {
+    const match = this.admitted(admission, turnId)
+    return !!match && match.session.expires > Date.now()
+  }
+
+  cancel(admission: string, turnId?: string) {
+    const match = this.admitted(admission, turnId)
+    if (!match) throw new ConversationError('restart')
+    match.pending.controller.abort()
+    match.session.pending = undefined
+    return { status: 'cancelled' }
+  }
+
+  private release(key: string, session: Session, pending: Pending) {
+    if (
+      session.pending !== pending ||
+      this.sessions.get(key) !== session ||
+      session.expires <= Date.now()
+    )
+      throw new ConversationError('restart')
+    this.renew(key, session)
+    session.pending = undefined
+  }
+
+  private discard(session: Session, pending: Pending) {
+    if (session.pending === pending) session.pending = undefined
+  }
+  async control(
+    req: PayloadRequest,
+    actor: Principal,
+    identity: string,
+    input: { turnId: string; signal: AbortSignal },
+  ) {
+    const { key, session } = this.session(actor)
+    const pending = session.pending
+    if (pending?.id !== input.turnId || identity !== pending.identity)
+      throw new Error('Unavailable')
+    if (pending.failure) {
+      session.pending = undefined
+      return { status: 'failed', error: pending.failure }
+    }
+    if (!pending.result) return { status: 'running' }
+    const { context, reply } = pending.result
+    try {
+      const current = await trustedRead(req, actor, session.expires)
+      if (current.version !== context.version) throw new ConversationError('restart')
+      input.signal.throwIfAborted()
+      this.release(key, session, pending)
+      context.expires = session.expires
+      context.deliveryDeadline = Date.now() + 120000
+      session.context = context
+      return {
+        status: 'completed',
+        answer: reply.answer,
+        evidence: reply.evidence,
+        continuation: context.continuation,
+      }
+    } catch (error) {
+      if (pollInterrupted(input.signal, error)) return { status: 'running' }
+      this.discard(session, pending)
+      throw error
+    }
   }
 
   async answer(req: PayloadRequest, actor: Principal, turn: Turn, infer: Infer) {
-    const { deliveryIdentity } = turn
-    const { key, session, prior, controller } = this.begin(actor, turn)
+    const { key, session, prior, pending } = this.begin(actor, turn)
     const start = Date.now()
-    const deadline = Math.min(start + 120000, turn.continuation && prior ? prior.expires : Infinity)
-    const timeout = AbortSignal.timeout(Math.max(0, deadline - start))
-    const signal = AbortSignal.any([
-      controller.signal,
-      timeout,
-      ...(req.signal ? [req.signal] : []),
-    ])
+    const deadline = start + thinking
+    const timeout = AbortSignal.timeout(thinking)
+    const signal = AbortSignal.any([pending.controller.signal, timeout])
     const { within, active } = turnBudget(signal, deadline)
     const principal = { ...actor, verify: () => within(actor.verify) }
-    const read = () => within(() => trustedRead(req, principal, deadline))
+    const read = (until = deadline) => within(() => trustedRead(req, principal, until))
     try {
-      const { version, scope } = await read()
-      const remember = (mode: Mode, messages: Message[], locations: Location[][]) => {
-        active()
-        const continuation = randomUUID()
-        this.renew(key, session)
-        session.context = {
-          mode,
-          version,
-          deliveryIdentity,
-          deliveryDeadline: deadline,
-          messages,
-          locations,
-          continuation,
-          expires: session.expires,
-        }
-        return continuation
-      }
+      const { version, scope } = await read(start + 1500)
+      turn.signal.throwIfAborted()
+      const context = (mode: Mode, messages: Message[], locations: Location[][]) => ({
+        mode,
+        version,
+        deliveryIdentity: turn.deliveryIdentity,
+        deliveryDeadline: Date.now() + 120000,
+        messages,
+        locations,
+        continuation: randomUUID(),
+        expires: session.expires,
+      })
       if ('mode' in turn) {
-        const continuation = remember(turn.mode, [], [])
-        return { mode: turn.mode, continuation, boundary: session.boundary }
+        session.context = context(turn.mode, [], [])
+        session.pending = undefined
+        signal.onabort = null
+        return {
+          mode: turn.mode,
+          continuation: session.context.continuation,
+          boundary: session.boundary,
+        }
       }
-
       const { mode, messages, locations } = resume(turn, prior, version)
       messages.push({ role: 'user', text: turn.question })
-      const released = await readReply({
-        messages,
-        question: turn.question,
-        scope,
-        start,
-        multipart: !!deliveryIdentity,
-        infer: (input, authorized) => within(() => infer(input, signal, authorized)),
-        check: async () => {
-          const current = await read()
-          if (current.version !== version) throw new ConversationError('restart')
-          return current
-        },
+      const run = observed(session.host, async () => {
+        const released = await readReply({
+          messages,
+          question: turn.question,
+          scope,
+          start,
+          multipart: !!turn.deliveryIdentity,
+          infer: (input, authorized) => within(() => infer(input, signal, authorized)),
+          check: async () => {
+            const current = await read()
+            if (current.version !== version) throw new ConversationError('restart')
+            return current
+          },
+        })
+        active()
+        const reply = formatReply(released, mode, session.host, turn.sourceLinks)
+        messages.push({ role: 'assistant', text: reply.answer })
+        locations.push(reply.ranges)
+        pending.result = { context: context(mode, messages, locations), reply }
       })
-      const { answer, evidence, ranges } = formatReply(
-        released,
-        mode,
-        session.host,
-        turn.sourceLinks,
-      )
-      messages.push({ role: 'assistant', text: answer })
-      locations.push(ranges)
-      return { answer, continuation: remember(mode, messages, locations), evidence }
+      void run()
+        .catch((error: unknown) => {
+          pending.failure =
+            session.host === 'dashboard' ? 'Unavailable' : telegramFailure(timeout, error)
+        })
+        .finally(() => {
+          signal.onabort = null
+          if (session.pending === pending) this.renew(key, session, retention)
+        })
+      return { turnId: pending.id, pollAfterMs: 2000 }
     } catch (error) {
-      if (timeout.aborted) throw new ConversationError('timeout')
-      throw error
-    } finally {
       signal.onabort = null
-      if (session.pending === controller) session.pending = undefined
+      this.discard(session, pending)
+      throw error
     }
   }
 }

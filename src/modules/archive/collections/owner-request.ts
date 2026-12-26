@@ -23,7 +23,8 @@ export const ownerRequest =
     const parsed = schema.safeParse(await req.json?.().catch(() => null))
     if (!parsed.success) return reply({ error: 'Invalid request' }, 400)
     try {
-      return reply(await execute(req, parsed.data))
+      const result = await execute(req, parsed.data)
+      return result instanceof Response ? result : reply(result)
     } catch {
       return failure()
     }

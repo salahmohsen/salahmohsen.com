@@ -6,8 +6,8 @@ import sqlite3
 import time
 import unicodedata
 
-from telegram_brain import Brain, PrivateFailure, SWITCHES, fresh, require
-from telegram_delivery import DeliveryUnknown, ProtectedSend
+from telegram_brain import Brain, PROMPT_LIMIT, PrivateFailure, SWITCHES, fresh, require
+from telegram_delivery import TOO_LONG, DeliveryUnknown, ProtectedSend
 from telegram_proxy import direct_text, private_notice
 
 RESTART = ("No active chat. Send /incognito or /new and wait for confirmation.\n"
@@ -32,22 +32,50 @@ def check_batch(updates, offset):
 
 
 class Dedicated:
-    def __init__(self, home, owner, bot, api, dialogue):
+    def __init__(self, home, owner, bot, api, dialogue, *, debounce=1.2):
         self.owner, self.api = owner, api
         self.send = ProtectedSend(api, owner, bot)
         self.brain = Brain(owner, None, self.send, dialogue)
         self.db = sqlite3.connect(home / f".brain-{bot}.sqlite")
         self.db.execute("CREATE TABLE IF NOT EXISTS receipts(id INTEGER PRIMARY KEY, message INTEGER UNIQUE)")
+        self.debounce = debounce
+        self.chunks = []
+        self.units = self.latest = 0
+        self.floor = self.db.execute("SELECT coalesce(max(message),0) FROM receipts").fetchone()[0]
         self.started = int(time.time())
         self.switching = False
         self.task = None
 
     async def stop(self):
+        self.chunks.clear()
+        self.units = self.latest = 0
+        await self.cancel_task()
+
+    async def cancel_task(self):
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
             self.switching = False
+
+    async def flush(self):
+        await asyncio.sleep(self.debounce)
+        chunks, self.chunks = self.chunks, []
+        units, self.units = self.units, 0
+        latest, self.latest = self.latest, 0
+        if units > PROMPT_LIMIT:
+            try:
+                await self.send(TOO_LONG, after=latest)
+            except DeliveryUnknown:
+                return
+            return
+        chunks.sort(key=lambda u: (u["message"]["message_id"], u["update_id"]))
+        last = chunks[-1]
+        text = "\n".join(u["message"]["text"] for u in chunks)
+        message = dict(last["message"], text=text)
+        if len(chunks) > 1:
+            message.pop("entities", None)
+        await self.chat(dict(last, message=message))
 
     async def chat(self, update):
         dialogue = self.brain.dialogue
@@ -66,11 +94,11 @@ class Dedicated:
         msg = update["message"]
         if (msg["date"] <= self.started or max(msg["message_id"], update["update_id"]) >= 2**63
                 or not isinstance(msg.get("from"), dict)
-                or not isinstance(msg.get("chat"), dict) or not direct_text(msg, self.owner)):
+                or not isinstance(msg.get("chat"), dict) or not direct_text(msg, self.owner, dedicated=True)):
             return
         dialogue = self.brain.dialogue
         text, mid = msg["text"], msg["message_id"]
-        if mid <= dialogue.after:
+        if mid <= max(dialogue.after, self.floor):
             return
         entities = msg.get("entities", [])
         if not isinstance(entities, list) or any(not isinstance(e, dict) or e.get("type") in
@@ -86,12 +114,22 @@ class Dedicated:
             return
         if text in SWITCHES and entities and entities != [dict(type="bot_command", offset=0, length=len(text))]:
             return
+        if not slash(text):
+            await self.cancel_task()
+            self.latest = max(self.latest, mid)
+            self.units += len(text.encode("utf-16-le")) // 2 + bool(self.units)
+            if self.units <= PROMPT_LIMIT:
+                self.chunks.append(update)
+            else:
+                self.chunks.clear()
+            self.task = asyncio.create_task(self.flush())
+            return
         await self.stop()
         if text in SWITCHES:
             self.switching = True
             dialogue.mode = "pending"
             dialogue.continuation = None
-        elif slash(text):
+        else:
             dialogue.interrupt()
             return
         self.task = asyncio.create_task(self.chat(update))

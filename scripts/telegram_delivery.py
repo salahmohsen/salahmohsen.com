@@ -6,6 +6,8 @@ from uuid import UUID
 
 from wcwidth import iter_graphemes
 
+TOO_LONG = ("That paste exceeds 24,000 UTF-16 units. Send a shorter question.\n"
+            "النص أطول من ٢٤٬٠٠٠ وحدة UTF-16. ابعت سؤال أقصر.")
 TEMPORARY = ("Follow up within 10 minutes. Brain saves no chat and learns nothing from it. "
              "Telegram may keep messages. Delivery and security IDs remain.\n"
              "تقدر تكمّل خلال عشر دقايق. برين مش بيحفظ المحادثة ولا بيتعلّم منها. "
@@ -67,8 +69,8 @@ def source_keyboard(host, evidence):
     return dict(inline_keyboard=rows)
 
 
-def switch_receipt(sent, text):
-    if text not in CONFIRMATION.values() or sent["text"] != text:
+def fixed_receipt(sent, text):
+    if text not in (*CONFIRMATION.values(), TOO_LONG) or sent["text"] != text:
         return False
     if sent.keys() - {"message_id", "from", "chat", "date", "text", "entities",
                       "has_protected_content", "link_preview_options"}:
@@ -99,7 +101,7 @@ class ProtectedSend:
                     data["reply_markup"] = keyboard
                 sent = await self.api("sendMessage", data)
             chat, mid = sent["chat"], sent["message_id"]
-            if after is not None and (mid <= after or not switch_receipt(sent, text)):
+            if after is not None and (mid <= after or not fixed_receipt(sent, text)):
                 raise DeliveryUnknown()
             if (type(mid) is int and mid > self.last and chat["type"] == "private"
                     and type(chat["id"]) is int and str(chat["id"]) == self.owner

@@ -1,3 +1,4 @@
+import { finishTurn } from '../conversation.test-utils'
 import { randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { getPayload, handleEndpoints } from 'payload'
@@ -120,13 +121,16 @@ async function dashboard(library: ReturnType<typeof corpus>) {
   settings.endpoints.unshift(...conversationEndpoints(owner, broker))
   const origin = process.env.SERVER_URL ?? 'http://localhost'
   const cookie = settings.cookiePrefix + '-token=' + session.token
-  async function post(body: Control) {
+  function send(body: Control) {
     const request = new Request(origin + '/api' + conversationPath, {
       method: 'POST',
       headers: { cookie, origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-    const response = await handleEndpoints({ config: settings, request })
+    return handleEndpoints({ config: settings, request })
+  }
+  async function post(body: Control) {
+    const response = await finishTurn(send(body), send)
     expect(response.status).toBe(200)
     return response.json()
   }
@@ -167,18 +171,22 @@ if (size)
               policy === 'supplied'
                 ? (item.nearby ?? item.sides.map((side) => side[0]!)).map(library.id)
                 : policy
-            const { infer, trace } = simulation(
-              plan,
-              [subject, detail, other, translation],
-              proposal,
-            )
+            const cues = [subject, detail, other, translation]
+            const { infer, trace } = simulation(plan, cues, proposal)
             const start = performance.now()
             const { answer } = await reader.ask(question, infer)
             const ms = performance.now() - start
             const result = score(library, item, lang, { trace, answer })
             expect(result.broken).toBe(0)
-            expect(result.reads).toBe(Array.isArray(plan) ? plan.length : 11)
-            expect(result.opens).toBe(Array.isArray(plan) ? plan.length : 7)
+            const searches = Array.isArray(plan) ? 0 : cues.length
+            const matches = library.notes.filter(({ body }) =>
+              cues.some((cue) => body.toLowerCase().includes(cue.toLowerCase())),
+            )
+            const opens = Array.isArray(plan)
+              ? plan.length
+              : Math.min(15 - searches, matches.length)
+            expect(result.reads).toBe(searches + opens)
+            expect(result.opens).toBe(opens)
             if (policy === 'supplied') expect(result.covered).toBe(item.sides.length)
             for (const [key, value] of Object.entries({ ...result, ms }))
               totals[key] = (totals[key] ?? 0) + value

@@ -1,3 +1,4 @@
+import { finishTurn } from '../conversation.test-utils'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { sql } from '@payloadcms/db-postgres'
 import { handleEndpoints } from 'payload'
@@ -355,7 +356,7 @@ const dashboard = () => {
   const environment = 'dashboard'
   return {
     grant: () => request({ action: 'grant', environment, scope: 'writing' }),
-    ask: () => request({ action: 'ask', question: 'Available?' }),
+    ask: () => finishTurn(request({ action: 'ask', question: 'Available?' }), request),
     close: async () => {
       const response = await request({ action: 'disconnect', environment })
       archive.sanitized.endpoints.splice(0, endpoints.length)

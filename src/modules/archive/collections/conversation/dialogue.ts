@@ -52,7 +52,7 @@ type Decision = z.infer<typeof decision>
 type Reading = Awaited<ReturnType<typeof trustedRead>>
 
 export const maxExchanges = 3
-const maxSteps = 12
+const maxSteps = 16
 
 export function inference(
   messages: Message[],

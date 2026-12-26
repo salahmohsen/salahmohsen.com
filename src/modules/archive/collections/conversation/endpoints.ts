@@ -2,6 +2,7 @@ import type { Endpoint, PayloadRequest } from 'payload'
 import { z } from 'zod'
 import {
   control,
+  turnControl,
   conversationPath,
   environment,
   type Connection,
@@ -17,7 +18,15 @@ import { observed, withhold } from './failure'
 import type { Admission, Broker } from './broker'
 
 const closed = () => reply({ error: 'Unavailable' }, 409)
-const event = z.strictObject({ turn: z.uuid(), confirm: z.uuid().optional() })
+const interrupt = z.strictObject({ turn: z.uuid(), action: z.literal('cancel') })
+const event = z.union([
+  interrupt,
+  z.strictObject({ turn: z.uuid(), confirm: z.uuid().optional() }),
+  turnControl.extend({ turn: z.uuid() }),
+])
+type Operation = z.infer<typeof turnControl> | z.infer<typeof interrupt>
+type LiveContact = Awaited<ReturnType<Broker['inspect']>>
+type Answer = ReturnType<typeof service>['answer']
 function refuse(): never {
   return withhold('identity_recheck')
 }
@@ -47,39 +56,32 @@ function dashboard(req: PayloadRequest, owner: number) {
   } satisfies Principal
 }
 
-function telegramRoute(
-  owner: number,
-  pin: string | undefined,
-  answer: ReturnType<typeof service>['answer'],
-) {
+function telegramRoute(owner: number, pin: string | undefined, answer: Answer) {
   return async (req: PayloadRequest) => {
     const user = trustedReader(req, pin)
     const parsed = event.safeParse(await req.json?.().catch(() => null))
     if (!user || !pin?.startsWith([owner, user.id, ''].join(':')) || !parsed.success)
       return denied()
     try {
-      const { turn, confirm } = parsed.data
-      return reply(
-        await answer(
-          req,
-          {
-            owner,
-            environment: 'telegram',
-            destination: pin,
-            session: pin,
-            reader: user.id,
-            verify: async () => {
-              const { user: current } = await req.payload.auth({ headers: req.headers })
-              if (
-                current?.collection !== 'agents' ||
-                current.id !== user.id ||
-                !current.scopedReader
-              )
-                refuse()
-            },
+      const { turn } = parsed.data
+      const operation = 'action' in parsed.data ? parsed.data : undefined
+      const confirm = 'confirm' in parsed.data ? parsed.data.confirm : undefined
+      return await answer(
+        req,
+        {
+          owner,
+          environment: 'telegram',
+          destination: pin,
+          session: pin,
+          reader: user.id,
+          verify: async () => {
+            const { user: current } = await req.payload.auth({ headers: req.headers })
+            if (current?.collection !== 'agents' || current.id !== user.id || !current.scopedReader)
+              refuse()
           },
-          { environment: 'telegram', turn, confirm },
-        ),
+        },
+        { environment: 'telegram', turn, confirm },
+        operation,
       )
     } catch (error) {
       if (error instanceof ConversationError) return reply({ error: error.reason }, 409)
@@ -105,11 +107,7 @@ function inspector(owner: number, broker?: Broker, pin?: string) {
     return live
   }
 }
-function inferenceFor(
-  broker: Broker,
-  admission: Admission,
-  live: Awaited<ReturnType<Broker['inspect']>>,
-) {
+function inferenceFor(broker: Broker, admission: Admission, live: LiveContact) {
   const session = { ...admission, instance: live.instance }
   let typing = admission.environment === 'telegram' && live.typing
   const stop = () => {
@@ -139,7 +137,7 @@ function sourcePrincipal(actor: Principal, inspect: ReturnType<typeof inspector>
   }
 }
 
-function telegramInput(live: Awaited<ReturnType<Broker['inspect']>>) {
+function telegramInput(live: LiveContact) {
   if (!live.reset) return { question: live.question ?? refuse(), continuation: live.continuation }
   if (!live.turn || !live.multipart || live.question || live.continuation) return refuse()
   return { mode: live.reset }
@@ -163,9 +161,14 @@ async function connection(
   } satisfies Connection
 }
 
-function service(owner: number, broker?: Broker, pin?: string) {
-  const chats = new Conversations()
-  const inspect = inspector(owner, broker, pin)
+function delivery(live: LiveContact, identity: string) {
+  if (live.environment !== 'telegram' || !live.multipart) return {}
+  return { deliveryIdentity: identity, sourceLinks: live.sourceLinks }
+}
+function cancellationKey(actor: Principal, admission: Admission) {
+  return digest([actor.owner, actor.environment, actor.session, admission.turn])
+}
+function responder(chats: Conversations, inspect: ReturnType<typeof inspector>, broker?: Broker) {
   async function dashboardBoundary(req: PayloadRequest, principal: Principal) {
     const grant = await status(req, principal, 'dashboard')
     if (!grant || grant.destination !== principal.destination) return refuse()
@@ -174,13 +177,14 @@ function service(owner: number, broker?: Broker, pin?: string) {
   async function answer(
     req: PayloadRequest,
     actor: Principal,
-    { confirm, ...admission }: Admission & { confirm?: string },
-    turn?: Extract<Control, { action: 'ask' | 'boundary' | 'reset' }>,
+    { confirm, signal, ...admission }: Admission & { confirm?: string; signal: AbortSignal },
+    turn?: Extract<Control, { action: 'ask' | 'boundary' | 'reset' }> | z.infer<typeof turnControl>,
   ) {
     if (!broker) throw new ConversationError('access')
     const boundary = admission.turn ? chats.boundary(actor).boundary : undefined
     const guard = chats.guardDashboardAsk(turn)
     const live = await inspect(admission)
+    signal.throwIfAborted()
     const identity = digest(live)
     const principal = {
       ...actor,
@@ -191,9 +195,11 @@ function service(owner: number, broker?: Broker, pin?: string) {
         await actor.verify()
       },
     }
-    const multipart = admission.environment === 'telegram' && live.multipart
+    const transport = delivery(live, identity)
+    if (turn && 'turnId' in turn)
+      return chats.control(req, principal, identity, { ...turn, signal })
     if (confirm) {
-      if (!multipart) return refuse()
+      if (!transport.deliveryIdentity) return refuse()
       return chats.confirm(req, principal, identity, confirm)
     }
     if (turn?.action === 'boundary') return dashboardBoundary(req, principal)
@@ -203,14 +209,48 @@ function service(owner: number, broker?: Broker, pin?: string) {
       principal,
       {
         boundary,
+        identity,
+        admission: cancellationKey(actor, admission),
+        signal,
         ...(turn ?? telegramInput(live)),
-        deliveryIdentity: multipart ? identity : undefined,
-        sourceLinks: multipart && live.sourceLinks,
+        ...transport,
       },
       inferenceFor(broker, admission, live),
     )
   }
 
+  return async (
+    req: PayloadRequest,
+    actor: Principal,
+    admission: Admission & { confirm?: string },
+    turn?: Parameters<typeof answer>[3] | Operation,
+  ) => {
+    const key = () => cancellationKey(actor, admission)
+    if (turn?.action === 'cancel')
+      return reply(chats.cancel(key(), 'turnId' in turn ? turn.turnId : undefined))
+    const timeout = AbortSignal.timeout(1800)
+    const signal = req.signal ? AbortSignal.any([timeout, req.signal]) : timeout
+    const result = await Promise.race([
+      answer(req, actor, { ...admission, signal }, turn),
+      new Promise<{ status: 'running' }>((resolve, reject) => {
+        timeout.onabort = () => {
+          if (turn?.action === 'poll' && chats.canPoll(key(), turn.turnId))
+            resolve({ status: 'running' })
+          else reject(new ConversationError('timeout'))
+        }
+      }),
+    ])
+    timeout.onabort = null
+    if ('turnId' in result) return reply(result, 202)
+    if ('error' in result) return reply(result, 409)
+    return reply(result)
+  }
+}
+
+function service(owner: number, broker?: Broker, pin?: string) {
+  const chats = new Conversations()
+  const inspect = inspector(owner, broker, pin)
+  const respond = responder(chats, inspect, broker)
   async function manage(req: PayloadRequest, input: Control) {
     if (!Number.isSafeInteger(owner) || owner <= 0) {
       if (input.action !== 'status') return refuse()
@@ -224,8 +264,8 @@ function service(owner: number, broker?: Broker, pin?: string) {
     const actor = dashboard(req, owner)
     if (input.action === 'source')
       return chats.source(req, input.key, sourcePrincipal(actor, inspect, pin))
-    if (input.action === 'ask' || input.action === 'reset' || input.action === 'boundary')
-      return answer(req, actor, { environment: 'dashboard' }, input)
+    if (!('environment' in input) && input.action !== 'status')
+      return respond(req, actor, { environment: 'dashboard' }, input)
     if (input.action !== 'status') {
       const host = input.environment
       chats.clear(host)
@@ -242,7 +282,7 @@ function service(owner: number, broker?: Broker, pin?: string) {
     ]
   }
 
-  return { answer: observed('telegram', answer), manage: observed('dashboard', manage) }
+  return { answer: observed('telegram', respond), manage: observed('dashboard', manage) }
 }
 export function conversationEndpoints(owner: number, broker?: Broker, pin?: string) {
   const { answer, manage } = service(owner, broker, pin)

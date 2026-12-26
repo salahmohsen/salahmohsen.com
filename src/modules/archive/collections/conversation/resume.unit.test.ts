@@ -185,7 +185,7 @@ it('rejects invalid choices, duplicate server IDs and client-supplied history', 
     { ...turn, ids: [randomUUID()] },
     { ...turn, exchanges },
     { ...turn, question: '/new' },
-    { ...turn, question: 'x'.repeat(3001) },
+    { ...turn, question: 'x'.repeat(24001) },
   ])
     expect(selectResume(current, history, request)).toEqual(refused)
   expect(
@@ -194,7 +194,7 @@ it('rejects invalid choices, duplicate server IDs and client-supplied history', 
 })
 
 it('keeps maximum multibyte dashboard pairs intact and refuses overlong or partial pairs', () => {
-  const prompt = 'س'.repeat(3000)
+  const prompt = 'س'.repeat(24000)
   const answer = '…'.repeat(4000)
   const { current, history, pick, exchanges } = fixture(
     Array.from({ length: 3 }, () => [prompt, answer] as const),
