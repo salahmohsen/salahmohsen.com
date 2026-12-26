@@ -1,0 +1,176 @@
+{
+  "name": "Google Calendar plans for Brain",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "nodes": [
+    {
+      "name": "Hourly",
+      "id": "77b12b0a-c8f3-43a9-b601-31a8feb2355e",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1,
+              "triggerAtMinute": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Select calendar",
+      "id": "30d41261-0a2c-43a6-bef3-03afe920536b",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0],
+      "parameters": {
+        "jsCode": "const calendar = '';\nif (!/^[^\\s/@]+@[^\\s/@]+$/.test(calendar)) throw new Error('Set one explicit calendar ID');\nconst observed = new Date();\nreturn [{ json: { calendar, from: observed.toISOString(), until: new Date(observed.getTime() + 604800000).toISOString() } }];"
+      }
+    },
+    {
+      "name": "Read Google Calendar",
+      "id": "58de06d1-ab34-4c0e-8f9b-f9451afd965f",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [480, 0],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "method": "GET",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/{{ encodeURIComponent($json.calendar) }}/events",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "timeMin",
+              "value": "={{ $json.from }}"
+            },
+            {
+              "name": "timeMax",
+              "value": "={{ $json.until }}"
+            },
+            {
+              "name": "timeZone",
+              "value": "UTC"
+            },
+            {
+              "name": "singleEvents",
+              "value": "true"
+            },
+            {
+              "name": "showDeleted",
+              "value": "true"
+            },
+            {
+              "name": "maxResults",
+              "value": "250"
+            },
+            {
+              "name": "fields",
+              "value": "kind,nextPageToken,items(id,recurringEventId,originalStartTime(date,dateTime),status,updated,start(date,dateTime),end(date,dateTime))"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "name": "Keep plan times",
+      "id": "2848e2bd-9b38-461e-8b73-ab80eab4b41a",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 0],
+      "parameters": {
+        "jsCode": "const { createHash } = require('crypto');\nconst hash = value => createHash('sha256').update(value).digest('hex');\nconst { calendar, from, until } = $('Select calendar').first().json;\nconst page = $input.first().json;\nif ($input.all().length !== 1 || page.kind !== 'calendar#events' || page.nextPageToken || !Array.isArray(page.items)) throw new Error('Incomplete calendar window');\nfunction point(value) {\n  if (value?.date && !value.dateTime) return value.date;\n  if (!value?.dateTime || value.date || !/(Z|[+-]\\d\\d:\\d\\d)$/.test(value.dateTime)) throw new Error('Missing time or offset');\n  return new Date(value.dateTime).toISOString();\n}\nconst events = page.items.map(item => {\n  if (!item.id || !!item.recurringEventId !== !!item.originalStartTime) throw new Error('Missing event identity');\n  const event = { id: hash(item.id), status: item.status };\n  if (item.recurringEventId) event.instance = hash(JSON.stringify([item.recurringEventId, point(item.originalStartTime)]));\n  if (item.updated) event.updated = point({dateTime: item.updated});\n  if (item.status !== 'cancelled') {\n    event.start = point(item.start);\n    event.end = point(item.end);\n  }\n  return event;\n});\nreturn [{ json: { calendar: hash(calendar), from, until, events } }];"
+      }
+    },
+    {
+      "name": "Send to Brain",
+      "id": "e7193f88-d356-4104-bc97-8f06bf0a4b01",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [960, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Hourly": {
+      "main": [
+        [
+          {
+            "node": "Select calendar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select calendar": {
+      "main": [
+        [
+          {
+            "node": "Read Google Calendar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Google Calendar": {
+      "main": [
+        [
+          {
+            "node": "Keep plan times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep plan times": {
+      "main": [
+        [
+          {
+            "node": "Send to Brain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
