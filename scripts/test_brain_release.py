@@ -79,9 +79,18 @@ class Release(unittest.TestCase):
             ref.write_text("A" * 40 + "\n")
             with self.assertRaises(subprocess.CalledProcessError):
                 resolve()
-            head.write_text("ref: refs/heads/../../HEAD\n")
-            with self.assertRaises(subprocess.CalledProcessError):
-                resolve()
+            for branch in ("release+proof", "feature@proof", "نشر/الإصدار"):
+                with self.subTest(branch=branch):
+                    path = ref.parent / branch
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(revision)
+                    head.write_text(f"ref: refs/heads/{branch}\n")
+                    self.assertEqual(resolve(), revision)
+            for branch in ("../outside", "a b", "a@{b", "a.lock", "a\\b"):
+                with self.subTest(branch=branch), self.assertRaises(subprocess.CalledProcessError):
+                    (ref.parent / branch).write_bytes(revision)
+                    head.write_text(f"ref: refs/heads/{branch}\n")
+                    resolve()
 
     def test_site_proofs(self):
         sha = "a" * 40

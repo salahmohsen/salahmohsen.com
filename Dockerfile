@@ -32,8 +32,9 @@ function resolveHead() {
   const head = read('HEAD')
   if (!head.startsWith('ref: ')) return head
   const ref = head.slice(5)
-  if (!/^refs\/heads\/[A-Za-z0-9_./-]+$/.test(ref) ||
-      ref.split('/').some(part => !part || part.startsWith('.') || part.includes('..'))) {
+  if (!ref.startsWith('refs/heads/') || /[\x00-\x20\x7f~^:?*\[\\]/.test(ref) ||
+      ref.includes('..') || ref.includes('@{') || ref.endsWith('.') ||
+      ref.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.lock'))) {
     throw new Error('Invalid HEAD')
   }
   if (existsSync('.git/' + ref)) return read(ref)
