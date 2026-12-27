@@ -4,7 +4,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import { privateBroker } from './broker'
 
 function gate() {
@@ -73,3 +73,56 @@ it.each(['late', 'failed', 'cancelled'])(
     }
   },
 )
+
+async function socketFixture(status: number, body?: string) {
+  const folder = await mkdtemp('/tmp/broker-')
+  const socket = join(folder, 'broker.sock')
+  const server = createServer((_request, response) => {
+    if (body !== undefined) response.writeHead(status).end(body)
+  })
+  onTestFinished(async () => {
+    server.close()
+    server.closeAllConnections()
+    await rm(folder, { recursive: true, force: true })
+  })
+  server.listen(socket)
+  await once(server, 'listening')
+  await chmod(socket, 0o600)
+  return socket
+}
+
+function ask(socket: string, signal = new AbortController().signal) {
+  return privateBroker(socket).infer(
+    { environment: 'dashboard', instance: randomUUID() },
+    { messages: [], steps: [], guide: 'Synthetic', tools: [], final: true },
+    signal,
+    undefined,
+  )
+}
+
+it.each([
+  [403, '{"errorCode":"upstream_http_5xx"}', 'upstream_http_5xx'],
+  [403, '{}', 'broker_http_403'],
+  [403, '{"errorCode":"secret question"}', 'broker_http_403'],
+  [403, '{"errorCode":"broker_socket"}', 'broker_http_403'],
+  [403, '{"errorCode":"upstream_auth","extra":"secret"}', 'broker_http_403'],
+  [502, 'private gateway failure', 'broker_http_502'],
+  [200, 'secret', 'broker_bad_json'],
+  [200, '{"unexpected":"secret"}', 'decision_schema'],
+  [200, 'x'.repeat(64001), 'broker_response_too_large'],
+] as const)('reports only a bounded diagnostic for response %#', async (status, body, detail) => {
+  const socket = await socketFixture(status, body)
+  await expect(ask(socket)).rejects.toMatchObject({ name: 'BrokerError', message: detail, detail })
+})
+
+it('distinguishes missing sockets, expired deadlines and manual cancellation', async () => {
+  const socket = await socketFixture(200)
+  await expect(ask(socket + '.missing')).rejects.toMatchObject({ detail: 'broker_socket' })
+  await expect(ask(socket, AbortSignal.timeout(1))).rejects.toMatchObject({
+    detail: 'broker_timeout',
+  })
+  const controller = new AbortController()
+  const result = ask(socket, controller.signal)
+  controller.abort(new Error('secret reason'))
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+})

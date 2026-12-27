@@ -24,14 +24,80 @@ const rejection = z.enum([
   'tool_input',
 ])
 
-class Withheld extends Error {
-  constructor(readonly reason: z.infer<typeof rejection>) {
-    super('Unverified citation')
+const brokerErrorCodes = new Set<string>([
+  'request_too_large',
+  'bad_frame',
+  'inspect_timeout',
+  'session_changed',
+  'upstream_auth',
+  'upstream_http_429',
+  'upstream_http_5xx',
+  'upstream_http_4xx',
+  'upstream_network',
+  'upstream_timeout',
+  'stream_too_large',
+  'stream_incomplete',
+  'stream_parse',
+  'multi_decision',
+  'disallowed_tool',
+  'empty_decision',
+  'bad_tool_args',
+  'bad_response_shape',
+  'encode_error',
+  'unexpected',
+])
+const siteErrorCodes = new Set<string>([
+  'broker_socket',
+  'broker_timeout',
+  'broker_http_unknown',
+  'broker_response_too_large',
+  'broker_bad_json',
+  'decision_schema',
+  'unknown',
+])
+const brokerHttpPattern = /^broker_http_[1-5]\d{2}$/u
+
+export function brokerErrorCode(raw: unknown) {
+  return typeof raw === 'string' && brokerErrorCodes.has(raw) ? raw : undefined
+}
+
+function safeDetail(detail?: string) {
+  return typeof detail === 'string' &&
+    (brokerErrorCodes.has(detail) || siteErrorCodes.has(detail) || brokerHttpPattern.test(detail))
+    ? detail
+    : 'unknown'
+}
+
+export class BrokerError extends Error {
+  readonly detail: string
+
+  constructor(detail: string) {
+    const safe = safeDetail(detail)
+    super(safe)
+    this.name = 'BrokerError'
+    this.detail = safe
   }
 }
 
-export function withhold(reason: z.infer<typeof rejection>): never {
-  throw new Withheld(reason)
+type Metadata = { detail?: string; step?: number }
+
+class Withheld extends Error {
+  readonly detail?: string
+  readonly step?: number
+
+  constructor(
+    readonly reason: z.infer<typeof rejection>,
+    meta?: Metadata,
+  ) {
+    super('Unverified citation')
+    if (meta?.detail !== undefined) this.detail = safeDetail(meta.detail)
+    if (typeof meta?.step === 'number' && Number.isSafeInteger(meta.step) && meta.step > 0)
+      this.step = meta.step
+  }
+}
+
+export function withhold(reason: z.infer<typeof rejection>, meta?: Metadata): never {
+  throw new Withheld(reason, meta)
 }
 
 function interrupted(error: unknown) {
@@ -50,10 +116,21 @@ export function pollInterrupted(signal: AbortSignal, error: unknown) {
   )
 }
 
-export function providerFailure(error: unknown): never {
+function providerDetail(error: unknown) {
+  if (error instanceof BrokerError) return error.detail
+  if (error instanceof z.ZodError) return 'decision_schema'
+  if (error instanceof Error && error.name === 'TimeoutError') return 'broker_timeout'
+  return 'unknown'
+}
+
+export function providerFailure(error: unknown, step?: number): never {
   if (error instanceof ConversationError) throw error
-  if (error instanceof Error && error.name === 'AbortError') return withhold('provider_abort')
-  return withhold('provider_error')
+  if (error instanceof Error && error.name === 'AbortError') {
+    if (error.cause instanceof Error && error.cause.name === 'TimeoutError')
+      return withhold('provider_error', { detail: 'broker_timeout', step })
+    return withhold('provider_abort', { step })
+  }
+  return withhold('provider_error', { detail: providerDetail(error), step })
 }
 
 function reasonFor(error: unknown) {
@@ -74,8 +151,13 @@ export function observed<Args extends unknown[], T>(
       return await execute(...args)
     } catch (error) {
       const durationMs = Math.round(performance.now() - start)
+      let fields = `reason=${reasonFor(error)}`
+      if (error instanceof Withheld) {
+        if (error.detail) fields += ` detail=${error.detail}`
+        if (error.step !== undefined) fields += ` step=${error.step}`
+      }
       console.warn(
-        `[archive-conversation] unavailable reason=${reasonFor(error)} channel=${channel} durationMs=${durationMs}`,
+        `[archive-conversation] unavailable ${fields} channel=${channel} durationMs=${durationMs}`,
       )
       throw error
     }

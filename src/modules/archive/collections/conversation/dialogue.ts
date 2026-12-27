@@ -6,7 +6,7 @@ import { ConversationError } from '../error'
 import { pageInput, readInput, searchPage, rereadOriginal } from '../access/read'
 import { citationGuide, Citations, dashboardLimits } from './citations'
 import { providerFailure, withhold } from './failure'
-import { sourceDates, turnTime } from './time'
+import { sourceDates, thinking, turnTime } from './time'
 import { WebActions, type WebTools } from './web'
 
 const catalog = z.strictObject({ offset: z.int().nonnegative().default(0) })
@@ -45,7 +45,7 @@ Resolve relative phrases like tomorrow or بكرة in a passage only from a reli
 
 export type Message = { role: 'user' | 'assistant'; text: string }
 type Step = { call: string; name: string; input: unknown; result: unknown }
-export type Inference = ReturnType<typeof inference>
+export type Inference = ReturnType<typeof inference> & { timeoutMs?: number }
 export const decision = z.union([
   z.strictObject({ answer: z.string().trim().min(1) }),
   z.strictObject({ call: z.string().min(1).max(200), name: z.string(), input: z.unknown() }),
@@ -160,9 +160,15 @@ export async function readReply({
   const web = new WebActions(tools)
   const citations = new Citations(multipart, web)
   while (steps.length + web.used < maxSteps) {
+    const step = steps.length + web.used + 1
     const input = inference(messages, steps, scope, { time, web, limits: citations.limits })
     const { stillAuthorized } = await check()
-    const result = await infer(input, stillAuthorized).then(decision.parse).catch(providerFailure)
+    const remaining = start + thinking - Date.now()
+    if (remaining <= 0) throw new ConversationError('timeout')
+    const timeoutMs = Math.min(thinking, remaining)
+    const result = await infer({ ...input, timeoutMs }, stillAuthorized)
+      .then(decision.parse)
+      .catch((error: unknown) => providerFailure(error, step))
     const current = await check()
     if ('answer' in result) {
       if (await web.handle(result.answer, input.final)) continue

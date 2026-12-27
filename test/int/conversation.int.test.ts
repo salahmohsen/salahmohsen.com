@@ -4,6 +4,7 @@ import { handleEndpoints } from 'payload'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { revoke } from '@/modules/archive/collections/access/permits'
 import { conversationEndpoints } from '@/modules/archive/collections/conversation/endpoints'
+import { BrokerError } from '@/modules/archive/collections/conversation/failure'
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
 import { conversationPath, type Environment } from '@/modules/archive/model/conversation'
 import { deferred, finishTurn } from '../conversation.test-utils'
@@ -725,10 +726,11 @@ function failureLog(channel: Environment) {
   onTestFinished(() => {
     warnings.mockRestore()
   })
-  return (reason: string) => {
+  return (reason: string, extra = '') => {
     const line = new RegExp(
       '^\\[archive-conversation\\] unavailable reason=' +
         reason +
+        extra +
         ' channel=' +
         channel +
         ' durationMs=\\d+$',
@@ -741,16 +743,26 @@ function failureLog(channel: Environment) {
 it('keeps Telegram failures content-free even when a provider error includes the question', async () => {
   await change('grant', 'telegram')
   const checkLog = failureLog('telegram')
-  for (const reason of ['provider_abort', 'provider_error']) {
+  for (const [reason, extra, failure] of [
+    [
+      'provider_abort',
+      ' step=1',
+      (text: string) => Object.assign(new Error(text), { name: 'AbortError' }),
+    ],
+    ['provider_error', ' detail=unknown step=1', (text: string) => new Error(text)],
+    [
+      'provider_error',
+      ' detail=upstream_http_5xx step=1',
+      () => new BrokerError('upstream_http_5xx'),
+    ],
+  ] as const) {
     infer = async (_, { messages }) => {
-      const error = new Error(messages[0]!.text + ' https://example.invalid/secret')
-      if (reason === 'provider_abort') error.name = 'AbortError'
-      throw error
+      throw failure(messages[0]!.text + ' https://example.invalid/secret')
     }
     const response = await chat({ turn })
     expect(response.status).toBe(409)
     expect(await response.text()).toBe('{"error":"Unavailable"}')
-    checkLog(reason)
+    checkLog(reason, extra)
   }
   await change('disconnect', 'telegram')
 })

@@ -7,17 +7,34 @@ import logging
 import os
 import re
 import signal
+import ssl
 import sys
+import time
+import zlib
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from pathlib import Path
 
-from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, FormData, web
+from aiohttp import (
+    ClientConnectionError,
+    ClientError,
+    ClientPayloadError,
+    ClientResponseError,
+    ClientSSLError,
+    ClientSession,
+    ClientTimeout,
+    DummyCookieJar,
+    FormData,
+    InvalidURL,
+    ServerTimeoutError,
+    web,
+)
+from aiohttp.http_exceptions import HttpProcessingError, LineTooLong
 from telegram import Bot
 
 from archive_worker import CODEX, subscription
 from telegram_brain import Brain, Partner, STOP, require
-from private_dialogue import Dialogue, TELEGRAM
+from private_dialogue import BrokerFailure, Dialogue, INFER_TIMEOUT, TELEGRAM, require_code
 from telegram_dedicated import Dedicated
 from telegram_delivery import ProtectedSend, is_bot
 from telegram_proxy import Proxy, RateLimit
@@ -28,53 +45,90 @@ POLL_SHUTDOWN = web.AppKey("poll_shutdown", Callable[[], None])
 POLL_ON_EXIT = web.AppKey("poll_on_exit", list[Callable[[], None]])
 
 
+INFER_TOTAL_TIMEOUT = 480.0
+INFER_RETRY_BACKOFF = 2.0
+MIN_RETRY_AFTER_BACKOFF = 1.0
+TRANSIENT_INFER_ERRORS = frozenset({
+    "upstream_network",
+    "upstream_http_5xx",
+    "upstream_http_429",
+    "stream_incomplete",
+})
+
+
 def checked(response):
-    require(isinstance(response, dict) and response.get("status") == "completed"
-            and response.get("model") == "gpt-6.3-astra"
-            and response.get("service_tier") in (None, "default", "standard")
-            and response.get("store", False) is False and response.get("error") is None
-            and isinstance(response.get("reasoning", {}), dict)
-            and response.get("reasoning", {}).get("effort", "high") == "high")
+    require_code(isinstance(response, dict) and response.get("status") == "completed"
+                 and response.get("model") == "gpt-6.3-astra"
+                 and response.get("service_tier") in (None, "default", "standard")
+                 and response.get("store", False) is False and response.get("error") is None
+                 and isinstance(response.get("reasoning", {}), dict)
+                 and response.get("reasoning", {}).get("effort", "high") == "high", "bad_response_shape")
     output = response.get("output")
-    require(isinstance(output, list))
+    require_code(isinstance(output, list), "bad_response_shape")
     for item in output:
-        require(isinstance(item, dict) and item.get("type") in ("message", "function_call", "reasoning"))
+        require_code(isinstance(item, dict) and item.get("type") in ("message", "function_call", "reasoning"),
+                     "bad_response_shape")
         if item["type"] != "reasoning":
-            require(item.get("status", "completed") == "completed")
-    require(any(item["type"] in ("message", "function_call") for item in output))
+            require_code(item.get("status", "completed") == "completed", "bad_response_shape")
+    require_code(any(item["type"] in ("message", "function_call") for item in output), "empty_decision")
     return response
 
 
 async def completed(response):
+    if response.status == 429:
+        raise BrokerFailure("upstream_http_429")
+    if 500 <= response.status <= 599:
+        raise BrokerFailure("upstream_http_5xx")
+    if 400 <= response.status <= 499:
+        raise BrokerFailure("upstream_http_4xx")
+    require_code(response.status == 200, "bad_response_shape")
     media = response.headers.getall("Content-Type", [])
-    require(response.status == 200 and len(media) <= 1)
+    require_code(len(media) <= 1, "stream_parse")
     if media:
-        require(media[0].partition(";")[0].strip().lower() in ("text/event-stream", "application/octet-stream"))
+        require_code(media[0].partition(";")[0].strip().lower() in ("text/event-stream", "application/octet-stream"),
+                     "stream_parse")
     total = 0
     name = event = None
     async for raw in response.content:
         total += len(raw)
-        require(total <= 1024 * 1024 and raw.endswith(b"\n"))
-        line = raw[:-1].removesuffix(b"\r").decode("utf-8")
+        require_code(total <= 1024 * 1024, "stream_too_large")
+        require_code(raw.endswith(b"\n"), "stream_parse")
+        try:
+            line = raw[:-1].removesuffix(b"\r").decode("utf-8")
+        except UnicodeDecodeError:
+            raise BrokerFailure("stream_parse") from None
         if line.startswith(":"):
             continue
         if line.startswith("event:"):
-            require(name is None)
+            require_code(name is None, "stream_parse")
             name = line[6:].removeprefix(" ")
         elif line.startswith("data: "):
-            require(event is None)
-            event = json.loads(line[6:])
-            require(isinstance(event, dict) and isinstance(event.get("type"), str)
-                    and event["type"].startswith("response.") and event.get("error") is None
-                    and event["type"] not in ("response.failed", "response.incomplete"))
+            require_code(event is None, "stream_parse")
+            try:
+                event = json.loads(line[6:])
+            except ValueError:
+                raise BrokerFailure("stream_parse") from None
+            require_code(isinstance(event, dict) and isinstance(event.get("type"), str)
+                         and event["type"].startswith("response."), "stream_parse")
         else:
-            require(not line)
+            require_code(not line, "stream_parse")
             if name is not None:
-                require(event is not None and name == event["type"])
-            if event is not None and event["type"] == "response.completed":
-                return checked(event.get("response"))
+                require_code(event is not None and name == event["type"], "stream_parse")
+            if event is not None:
+                require_code(event.get("error") is None and event["type"] != "response.failed", "bad_response_shape")
+                if event["type"] == "response.incomplete":
+                    raise BrokerFailure("stream_incomplete")
+                if event["type"] == "response.completed":
+                    return checked(event.get("response"))
             name = event = None
-    raise ValueError("Incomplete")
+    if name is not None:
+        require_code(name.startswith("response."), "stream_parse")
+        if event is not None:
+            require_code(name == event["type"], "stream_parse")
+        require_code(name != "response.failed", "bad_response_shape")
+    if event is not None:
+        require_code(event.get("error") is None and event["type"] != "response.failed", "bad_response_shape")
+    raise BrokerFailure("stream_incomplete")
 
 
 def subscription_headers():
@@ -88,15 +142,74 @@ def subscription_headers():
     return headers
 
 
-async def infer(http, body):
-    headers = await asyncio.get_running_loop().run_in_executor(None, subscription_headers)
-    async with http.post(CODEX + "/responses", headers=headers, json=body, timeout=ClientTimeout(total=480),
-                         allow_redirects=False) as response:
-        result = await completed(response)
-        allowed = {tool["name"] for tool in body["tools"]}
-        require(all(tool.get("type") == "function" and tool.get("name") in allowed
-                    for tool in result.get("tools", [])))
-        return result
+async def infer(
+    http,
+    body,
+    *,
+    url=CODEX + "/responses",
+    header_factory=subscription_headers,
+    sleep=asyncio.sleep,
+    monotonic=time.monotonic,
+    total_timeout=None,
+    retry_backoff=INFER_RETRY_BACKOFF,
+):
+    if total_timeout is None:
+        budget = INFER_TIMEOUT.get()
+        total_timeout = min(INFER_TOTAL_TIMEOUT, budget) if budget is not None else INFER_TOTAL_TIMEOUT
+    else:
+        total_timeout = min(INFER_TOTAL_TIMEOUT, total_timeout)
+    deadline = monotonic() + total_timeout
+    for attempt in range(2):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise BrokerFailure("upstream_timeout") from None
+        try:
+            async with asyncio.timeout(remaining):
+                try:
+                    headers = await asyncio.get_running_loop().run_in_executor(None, header_factory)
+                except Exception:
+                    raise BrokerFailure("upstream_auth") from None
+                async with http.post(url, headers=headers, json=body, timeout=ClientTimeout(total=remaining),
+                                     allow_redirects=False) as response:
+                    result = await completed(response)
+        except BrokerFailure as error:
+            failure = error
+        except LineTooLong:
+            raise BrokerFailure("stream_too_large") from None
+        except (TimeoutError, ServerTimeoutError):
+            raise BrokerFailure("upstream_timeout") from None
+        except (ClientSSLError, ssl.SSLError):
+            raise BrokerFailure("upstream_network") from None
+        except InvalidURL:
+            raise BrokerFailure("unexpected") from None
+        except (ClientResponseError, HttpProcessingError):
+            raise BrokerFailure("stream_parse") from None
+        except ClientPayloadError as error:
+            if isinstance(error.__cause__, (HttpProcessingError, zlib.error)):
+                raise BrokerFailure("stream_parse") from None
+            failure = BrokerFailure("upstream_network")
+        except (ClientConnectionError, OSError):
+            failure = BrokerFailure("upstream_network")
+        except ClientError:
+            raise BrokerFailure("unexpected") from None
+        else:
+            allowed = {tool["name"] for tool in body["tools"]}
+            tools = result.get("tools", [])
+            require_code(isinstance(tools, list) and all(
+                isinstance(tool, dict) and tool.get("type") == "function"
+                and isinstance(tool.get("name"), str) and tool["name"] in allowed for tool in tools
+            ), "bad_response_shape")
+            return result
+        if attempt or failure.code not in TRANSIENT_INFER_ERRORS:
+            raise failure from None
+        task = asyncio.current_task()
+        if task and task.cancelling():
+            raise asyncio.CancelledError()
+        if deadline - monotonic() <= retry_backoff + MIN_RETRY_AFTER_BACKOFF:
+            raise failure from None
+        await sleep(retry_backoff)
+        if deadline - monotonic() < MIN_RETRY_AFTER_BACKOFF:
+            raise failure from None
 
 
 def client():

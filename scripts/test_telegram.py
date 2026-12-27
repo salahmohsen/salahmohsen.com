@@ -20,11 +20,11 @@ from aiohttp.test_utils import TestServer
 from telegram import Bot, error
 from telegram.error import RetryAfter
 
-from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
+from private_dialogue import BROKER_ERROR_CODES, BrokerFailure, Dialogue, INFER_TIMEOUT, OPERATIONS, TELEGRAM, action, respond
 from telegram_brain import Brain, Partner, STOP
 from telegram_dedicated import Dedicated, check_batch, classify_poll_error
 from telegram_delivery import CONFIRMATION, TOO_LONG, DeliveryUnknown, ProtectedSend, is_bot, parts, source_keyboard
-from telegram_gateway import POLL_SHUTDOWN, broker_app, client, completed, configure, lock_broker, serve_gateway, telegram_result
+from telegram_gateway import POLL_SHUTDOWN, broker_app, client, completed, configure, infer, lock_broker, serve_gateway, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
 from telegram_transport import BrainRequest, TelegramHTTPStatusError, TelegramProtocolError, check_response, dedicated_api
 
@@ -1670,6 +1670,255 @@ class Provider(unittest.IsolatedAsyncioTestCase):
         response.update(changes)
         data = json.dumps(dict(type="response.completed", response=response)).encode()
         return b"event: response.completed\ndata: " + data + b"\n\n"
+
+    async def upstream(self, *replies):
+        requests, sleeps = [], []
+        clock = 0.0
+
+        async def serve(request):
+            requests.append(await request.json())
+            reply = replies[min(len(requests), len(replies)) - 1]
+            if isinstance(reply, asyncio.Event):
+                await reply.wait()
+                return web.Response(body=self.stream())
+            if reply is None:
+                request.transport.close()
+                return web.Response()
+            if isinstance(reply, tuple):
+                status, headers, body = reply
+                return web.Response(status=status, headers=headers, body=body)
+            if isinstance(reply, int):
+                return web.Response(status=reply, text=SECRET)
+            return web.Response(body=reply, content_type="text/event-stream")
+
+        async def backoff(delay):
+            nonlocal clock
+            sleeps.append(delay)
+            clock += delay
+
+        app = web.Application()
+        app.router.add_post("/responses", serve)
+        server = await self.enterAsyncContext(TestServer(app))
+        options = dict(url=server.make_url("/responses"), header_factory=dict,
+                       sleep=backoff, monotonic=lambda: clock)
+
+        async def run(**changes):
+            return await infer(self.http, dict(tools=[], input=SECRET), **dict(options, **changes))
+
+        return run, requests, sleeps
+
+    async def test_single_transient_retry(self):
+        for first in (
+            503,
+            429,
+            None,
+            b'data: {"type":"response.incomplete"}\n\n',
+            b'event: response.created\ndata: {"type":"response.created"}\n',
+            b"",
+        ):
+            with self.subTest(first=first):
+                run, requests, sleeps = await self.upstream(first, self.stream())
+                self.assertEqual((await run())["status"], "completed")
+                self.assertEqual(len(requests), 2)
+                self.assertEqual(requests[0], requests[1])
+                self.assertEqual(sleeps, [2.0])
+
+    async def test_retry_limit_and_budget(self):
+        for first, code in [(500, "upstream_http_5xx"), (429, "upstream_http_429"),
+                            (None, "upstream_network"), (b"", "stream_incomplete")]:
+            with self.subTest(code=code):
+                run, requests, sleeps = await self.upstream(first)
+                with self.assertRaises(BrokerFailure) as failure:
+                    await run()
+                self.assertEqual(failure.exception.code, code)
+                self.assertEqual((len(requests), sleeps), (2, [2.0]))
+        run, requests, sleeps = await self.upstream(503)
+        with self.assertRaisesRegex(BrokerFailure, "^upstream_http_5xx$"):
+            await run(total_timeout=3)
+        self.assertEqual((len(requests), sleeps), (1, []))
+
+    async def test_permanent_failures_do_not_retry(self):
+        for first, code in [
+            (400, "upstream_http_4xx"), (401, "upstream_http_4xx"),
+            (b":" + b"x" * 1048576 + b"\n", "stream_too_large"),
+            (b"data: " + SECRET.encode() + b"\n", "stream_parse"),
+            (b'event: response.failed\ndata: {"type":"response.incomplete"}\n\n', "stream_parse"),
+            (b'event: response.failed\ndata: {"type":"response.incomplete"}\n', "stream_parse"),
+            (b'data: {"type":"response.failed"}\n', "bad_response_shape"),
+            (b'data: {"type":"response.incomplete","error":{"code":"x"}}\n', "bad_response_shape"),
+            (b"event: error\n", "stream_parse"),
+            (b"event: response.failed\n", "bad_response_shape"),
+            (b'data: {"type":"response.incomplete"}\ndata: {"type":"response.incomplete"}\n\n', "stream_parse"),
+            (b'data: {"type":"response.incomplete","error":{"code":"x"}}\n\n', "bad_response_shape"),
+            (b"a" * (2 * 1024 * 1024) + b"\n", "stream_too_large"),
+            ((200, {"Content-Encoding": "gzip", "Content-Type": "text/event-stream"}, b"not-gzip"), "stream_parse"),
+            (self.stream(model=SECRET), "bad_response_shape"),
+            (self.stream(tools=None), "bad_response_shape"),
+            (self.stream(tools=[dict(type="function", name=[])]), "bad_response_shape"),
+            (self.stream(output=[]), "empty_decision"),
+        ]:
+            with self.subTest(code=code):
+                run, requests, sleeps = await self.upstream(first, self.stream())
+                with self.assertRaises(BrokerFailure) as failure:
+                    await run()
+                self.assertEqual(failure.exception.code, code)
+                self.assertEqual((len(requests), sleeps), (1, []))
+
+        attempts = []
+
+        def denied():
+            attempts.append(1)
+            raise OSError(SECRET)
+
+        run, requests, sleeps = await self.upstream(self.stream())
+        with self.assertRaisesRegex(BrokerFailure, "^upstream_auth$"):
+            await run(header_factory=denied)
+        self.assertEqual((attempts, requests, sleeps), ([1], [], []))
+        with self.assertRaisesRegex(BrokerFailure, "^upstream_timeout$"):
+            await run(total_timeout=0)
+        self.assertEqual((requests, sleeps), ([], []))
+        with self.assertRaisesRegex(BrokerFailure, "^unexpected$"):
+            await run(url="http://[invalid")
+        self.assertEqual((requests, sleeps), ([], []))
+
+    async def test_blocked_upstream_exhausts_budget_without_retry(self):
+        release = asyncio.Event()
+        run, requests, sleeps = await self.upstream(release)
+        try:
+            with self.assertRaisesRegex(BrokerFailure, "^upstream_timeout$"):
+                await run(total_timeout=0.5)
+        finally:
+            release.set()
+        self.assertEqual((len(requests), sleeps), (1, []))
+
+    async def test_cancel_during_backoff(self):
+        run, requests, sleeps = await self.upstream(429, self.stream())
+        entered = asyncio.Event()
+
+        async def blocked(delay):
+            sleeps.append(delay)
+            entered.set()
+            await asyncio.Future()
+
+        task = asyncio.create_task(run(sleep=blocked))
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual((len(requests), sleeps), (1, [2.0]))
+
+    async def test_pending_cancel_and_post_backoff_budget(self):
+        attempts, sleeps = [], []
+
+        class Response:
+            status = 429
+
+        class Post:
+            async def __aenter__(self):
+                attempts.append(1)
+                return Response()
+
+            async def __aexit__(self, *exc):
+                task.cancel()
+                return False
+
+        class CancellingClient:
+            def post(self, *args, **kwargs):
+                return Post()
+
+        async def record_sleep(delay):
+            sleeps.append(delay)
+
+        async def run_cancelled():
+            return await infer(CancellingClient(), dict(tools=[], input=SECRET),
+                               url="http://fixture.invalid/responses", header_factory=dict,
+                               sleep=record_sleep)
+
+        task = asyncio.create_task(run_cancelled())
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual((attempts, sleeps), ([1], []))
+
+        run, requests, sleeps = await self.upstream(429, self.stream())
+
+        async def late_sleep(delay):
+            sleeps.append(delay)
+
+        ticks = iter([0.0, 0.0, 0.0, 2.75])
+        with self.assertRaisesRegex(BrokerFailure, "^upstream_http_429$"):
+            await run(total_timeout=3.5, sleep=late_sleep, monotonic=lambda: next(ticks))
+        self.assertEqual((len(requests), sleeps), (1, [2.0]))
+
+    async def test_roleless_final_and_timeout_propagation(self):
+        roleless = dict(type="message", content=[dict(type="output_text", text="OK")])
+        self.assertEqual(action([roleless], set()), dict(answer="OK"))
+        with self.assertRaisesRegex(BrokerFailure, "^bad_response_shape$"):
+            action([dict(roleless, phase="commentary")], set())
+
+        seen = []
+
+        async def model(body):
+            self.assertNotIn("timeoutMs", body)
+            seen.append(INFER_TIMEOUT.get())
+            return [roleless]
+
+        frame = dict(guide="", messages=[], steps=[], tools=[dict(name=n) for n in OPERATIONS], timeoutMs=1500)
+        self.assertEqual(await respond(model, frame), dict(answer="OK"))
+        self.assertEqual(seen, [1.5])
+        self.assertIsNone(INFER_TIMEOUT.get())
+        for bad in (0, 480001, True, "1500"):
+            with self.assertRaisesRegex(BrokerFailure, "^bad_frame$"):
+                await respond(model, dict(frame, timeoutMs=bad))
+
+    async def test_broker_error_envelopes(self):
+        frame = dict(guide=SECRET, messages=[], steps=[], tools=[dict(name=n) for n in OPERATIONS])
+        call = dict(type="function_call", call_id="a", name="browse_originals", arguments=SECRET)
+        outputs = {
+            "multi_decision": [message(SECRET), message(SECRET, "commentary")],
+            "disallowed_tool": [dict(call, name=SECRET)],
+            "empty_decision": [message(" ")],
+            "bad_tool_args": [call],
+            "bad_response_shape": [dict(call, name=[SECRET])],
+            "encode_error": [message(SECRET + "\ud800")],
+        }
+        upstream = {
+            "upstream_http_429": 429, "upstream_http_5xx": 503, "upstream_http_4xx": 401,
+            "upstream_network": None, "stream_incomplete": b"", "stream_parse": SECRET.encode(),
+            "stream_too_large": b":" + b"x" * 1048576 + b"\n",
+        }
+
+        async def model(body):
+            if code in outputs:
+                return outputs[code]
+            if code in upstream:
+                run, _, _ = await self.upstream(upstream[code])
+                return (await run())["output"]
+            if code == "unexpected":
+                raise RuntimeError(SECRET)
+            raise BrokerFailure(code)
+
+        dialogue = Dialogue(dict(owner=OWNER, host="fixture.invalid"), None, model)
+        app = web.Application(client_max_size=4096)
+        app.router.add_post("/conversation", dialogue.handle)
+        server = await self.enterAsyncContext(TestServer(app))
+        request = dict(environment="dashboard", instance=dialogue.instance, input=frame)
+        fields = {
+            "request_too_large": dict(padding=SECRET * 100),
+            "bad_frame": dict(input=dict(frame, messages=[{}])),
+            "session_changed": dict(instance=SECRET),
+        }
+        codes = set(outputs) | set(upstream) | set(fields) | {
+            "upstream_auth", "upstream_timeout", "inspect_timeout", "unexpected"}
+        self.assertEqual(codes, BROKER_ERROR_CODES)
+        self.assertEqual(str(BrokerFailure(SECRET)), "unexpected")
+        for code in sorted(codes):
+            with self.subTest(code=code):
+                data = dict(request, **fields.get(code, {}))
+                async with self.http.post(server.make_url("/conversation"), json=data) as response:
+                    self.assertEqual(response.status, 403)
+                    self.assertEqual(await response.json(), {"errorCode": code})
+                    for private in PRIVATE:
+                        self.assertNotIn(private, await response.text())
 
     async def test_verified_stream(self):
         for media in ("text/event-stream; charset=utf-8", "application/octet-stream", None):

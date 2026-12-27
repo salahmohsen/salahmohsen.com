@@ -6,6 +6,7 @@ import os
 import stat
 import time
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -19,52 +20,121 @@ from telegram_transport import finite_seconds
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
 TELEGRAM = "archive/conversation/telegram"
+INFER_TIMEOUT: ContextVar[float | None] = ContextVar("infer_timeout", default=None)
+
+
+BROKER_ERROR_CODES = frozenset({
+    "request_too_large",
+    "bad_frame",
+    "inspect_timeout",
+    "session_changed",
+    "upstream_auth",
+    "upstream_http_429",
+    "upstream_http_5xx",
+    "upstream_http_4xx",
+    "upstream_network",
+    "upstream_timeout",
+    "stream_too_large",
+    "stream_incomplete",
+    "stream_parse",
+    "multi_decision",
+    "disallowed_tool",
+    "empty_decision",
+    "bad_tool_args",
+    "bad_response_shape",
+    "encode_error",
+    "unexpected",
+})
+
+
+class BrokerFailure(ValueError):
+    def __init__(self, code: str):
+        if code not in BROKER_ERROR_CODES:
+            code = "unexpected"
+        self.code = code
+        super().__init__(code)
+
+
+def require_code(condition, code: str):
+    if not condition:
+        raise BrokerFailure(code)
 
 
 def action(output, allowed):
+    require_code(isinstance(output, list), "bad_response_shape")
     result = None
     for item in output:
+        require_code(isinstance(item, dict) and item.get("type") in
+                     ("reasoning", "function_call", "message"), "bad_response_shape")
         if item["type"] == "reasoning":
             continue
-        require(result is None)
+        require_code(result is None, "multi_decision")
         if item["type"] == "function_call":
-            require(item["name"] in allowed)
-            result = dict(call=item["call_id"], name=item["name"], input=json.loads(item["arguments"]))
+            require_code(isinstance(item.get("name"), str) and isinstance(item.get("call_id"), str)
+                         and item["call_id"], "bad_response_shape")
+            require_code(item["name"] in allowed, "disallowed_tool")
+            require_code(isinstance(item.get("arguments"), str), "bad_tool_args")
+            try:
+                arguments = json.loads(item["arguments"])
+            except ValueError:
+                raise BrokerFailure("bad_tool_args") from None
+            result = dict(call=item["call_id"], name=item["name"], input=arguments)
             continue
-        require(item["type"] == "message" and item.get("role", "assistant") == "assistant")
-        parts = item["content"]
-        require(isinstance(parts, list) and all(p["type"] == "output_text" for p in parts))
+        parts = item.get("content")
+        role = item.get("role", "assistant")
+        phase = item.get("phase")
+        require_code(phase in (None, "final_answer", "commentary")
+                     and isinstance(parts, list) and all(isinstance(p, dict) and p.get("type") == "output_text"
+                                                        and isinstance(p.get("text"), str) for p in parts),
+                     "bad_response_shape")
         text = "".join(p["text"] for p in parts)
-        require(text.strip())
-        if item.get("phase") == "commentary":
-            require(item.get("role") == "assistant")
+        if phase == "commentary":
+            require_code(item.get("role") == "assistant" and bool(text.strip()), "bad_response_shape")
             continue
-        require(item.get("phase") in (None, "final_answer"))
+        require_code(role == "assistant", "bad_response_shape")
+        require_code(text.strip(), "empty_decision")
         result = dict(answer=text)
-    require(result is not None)
+    require_code(result is not None, "empty_decision")
     return result
 
 
 async def respond(infer, frame):
+    require_code(isinstance(frame, dict) and isinstance(frame.get("guide"), str)
+                 and all(isinstance(frame.get(key), list) for key in ("tools", "steps", "messages")),
+                 "bad_frame")
     tools = frame["tools"]
+    require_code(all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in tools), "bad_frame")
     allowed = {t["name"] for t in tools}
     final = frame.get("final", False)
     if final is True:
-        require(tools == [] and frame["steps"])
+        require_code(tools == [] and bool(frame["steps"]), "bad_frame")
     else:
-        require(final is False and allowed == OPERATIONS and len(tools) == len(OPERATIONS))
-    history = [dict(role=m["role"], content=m["text"]) for m in frame["messages"]]
-    for step in frame["steps"]:
-        require(step["name"] in OPERATIONS)
-        history.extend([
-            dict(type="function_call", name=step["name"], call_id=step["call"],
-                 arguments=json.dumps(step["input"], ensure_ascii=False)),
-            dict(type="function_call_output", call_id=step["call"],
-                 output=json.dumps(step["result"], ensure_ascii=False))])
-    output = await infer(dict(model="gpt-6.3-astra", reasoning={"effort": "high"},
-                              store=False, stream=True, instructions=frame["guide"],
-                              input=history, tools=[dict(type="function", **t) for t in tools],
-                              parallel_tool_calls=False))
+        require_code(final is False and allowed == OPERATIONS and len(tools) == len(OPERATIONS), "bad_frame")
+    try:
+        functions = [dict(type="function", **t) for t in tools]
+        history = [dict(role=m["role"], content=m["text"]) for m in frame["messages"]]
+        for step in frame["steps"]:
+            require_code(isinstance(step, dict) and step["name"] in OPERATIONS, "bad_frame")
+            history.extend([
+                dict(type="function_call", name=step["name"], call_id=step["call"],
+                     arguments=json.dumps(step["input"], ensure_ascii=False)),
+                dict(type="function_call_output", call_id=step["call"],
+                     output=json.dumps(step["result"], ensure_ascii=False))])
+    except BrokerFailure:
+        raise
+    except (KeyError, TypeError, ValueError):
+        raise BrokerFailure("bad_frame") from None
+    timeout_ms = frame.get("timeoutMs")
+    if timeout_ms is not None:
+        require_code(type(timeout_ms) is int and 1 <= timeout_ms <= 480000, "bad_frame")
+    token = INFER_TIMEOUT.set(timeout_ms / 1000) if timeout_ms is not None else None
+    try:
+        output = await infer(dict(model="gpt-6.3-astra", reasoning={"effort": "high"},
+                                  store=False, stream=True, instructions=frame["guide"],
+                                  input=history, tools=functions, parallel_tool_calls=False))
+    finally:
+        if token is not None:
+            INFER_TIMEOUT.reset(token)
     return action(output, allowed)
 
 
@@ -77,7 +147,11 @@ class Exchange:
 
 class Typing:
     def __init__(self, step, request, active):
-        self.step = str(UUID(step))
+        require_code(isinstance(step, str), "bad_frame")
+        try:
+            self.step = str(UUID(step))
+        except (TypeError, ValueError):
+            raise BrokerFailure("bad_frame") from None
         self.transport = request.transport
         self.inference = asyncio.current_task()
         self.active = active
@@ -90,21 +164,22 @@ class Typing:
 
     async def send(self, data, dialogue):
         turn = self.active.turn
-        require(self.active is dialogue.active and turn.sid == data["turn"]
-                and turn.adapter.active is turn and not turn.task.cancelling()
-                and not self.inference.cancelling() and not self.inference.done()
-                and self.transport and not self.transport.is_closing()
-                and data["instance"] == dialogue.instance and data["step"] == self.step
-                and type(data["sequence"]) is int and data["sequence"] == self.expected
-                and type(data["expires"]) is int and 0 < data["expires"] - time.time() * 1000 <= 500
-                and self.sending is None)
+        require_code(self.active is dialogue.active and turn.sid == data["turn"]
+                     and turn.adapter.active is turn and data["instance"] == dialogue.instance,
+                     "session_changed")
+        require_code(not turn.task.cancelling() and not self.inference.cancelling()
+                     and not self.inference.done() and self.transport and not self.transport.is_closing()
+                     and data["step"] == self.step and type(data["sequence"]) is int
+                     and data["sequence"] == self.expected and type(data["expires"]) is int
+                     and 0 < data["expires"] - time.time() * 1000 <= 500
+                     and self.sending is None, "bad_frame")
         self.sending = asyncio.current_task()
         self.expected = None
         try:
             async with asyncio.timeout(1):
                 result = await dialogue.typing_api("sendChatAction",
                                                    dict(chat_id=turn.adapter.owner, action="typing"))
-                require(result is True)
+                require_code(result is True, "bad_frame")
                 self.expected = data["sequence"] + 1
                 return True
         except asyncio.CancelledError:
@@ -245,23 +320,26 @@ class Dialogue:
         cfg = self.config
         live = dict(environment=host, owner=cfg["owner"], instance=self.instance)
         if host == "dashboard":
-            require(sid is None)
+            require_code(sid is None, "bad_frame")
             return dict(live, instance=self.dashboard_instance, binding="dashboard:" + cfg["host"])
-        require(host == "telegram" and (self.dedicated or cfg.get("private_default") is True))
+        require_code(host == "telegram" and (self.dedicated or cfg.get("private_default") is True), "bad_frame")
         bot = self.dedicated or cfg["local"].split(":")[0]
         live["binding"] = ":".join(map(str, (cfg["owner"], cfg["agent"], cfg["telegram"], bot)))
         if sid is None:
-            require(self.seen is not None and time.monotonic() - self.seen < 600)
+            require_code(self.seen is not None and time.monotonic() - self.seen < 600, "session_changed")
             return live
-        require(self.active and self.active.turn.sid == sid)
+        require_code(bool(self.active and self.active.turn.sid == sid), "session_changed")
         check = asyncio.get_running_loop().create_future()
         self.active.checks.put_nowait(check)
-        async with asyncio.timeout(2):
-            text = await check
-            live.update(turn=sid, multipart=True)
-            if self.dedicated and text in SWITCHES:
-                return dict(live, reset=text[1:])
-            live["question"] = text
+        try:
+            async with asyncio.timeout(2):
+                text = await check
+        except TimeoutError:
+            raise BrokerFailure("inspect_timeout") from None
+        live.update(turn=sid, multipart=True)
+        if self.dedicated and text in SWITCHES:
+            return dict(live, reset=text[1:])
+        live["question"] = text
         if self.continuation:
             live["continuation"] = self.continuation
         return live
@@ -273,37 +351,59 @@ class Dialogue:
 
     async def handle(self, request):
         try:
-            data = await request.json()
+            try:
+                data = await request.json()
+            except web.HTTPRequestEntityTooLarge:
+                raise BrokerFailure("request_too_large") from None
+            except (ValueError, UnicodeDecodeError):
+                raise BrokerFailure("bad_frame") from None
+            require_code(isinstance(data, dict) and isinstance(data.get("environment"), str), "bad_frame")
             host, sid = data["environment"], data.get("turn")
+            if "sequence" in data or "expires" in data or ("step" in data and "input" not in data):
+                require_code("input" not in data and "sequence" in data and "expires" in data and
+                             all(isinstance(data.get(k), str) and data[k] for k in ("turn", "instance", "step")),
+                             "bad_frame")
+            elif "input" in data:
+                require_code(host == "dashboard" or bool(sid), "bad_frame")
             live = await self.inspect(host, sid)
             capable = (host == "telegram" and sid and self.dedicated and self.typing_api
                        and self.active and self.active.turn.sid == sid)
             if "sequence" in data:
-                require(capable and self.typing and "input" not in data
-                        and request.transport and not request.transport.is_closing()
-                        and not asyncio.current_task().cancelling())
-                return web.json_response(await self.typing.send(data, self))
+                require_code(capable and self.typing and request.transport and not request.transport.is_closing()
+                             and not asyncio.current_task().cancelling(), "bad_frame")
+                try:
+                    return web.json_response(await self.typing.send(data, self))
+                except BrokerFailure:
+                    raise
+                except (KeyError, TypeError, ValueError):
+                    raise BrokerFailure("bad_frame") from None
             if "input" not in data:
                 if capable and data.get("supportsTyping") is True:
                     live["typing"] = True
                 if capable and data.get("supportsSourceLinks") is True:
                     live["sourceLinks"] = True
                 return web.json_response(live)
-            require(data["instance"] == live["instance"] and (host == "dashboard" or sid)
-                    and "reset" not in live)
+            require_code(data.get("instance") == live["instance"] and "reset" not in live, "session_changed")
             indicator = None
             if capable and "step" in data and self.active.generating:
-                require(self.typing is None)
+                require_code(self.typing is None, "bad_frame")
                 indicator = self.typing = Typing(data["step"], request, self.active)
             try:
                 result = await respond(self.infer, data["input"])
             finally:
                 if indicator and self.typing is indicator:
                     self.stop_typing()
-            require(await self.inspect(host, sid) == live)
-            return web.json_response(result, dumps=lambda data: json.dumps(data, ensure_ascii=False))
+            require_code(await self.inspect(host, sid) == live, "session_changed")
+            try:
+                payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            except (TypeError, ValueError, UnicodeEncodeError):
+                raise BrokerFailure("encode_error") from None
+            return web.Response(body=payload, content_type="application/json", charset="utf-8")
+        except BrokerFailure as failure:
+            code = failure.code if failure.code in BROKER_ERROR_CODES else "unexpected"
+            return web.json_response({"errorCode": code}, status=403)
         except Exception:
-            return web.json_response({}, status=403)
+            return web.json_response({"errorCode": "unexpected"}, status=403)
 
     async def health(self, request):
         raw = self.poll_health() if self.poll_health else {}

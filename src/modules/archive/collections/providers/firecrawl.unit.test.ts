@@ -46,7 +46,7 @@ it('logs only the operation, fixed outcome and elapsed milliseconds for each act
     ],
     [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_402 durationMs=\d+$/u)],
     [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_429 durationMs=\d+$/u)],
-    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=error durationMs=\d+$/u)],
+    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_5xx durationMs=\d+$/u)],
     [
       expect.stringMatching(
         /^\[archive-web\] action=read_pasted_url outcome=timeout durationMs=\d+$/u,
@@ -119,7 +119,12 @@ it('rejects mixed private DNS answers before sending', async () => {
 it('uses the exact pasted string and truncates without splitting a code point', async () => {
   const markdown = 'س'.repeat(11999) + '🌻extra'
   const { turn, calls, client } = provider(() =>
-    Response.json({ success: true, data: { markdown, metadata: { creditsCost: 1 } } }),
+    Response.json({
+      success: true,
+      creditsCost: 5,
+      creditsUsed: 6,
+      data: { markdown, metadata: { creditsCost: 1, creditsUsed: 2 } },
+    }),
   )
   for (const value of [url + '&q=more', 'https://other.example/path', url.split('?')[0]!]) {
     expect(await turn.readPastedUrl!(value)).toEqual({ reason: 'blocked' })
@@ -192,4 +197,102 @@ it.each([
 ])('withholds invalid upstream data %#', async (body) => {
   const { turn } = provider(() => Response.json(body))
   expect(await turn.readPastedUrl!(url)).toEqual({ reason: 'unavailable' })
+})
+
+const privateBody = 'secret content https://private.invalid/'
+const failedStream = () =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.error(new Error(privateBody))
+      },
+    }),
+  )
+
+it.each([
+  [() => new Response(privateBody, { status: 403 }), 'http_403'],
+  [() => new Response(privateBody, { status: 408 }), 'http_408'],
+  [() => new Response(privateBody, { status: 422 }), 'http_4xx'],
+  [
+    () => Response.json({ code: 'SCRAPE_ALL_ENGINES_FAILED', error: privateBody }, { status: 500 }),
+    'http_5xx code=SCRAPE_ALL_ENGINES_FAILED',
+  ],
+  [
+    () => Response.json({ success: false, data: { code: 'SCRAPE_TIMEOUT' }, error: privateBody }),
+    'scrape_failed code=SCRAPE_TIMEOUT',
+  ],
+  [() => Response.json({ success: true, data: {} }), 'empty_markdown'],
+  [() => Response.json({ success: true, data: { markdown: null } }), 'empty_markdown'],
+  [() => Response.json({ success: true, data: { markdown: '  ' } }), 'empty_markdown'],
+  [failedStream, 'network_error'],
+  [() => new Response(privateBody), 'schema_error'],
+  [() => new Response(null), 'schema_error'],
+  [() => Response.json({ success: true, data: { markdown: 17 } }), 'schema_error'],
+  [() => Response.json({ success: true, data: { markdown: 'x'.repeat(2000001) } }), 'schema_error'],
+  [
+    () => Response.json({ code: 'SCRAPE_TIMEOUT', error: 'x'.repeat(65536) }, { status: 500 }),
+    'http_5xx',
+  ],
+] as const)('keeps diagnostic metadata out of scraped results %#', async (reply, outcome) => {
+  const log = vi.spyOn(console, 'info')
+  onTestFinished(() => log.mockRestore())
+  const result = await provider(reply).turn.readPastedUrl!(url)
+  expect(result).toStrictEqual({ reason: 'unavailable' })
+  const line = new RegExp(
+    '^\\[archive-web\\] action=read_pasted_url outcome=' + outcome + ' durationMs=\\d+$',
+  )
+  expect(log.mock.calls).toEqual([[expect.stringMatching(line)]])
+})
+
+it.each([
+  'lowercase',
+  'A'.repeat(49),
+  privateBody,
+  'BAD\nCODE',
+  'X-Y',
+  123,
+  null,
+  'SECRET_TOKEN_123',
+  '9876543210',
+  'OWNER_PRIVATE_NAME',
+])('drops unsafe search failure codes %#', async (code) => {
+  const log = vi.spyOn(console, 'info')
+  onTestFinished(() => log.mockRestore())
+  for (const body of [
+    { success: false, code, error: privateBody },
+    { success: false, data: { code }, error: privateBody },
+  ]) {
+    const { turn } = provider(() => Response.json(body))
+    expect(await turn.searchWeb!(query)).toStrictEqual({ reason: 'unavailable' })
+  }
+  const line = /^\[archive-web\] action=search_web outcome=scrape_failed durationMs=\d+$/u
+  expect(log.mock.calls).toEqual([[expect.stringMatching(line)], [expect.stringMatching(line)]])
+})
+
+it('propagates a timeout abort raised while reading a non-OK error body', async () => {
+  const log = vi.spyOn(console, 'info')
+  onTestFinished(() => log.mockRestore())
+  const controller = new AbortController()
+  const client = firecrawl(randomUUID(), {
+    resolve: async () => ['93.184.216.34'],
+    request: async () =>
+      new Response(
+        new ReadableStream({
+          pull() {
+            controller.abort(new DOMException(privateBody, 'TimeoutError'))
+            return Promise.reject(controller.signal.reason)
+          },
+        }),
+        { status: 500 },
+      ),
+  })!
+  const result = await client.turn(url, all, controller.signal).readPastedUrl!(url)
+  expect(result).toStrictEqual({ reason: 'timeout' })
+  expect(log.mock.calls).toEqual([
+    [
+      expect.stringMatching(
+        /^\[archive-web\] action=read_pasted_url outcome=timeout durationMs=\d+$/u,
+      ),
+    ],
+  ])
 })

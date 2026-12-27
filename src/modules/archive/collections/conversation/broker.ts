@@ -5,6 +5,7 @@ import { dirname, isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { environment, mode, question, type Environment } from '../../model/conversation'
 import { decision, type Inference } from './dialogue'
+import { BrokerError, brokerErrorCode } from './failure'
 
 export const contact = z.strictObject({
   environment,
@@ -33,9 +34,51 @@ export type Broker = {
   ) => Promise<z.infer<typeof decision>>
 }
 
+function parseBrokerErrorCode(raw: string) {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      Object.keys(parsed).length === 1 &&
+      Object.hasOwn(parsed, 'errorCode')
+    )
+      return brokerErrorCode(Reflect.get(parsed, 'errorCode'))
+  } catch {
+    return undefined
+  }
+}
+
+function httpDetail(status?: number) {
+  return status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+    ? `broker_http_${status}`
+    : 'broker_http_unknown'
+}
+
+function timedOut(error: unknown) {
+  return error instanceof Error && error.name === 'TimeoutError'
+}
+
+function exchangeError(error: unknown, signal: AbortSignal) {
+  if (error instanceof BrokerError) return error
+  if (signal.aborted) {
+    if (timedOut(signal.reason)) return new BrokerError('broker_timeout')
+    if (error instanceof Error && error.name === 'AbortError') return error
+    return signal.reason instanceof Error ? signal.reason : new BrokerError('broker_socket')
+  }
+  if (timedOut(error)) return new BrokerError('broker_timeout')
+  return new BrokerError('broker_socket')
+}
+
 async function exchange(socketPath: string, body: object, signal: AbortSignal) {
-  if (!isAbsolute(socketPath)) throw new Error('Missing private socket')
-  const [directory, socket] = await Promise.all([lstat(dirname(socketPath)), lstat(socketPath)])
+  if (!isAbsolute(socketPath)) throw new BrokerError('broker_socket')
+  const [directory, socket] = await Promise.all([
+    lstat(dirname(socketPath)),
+    lstat(socketPath),
+  ]).catch(() => {
+    throw new BrokerError('broker_socket')
+  })
   if (
     !directory.isDirectory() ||
     !socket.isSocket() ||
@@ -43,8 +86,9 @@ async function exchange(socketPath: string, body: object, signal: AbortSignal) {
     (directory.mode & 0o027) !== 0 ||
     (socket.mode & 0o007) !== 0
   )
-    throw new Error('Unsafe broker')
+    throw new BrokerError('broker_socket')
   return new Promise<unknown>((resolve, reject) => {
+    const fail = (error: unknown) => reject(exchangeError(error, signal))
     const req = request(
       {
         socketPath,
@@ -57,22 +101,28 @@ async function exchange(socketPath: string, body: object, signal: AbortSignal) {
       (res) => {
         let data = ''
         res.setEncoding('utf8')
-        res.on('error', reject)
+        res.on('error', fail)
         res.on('data', (chunk: string) => {
           data += chunk
-          if (data.length > ('input' in body ? 64000 : 150000)) res.destroy(new Error('Oversized'))
+          if (data.length > ('input' in body ? 64000 : 150000)) {
+            const error = new BrokerError('broker_response_too_large')
+            reject(error)
+            res.destroy(error)
+          }
         })
         res.on('end', () => {
+          if (!res.complete) return reject(new BrokerError('broker_socket'))
+          if (res.statusCode !== 200)
+            return reject(new BrokerError(parseBrokerErrorCode(data) ?? httpDetail(res.statusCode)))
           try {
-            if (res.statusCode !== 200) throw new Error('Unavailable')
             resolve(JSON.parse(data))
-          } catch (error) {
-            reject(error)
+          } catch {
+            reject(new BrokerError('broker_bad_json'))
           }
         })
       },
     )
-    req.on('error', reject)
+    req.on('error', fail)
     req.end(JSON.stringify(body))
   })
 }
@@ -121,7 +171,9 @@ export const privateBroker = (socketPath: string) =>
       const indicator = typing && indicate(socketPath, admission, signal, typing)
       try {
         const frame = { ...admission, input, step: indicator?.step }
-        return decision.parse(await exchange(socketPath, frame, signal))
+        const parsed = decision.safeParse(await exchange(socketPath, frame, signal))
+        if (!parsed.success) throw new BrokerError('decision_schema')
+        return parsed.data
       } finally {
         indicator?.close()
       }

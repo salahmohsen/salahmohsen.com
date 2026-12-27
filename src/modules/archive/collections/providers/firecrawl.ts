@@ -1,7 +1,14 @@
 import { lookup } from 'node:dns/promises'
 import { z } from 'zod'
 import type { WebAccessProvider } from '../../model/web-access'
-import { guardedTurn, publicAddress, publicHost } from './firecrawl-policy'
+import {
+  guardedTurn,
+  publicAddress,
+  publicHost,
+  safeErrorCode,
+  type FirecrawlErrorOutcome,
+  type TransportResult,
+} from './firecrawl-policy'
 
 const cost = z.number().nonnegative().optional()
 const envelope = z.object({ success: z.literal(true), creditsCost: cost, creditsUsed: cost })
@@ -32,17 +39,62 @@ function clip(text: string, limit: number) {
   return text.slice(0, limit).replace(/\p{Cs}/gu, '')
 }
 
-function scraped(json: unknown) {
-  const { data, creditsCost, creditsUsed } = page.parse(json)
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function extractCode(json: unknown) {
+  if (!record(json)) return
+  return safeErrorCode(json.code) ?? (record(json.data) ? safeErrorCode(json.data.code) : undefined)
+}
+
+function unavailable(detail: FirecrawlErrorOutcome, json?: unknown) {
+  const code = extractCode(json)
+  return { reason: 'unavailable', detail, ...(code ? { code } : {}) } as const
+}
+
+function emptyMarkdown(json: unknown) {
+  if (!record(json) || json.success !== true || !record(json.data)) return false
+  const { markdown } = json.data
+  return (
+    markdown === undefined ||
+    markdown === null ||
+    (typeof markdown === 'string' && !markdown.trim())
+  )
+}
+
+function envelopeFailure(json: unknown) {
+  if (!record(json)) return unavailable('schema_error')
+  if (json.success === false) return unavailable('scrape_failed', json)
+}
+
+function scrapeCost(parsed: z.infer<typeof page>) {
+  return (
+    parsed.data.metadata?.creditsCost ??
+    parsed.data.metadata?.creditsUsed ??
+    parsed.creditsCost ??
+    parsed.creditsUsed
+  )
+}
+
+const scraped: (json: unknown) => TransportResult = (json) => {
+  const failure = envelopeFailure(json)
+  if (failure) return failure
+  if (emptyMarkdown(json)) return unavailable('empty_markdown')
+  const parsed = page.safeParse(json)
+  if (!parsed.success) return unavailable('schema_error')
   return {
-    content: clip(data.markdown, 12000),
-    creditsCost:
-      data.metadata?.creditsCost ?? data.metadata?.creditsUsed ?? creditsCost ?? creditsUsed,
+    content: clip(parsed.data.data.markdown, 12000),
+    creditsCost: scrapeCost(parsed.data),
   }
 }
 
-function results(json: unknown) {
-  const { data, creditsCost, creditsUsed } = search.parse(json)
+const results: (json: unknown) => TransportResult = (json) => {
+  const failure = envelopeFailure(json)
+  if (failure) return failure
+  const parsed = search.safeParse(json)
+  if (!parsed.success) return unavailable('schema_error')
+  const { data, creditsCost, creditsUsed } = parsed.data
   const items = data.web.slice(0, 5).map(({ title, description, url }) => ({
     host: publicHost(url),
     title: clip(title, 200),
@@ -51,22 +103,46 @@ function results(json: unknown) {
   return { content: JSON.stringify(items), creditsCost: creditsCost ?? creditsUsed }
 }
 
-async function boundedJson(response: Response) {
-  if (!response.body) throw new Error('unavailable')
+class ParseError extends Error {}
+
+async function boundedJson(response: Response, limit = 2000000) {
+  if (!response.body) throw new ParseError()
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let text = ''
   let size = 0
   for (;;) {
     const { done, value } = await reader.read()
-    if (done) return JSON.parse(text + decoder.decode()) as unknown
+    if (done) {
+      try {
+        return JSON.parse(text + decoder.decode()) as unknown
+      } catch {
+        throw new ParseError()
+      }
+    }
     size += value.byteLength
-    if (size > 2000000) {
+    if (size > limit) {
       await reader.cancel()
-      throw new Error('oversized')
+      throw new ParseError()
     }
     text += decoder.decode(value, { stream: true })
   }
+}
+
+function httpOutcome(status: number) {
+  if (status === 403) return 'http_403'
+  if (status === 408) return 'http_408'
+  if (status >= 500 && status <= 599) return 'http_5xx'
+  if (status >= 400 && status <= 499) return 'http_4xx'
+  return 'schema_error'
+}
+
+async function httpFailure(response: Response, signal: AbortSignal) {
+  const json = await boundedJson(response, 65536).catch((error: unknown) => {
+    if (signal.aborted) throw error
+    return undefined
+  })
+  return unavailable(httpOutcome(response.status), json)
 }
 
 const resolveHost = async (host: string) =>
@@ -85,12 +161,28 @@ async function reachable(url: string, resolve: Network['resolve'], signal: Abort
   return addresses.length > 0 && addresses.every(publicAddress)
 }
 
+function transportFailure(signal: AbortSignal, error: unknown) {
+  const cause = signal.aborted ? signal.reason : error
+  if (cause instanceof Error && cause.name === 'TimeoutError') return { reason: 'timeout' } as const
+  if (!signal.aborted && error instanceof ParseError) return unavailable('schema_error')
+  return unavailable('network_error')
+}
+
+type CallResult =
+  | { data: unknown }
+  | { reason: 'credits_exhausted' | 'rate_limited' }
+  | ReturnType<typeof unavailable>
+
 export function firecrawl(
   key?: string,
   network: Network = { request: fetch, resolve: resolveHost },
 ) {
   if (!key?.trim()) return
-  const call = async (path: string, signal: AbortSignal, body?: object) => {
+  const call: (path: string, signal: AbortSignal, body?: object) => Promise<CallResult> = async (
+    path,
+    signal,
+    body,
+  ) => {
     const response = await network.request('https://api.firecrawl.dev/v2/' + path, {
       method: body ? 'POST' : 'GET',
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
@@ -101,14 +193,14 @@ export function firecrawl(
     })
     if (response.status === 402) return { reason: 'credits_exhausted' } as const
     if (response.status === 429) return { reason: 'rate_limited' } as const
-    if (!response.ok) throw new Error('unavailable')
+    if (!response.ok) return httpFailure(response, signal)
     return { data: await boundedJson(response) }
   }
   const provider: WebAccessProvider = {
     async checkHealth() {
       try {
         const result = await call('team/credit-usage', AbortSignal.timeout(10000))
-        if (result.reason) return result.reason
+        if ('reason' in result) return result.reason
         return health.parse(result.data).data.remainingCredits > 0
           ? 'connected'
           : 'credits_exhausted'
@@ -130,16 +222,12 @@ export function firecrawl(
             onlyMainContent: true,
             timeout: 18000,
           })
-          return result.reason ? result : scraped(result.data)
+          return 'reason' in result ? result : scraped(result.data)
         }
         const result = await call('search', signal, { ...body, limit: 5, sources: ['web'] })
-        return result.reason ? result : results(result.data)
+        return 'reason' in result ? result : results(result.data)
       } catch (error) {
-        const cause = signal.aborted ? signal.reason : error
-        return {
-          reason:
-            cause instanceof Error && cause.name === 'TimeoutError' ? 'timeout' : 'unavailable',
-        }
+        return transportFailure(signal, error)
       }
     }),
   }
