@@ -137,8 +137,11 @@ function httpOutcome(status: number) {
   return 'schema_error'
 }
 
-async function httpFailure(response: Response) {
-  const json = await boundedJson(response, 65536).catch(() => undefined)
+async function httpFailure(response: Response, signal: AbortSignal) {
+  const json = await boundedJson(response, 65536).catch((error: unknown) => {
+    if (signal.aborted) throw error
+    return undefined
+  })
   return unavailable(httpOutcome(response.status), json)
 }
 
@@ -190,7 +193,7 @@ export function firecrawl(
     })
     if (response.status === 402) return { reason: 'credits_exhausted' } as const
     if (response.status === 429) return { reason: 'rate_limited' } as const
-    if (!response.ok) return httpFailure(response)
+    if (!response.ok) return httpFailure(response, signal)
     return { data: await boundedJson(response) }
   }
   const provider: WebAccessProvider = {

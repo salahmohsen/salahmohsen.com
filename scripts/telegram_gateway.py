@@ -121,6 +121,13 @@ async def completed(response):
                 if event["type"] == "response.completed":
                     return checked(event.get("response"))
             name = event = None
+    if name is not None:
+        require_code(name.startswith("response."), "stream_parse")
+        if event is not None:
+            require_code(name == event["type"], "stream_parse")
+        require_code(name != "response.failed", "bad_response_shape")
+    if event is not None:
+        require_code(event.get("error") is None and event["type"] != "response.failed", "bad_response_shape")
     raise BrokerFailure("stream_incomplete")
 
 

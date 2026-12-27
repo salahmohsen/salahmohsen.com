@@ -268,3 +268,31 @@ it.each([
   const line = /^\[archive-web\] action=search_web outcome=scrape_failed durationMs=\d+$/u
   expect(log.mock.calls).toEqual([[expect.stringMatching(line)], [expect.stringMatching(line)]])
 })
+
+it('propagates a timeout abort raised while reading a non-OK error body', async () => {
+  const log = vi.spyOn(console, 'info')
+  onTestFinished(() => log.mockRestore())
+  const controller = new AbortController()
+  const client = firecrawl(randomUUID(), {
+    resolve: async () => ['93.184.216.34'],
+    request: async () =>
+      new Response(
+        new ReadableStream({
+          pull() {
+            controller.abort(new DOMException(privateBody, 'TimeoutError'))
+            return Promise.reject(controller.signal.reason)
+          },
+        }),
+        { status: 500 },
+      ),
+  })!
+  const result = await client.turn(url, all, controller.signal).readPastedUrl!(url)
+  expect(result).toStrictEqual({ reason: 'timeout' })
+  expect(log.mock.calls).toEqual([
+    [
+      expect.stringMatching(
+        /^\[archive-web\] action=read_pasted_url outcome=timeout durationMs=\d+$/u,
+      ),
+    ],
+  ])
+})

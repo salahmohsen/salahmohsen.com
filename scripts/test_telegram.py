@@ -1708,7 +1708,14 @@ class Provider(unittest.IsolatedAsyncioTestCase):
         return run, requests, sleeps
 
     async def test_single_transient_retry(self):
-        for first in (503, 429, None, b'data: {"type":"response.incomplete"}\n\n', b""):
+        for first in (
+            503,
+            429,
+            None,
+            b'data: {"type":"response.incomplete"}\n\n',
+            b'event: response.created\ndata: {"type":"response.created"}\n',
+            b"",
+        ):
             with self.subTest(first=first):
                 run, requests, sleeps = await self.upstream(first, self.stream())
                 self.assertEqual((await run())["status"], "completed")
@@ -1736,6 +1743,11 @@ class Provider(unittest.IsolatedAsyncioTestCase):
             (b":" + b"x" * 1048576 + b"\n", "stream_too_large"),
             (b"data: " + SECRET.encode() + b"\n", "stream_parse"),
             (b'event: response.failed\ndata: {"type":"response.incomplete"}\n\n', "stream_parse"),
+            (b'event: response.failed\ndata: {"type":"response.incomplete"}\n', "stream_parse"),
+            (b'data: {"type":"response.failed"}\n', "bad_response_shape"),
+            (b'data: {"type":"response.incomplete","error":{"code":"x"}}\n', "bad_response_shape"),
+            (b"event: error\n", "stream_parse"),
+            (b"event: response.failed\n", "bad_response_shape"),
             (b'data: {"type":"response.incomplete"}\ndata: {"type":"response.incomplete"}\n\n', "stream_parse"),
             (b'data: {"type":"response.incomplete","error":{"code":"x"}}\n\n', "bad_response_shape"),
             (b"a" * (2 * 1024 * 1024) + b"\n", "stream_too_large"),
