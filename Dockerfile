@@ -61,6 +61,7 @@ COPY --from=builder --chown=payload:nodejs /app/package.json /app/.env.schema ./
 COPY --from=prod-deps --chown=payload:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=payload:nodejs /app/dist ./dist
 COPY --from=builder --chown=payload:nodejs /app/scripts/serve.mjs ./scripts/
+COPY --from=builder --chown=payload:nodejs /app/src/core/server/start.mjs ./src/core/server/
 COPY --from=revision --chmod=0444 /release-revision ./.brain-release-revision
 
 USER payload
@@ -69,4 +70,4 @@ EXPOSE 3000
 
 ENV PORT=3000
 
-CMD ["./node_modules/.bin/varlock", "run", "--", "./node_modules/.bin/srvx", "--prod", "--entry=scripts/serve.mjs"]
+CMD ["./node_modules/.bin/varlock", "run", "--", "node", "src/core/server/start.mjs"]
