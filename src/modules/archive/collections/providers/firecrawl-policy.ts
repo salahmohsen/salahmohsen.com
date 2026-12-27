@@ -66,12 +66,58 @@ function publicTopic(query: string, prompt: string) {
   ).includes(words(query))
 }
 
+export type FirecrawlErrorOutcome =
+  | 'http_403'
+  | 'http_408'
+  | 'http_5xx'
+  | 'http_4xx'
+  | 'scrape_failed'
+  | 'empty_markdown'
+  | 'network_error'
+  | 'schema_error'
+
+export type TransportResult =
+  | WebResult
+  | { reason: 'unavailable'; detail: FirecrawlErrorOutcome; code?: string }
+
+const firecrawlErrorCodes = new Set<string>([
+  'BAD_REQUEST',
+  'BAD_REQUEST_INVALID_JSON',
+  'UNAUTHORIZED',
+  'PAYMENT_REQUIRED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'RATE_LIMIT_EXCEEDED',
+  'SCRAPE_TIMEOUT',
+  'SCRAPE_ALL_ENGINES_FAILED',
+  'SCRAPE_SITE_ERROR',
+  'SCRAPE_SSL_ERROR',
+  'SCRAPE_DNS_RESOLUTION_ERROR',
+  'SCRAPE_PROXY_SELECTION_ERROR',
+  'SCRAPE_ACTION_ERROR',
+  'SCRAPE_UNSUPPORTED_FILE_ERROR',
+  'SCRAPE_PDF_PREFETCH_FAILED',
+  'SCRAPE_PDF_INSUFFICIENT_TIME_ERROR',
+  'SCRAPE_PDF_ANTIBOT_ERROR',
+  'SCRAPE_DOCUMENT_PREFETCH_FAILED',
+  'SCRAPE_ZDR_VIOLATION_ERROR',
+  'SCRAPE_NO_CACHED_DATA',
+  'SCRAPE_UNSUPPORTED_SITE_ERROR',
+  'SCRAPE_BLOCKED',
+  'SEARCH_ERROR',
+  'UNKNOWN_ERROR',
+])
+
+export function safeErrorCode(value: unknown) {
+  return typeof value === 'string' && firecrawlErrorCodes.has(value) ? value : undefined
+}
+
 type Transport = (
   body: { url: string } | { query: string },
   signal: AbortSignal,
-) => Promise<WebResult>
+) => Promise<TransportResult>
 
-function outcome(result: WebResult) {
+function outcome(result: TransportResult) {
   if ('content' in result) return 'ok'
   switch (result.reason) {
     case 'credits_exhausted':
@@ -84,7 +130,7 @@ function outcome(result: WebResult) {
     case 'budget':
       return 'blocked'
     case 'unavailable':
-      return 'error'
+      return 'detail' in result ? result.detail : 'network_error'
   }
 }
 
@@ -101,24 +147,25 @@ export function guardedTurn(send: Transport) {
       action: (input: string) => Parameters<Transport>[0] | undefined,
     ) {
       let remaining = webLimit
-      const run: (input: string) => Promise<WebResult> = async (input) => {
+      const run: (input: string) => Promise<TransportResult> = async (input) => {
         if (stop) return stop
         const body = action(input)
         if (!body) return { reason: 'blocked' }
         if (!remaining) return { reason: 'budget' }
         remaining--
-        const result = await send(body, signal)
-        if (webStopped(result)) stop = result
-        return result
+        return send(body, signal)
       }
       return async (input: string) => {
         const start = performance.now()
         const result = await run(input)
         const durationMs = Math.round(performance.now() - start)
+        const code = 'detail' in result ? safeErrorCode(result.code) : undefined
         console.info(
-          `[archive-web] action=${name} outcome=${outcome(result)} durationMs=${durationMs}`,
+          `[archive-web] action=${name} outcome=${outcome(result)}${code ? ` code=${code}` : ''} durationMs=${durationMs}`,
         )
-        return result
+        const publicResult: WebResult = 'content' in result ? result : { reason: result.reason }
+        if (webStopped(publicResult)) stop = publicResult
+        return publicResult
       }
     }
     return {
