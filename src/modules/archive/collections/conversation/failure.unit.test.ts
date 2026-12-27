@@ -1,6 +1,9 @@
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { enrichWideEvent } from '@/core/server/evlog'
+import { captureEvents, captureRequests } from '../../../../../test/evlog.test-utils'
+import { firecrawl } from '../providers/firecrawl'
+import { expect, it } from 'vitest'
 import { readReply } from './dialogue'
-import { BrokerError, observed, withhold } from './failure'
+import { BrokerError, observed, observeRequest, withhold } from './failure'
 
 const secret = 'synthetic private question https://private.invalid/secret'
 const abort = new DOMException(secret, 'AbortError')
@@ -8,29 +11,39 @@ const timeout = new DOMException(secret, 'TimeoutError')
 const timedAbort = Object.assign(new Error(secret, { cause: timeout }), { name: 'AbortError' })
 
 function expectWarning() {
-  const warnings = vi.spyOn(console, 'warn')
-  onTestFinished(() => warnings.mockRestore())
-  return (fields: string) => {
-    const pattern = new RegExp(
-      '^\\[archive-conversation\\] unavailable ' + fields + ' channel=dashboard durationMs=\\d+$',
-    )
-    expect(warnings.mock.calls).toEqual([[expect.stringMatching(pattern)]])
+  const events = captureEvents()
+  return (reason: string, step?: number, detail?: string) => {
+    expect(events).toMatchObject([
+      {
+        event: 'archive.turn',
+        channel: 'dashboard',
+        outcome: 'unavailable',
+        level: 'warn',
+        steps: step ?? 0,
+        webActions: [],
+        durationMs: expect.any(Number),
+        reason,
+      },
+    ])
+    expect(events[0]?.detail).toBe(detail)
+    expect(events[0]?.step).toBe(step)
+    expect(JSON.stringify(events)).not.toMatch(/private|secret|https?:/u)
   }
 }
 
 it.each([
-  [new BrokerError('upstream_http_5xx'), 1, 'provider_error detail=upstream_http_5xx'],
-  [new BrokerError('broker_http_502'), 2, 'provider_error detail=broker_http_502'],
-  [new BrokerError(secret), 1, 'provider_error detail=unknown'],
-  [new Error(secret), 2, 'provider_error detail=unknown'],
-  [timeout, 1, 'provider_error detail=broker_timeout'],
-  [timedAbort, 2, 'provider_error detail=broker_timeout'],
-  [abort, 1, 'provider_abort'],
-  [abort, 2, 'provider_abort'],
-  [undefined, 2, 'provider_error detail=decision_schema'],
+  [new BrokerError('upstream_http_5xx'), 1, 'provider_error', 'upstream_http_5xx'],
+  [new BrokerError('broker_http_502'), 2, 'provider_error', 'broker_http_502'],
+  [new BrokerError(secret), 1, 'provider_error', 'unknown'],
+  [new Error(secret), 2, 'provider_error', 'unknown'],
+  [timeout, 1, 'provider_error', 'broker_timeout'],
+  [timedAbort, 2, 'provider_error', 'broker_timeout'],
+  [abort, 1, 'provider_abort', undefined],
+  [abort, 2, 'provider_abort', undefined],
+  [undefined, 2, 'provider_error', 'decision_schema'],
 ] as const)(
   'logs only the provider classification and failing step %#',
-  async (error, step, fields) => {
+  async (error, step, reason, detail) => {
     const check = expectWarning()
     const run = observed('dashboard', readReply)
     await expect(
@@ -54,7 +67,7 @@ it.each([
         },
       }),
     ).rejects.toThrow('Unverified citation')
-    check(`reason=${fields} step=${step}`)
+    check(reason, step, detail)
   },
 )
 
@@ -62,7 +75,7 @@ it('keeps non-provider rejections free of provider metadata', async () => {
   const check = expectWarning()
   const run = observed('dashboard', async () => withhold('anchor_missing'))
   await expect(run()).rejects.toThrow('Unverified citation')
-  check('reason=anchor_missing')
+  check('anchor_missing')
 })
 
 it('filters untrusted detail and invalid step numbers before logging', async () => {
@@ -71,5 +84,96 @@ it('filters untrusted detail and invalid step numbers before logging', async () 
     withhold('provider_error', { detail: secret, step: -1 }),
   )
   await expect(run()).rejects.toThrow('Unverified citation')
-  check('reason=provider_error detail=unknown')
+  check('provider_error', undefined, 'unknown')
+})
+it.each(['ok', 'unavailable'])(
+  'collects only web diagnostics when the turn outcome is %s',
+  async (outcome) => {
+    const url = 'https://private.example/read?token=marker'
+    const topic = 'synthetic gardens'
+    const question = [secret, url, topic].join(' ')
+    const grant = { links: true, search: true }
+    const client = firecrawl('private-key', {
+      resolve: async () => ['8.8.8.8'],
+      request: async (address) =>
+        String(address).endsWith('/scrape')
+          ? Response.json({ success: true, data: { markdown: secret } })
+          : Response.json({ code: 'SEARCH_ERROR', error: secret }, { status: 500 }),
+    })!
+    const events = captureEvents()
+    const turn = observed(
+      'telegram',
+      readReply,
+    )({
+      messages: [{ role: 'user', text: question }],
+      question,
+      start: Date.now(),
+      multipart: false,
+      scope: 'writing',
+      web: client.turn(question, grant, new AbortController().signal),
+      check: async () => ({
+        version: 'synthetic',
+        scope: 'writing',
+        rows: new Map(),
+        web: grant,
+        stillAuthorized: async () => true,
+      }),
+      infer: async ({ messages }) => {
+        if (messages.length === 1) return { answer: JSON.stringify({ read_pasted_url: url }) }
+        if (messages.length === 2) return { answer: JSON.stringify({ search_web: topic }) }
+        if (outcome === 'unavailable') throw new Error(secret)
+        return { answer: JSON.stringify({ external: 'Three plots.' }) }
+      },
+    })
+    if (outcome === 'unavailable') await expect(turn).rejects.toThrow('Unverified citation')
+    else await turn
+    expect(events).toMatchObject([
+      {
+        event: 'archive.turn',
+        channel: 'telegram',
+        steps: 3,
+        outcome,
+        level: outcome === 'ok' ? 'info' : 'warn',
+      },
+    ])
+    expect(events[0]?.webActions).toStrictEqual([
+      { action: 'read_pasted_url', outcome: 'ok', durationMs: expect.any(Number) },
+      {
+        action: 'search_web',
+        outcome: 'http_5xx',
+        code: 'SEARCH_ERROR',
+        durationMs: expect.any(Number),
+      },
+    ])
+    expect(JSON.stringify(events)).not.toMatch(
+      /https?:|private|synthetic|gardens|marker|token|secret|plots/iu,
+    )
+  },
+)
+
+it('keeps a synchronous failure on its HTTP event', async () => {
+  const { handle, events } = captureRequests()
+  const run = observeRequest('dashboard', async () => {
+    enrichWideEvent({ archive: { action: 'ask' } })
+    return withhold('identity_recheck')
+  })
+  await handle(new Request('http://localhost/api/archive/conversation'), async () => {
+    await expect(run()).rejects.toThrow('Unverified citation')
+    enrichWideEvent({ archive: { failed: true } })
+    return new Response(null, { status: 409 })
+  })
+  expect(events).toMatchObject([
+    {
+      status: 409,
+      archive: {
+        route: 'conversation',
+        channel: 'dashboard',
+        action: 'ask',
+        outcome: 'unavailable',
+        reason: 'identity_recheck',
+        failed: true,
+      },
+    },
+  ])
+  expect(events[0]).not.toHaveProperty('event')
 })

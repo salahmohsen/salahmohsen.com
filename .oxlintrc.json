@@ -785,7 +785,8 @@
         ]
       }
     ],
-    "structure/file-location": "error"
+    "structure/file-location": "error",
+    "structure/no-server-console": "error"
   },
   "overrides": [
     {

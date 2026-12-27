@@ -36,6 +36,13 @@ Follow the rules in `.agents/skills/untangle-codebase/SKILL.md` for every change
 
 Run `/untangle-codebase` for a whole-codebase pass.
 
+## Observability & Wide Events (evlog)
+
+- All new server routes, background jobs, async Brain turns and provider integrations must emit or enrich wide events through `@/core/server/evlog`. Never scatter `console.*` or ad hoc `payload.logger.*` calls in server runtime code.
+- Zero PII and zero secrets. Log only allowlisted operational enums and numeric fields. Keep development and production redaction enabled in `evlog.config.ts`. Never log diary or chat text, Payload document bodies or titles, URLs, query strings, headers, cookies, tokens or raw exception messages.
+- Keep routine high-frequency polls and health checks quiet below HTTP 400. Always emit on HTTP 400 or higher and on errors.
+- `structure/no-server-console` in `tools/lint-structure.mjs` enforces the logging rule. Only evlog bootstrap (`src/core/server/evlog.ts` and `src/core/server/start.mjs`), standalone CLIs (`src/modules/*/server/*.cli.ts`) and tests are exempt. Fixtures live in `test/architecture.test.mjs`.
+
 ## Archive capabilities
 
 Read [the conversation decision and worked example](docs/trusted-conversations.md) before changing archive access. Derive authority from the authenticated request and live host. Keep evidence operations in the archive domain and credentials at the adapter. Preserve Entry authorship. Verify with `pnpm test:architecture`, synthetic fixtures and `pnpm check`. Never use a personal database or live channel as a fixture.

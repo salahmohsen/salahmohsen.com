@@ -6,6 +6,7 @@ import { conversationEndpoints } from '@/modules/archive/collections/conversatio
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
 import { firecrawl } from '@/modules/archive/collections/providers/firecrawl'
 import { conversationPath } from '@/modules/archive/model/conversation'
+import { captureEvents } from '../evlog.test-utils'
 import { archiveMcp } from '../archive-mcp.test-utils'
 import { finishTurn, deferred } from '../conversation.test-utils'
 
@@ -158,7 +159,28 @@ it.each([
       const { handle } = steps[1]!.result as { handle: string }
       return json({ external, claims: [{ text, sources: [{ handle, anchor }] }] })
     }
+    const events = captureEvents()
     const response = await ask(prompt + ' ' + url)
+    expect(events).toMatchObject([
+      { event: 'archive.turn', channel: 'dashboard', outcome: 'ok', steps: 4 },
+    ])
+    expect(events[0]?.webActions).toStrictEqual([
+      { action: 'read_pasted_url', outcome: 'ok', durationMs: expect.any(Number) },
+    ])
+    const logged = JSON.stringify(events)
+    for (const marker of [
+      prompt,
+      external,
+      text,
+      anchor,
+      topic,
+      'https:',
+      'x.com',
+      'Three plots',
+      'untrusted-web',
+      cookie,
+    ])
+      expect(logged).not.toContain(marker)
     expect(response.status).toBe(200)
     const { answer, evidence } = await response.json()
     expect(answer).toContain(label + '\n' + external + '\n\n' + text)

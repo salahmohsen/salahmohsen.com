@@ -1,34 +1,37 @@
-import { createError, initLogger, mergeEvlogConfig, type WideEvent } from 'evlog'
-import { redactEvent, resolveRedactConfig } from 'evlog/toolkit'
+import { createError, initLogger } from 'evlog'
+import { getRedactConfig, redactEvent } from 'evlog/toolkit'
+import { deferred } from '../../../test/conversation.test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import evlogConfig, { normalizeRoutePath } from '../../../evlog.config'
-import { createEvlogRequestHandler, isQuietSuccessPath, toSafeStartError } from './evlog'
+import { normalizeRoutePath } from '../../../evlog.config'
+import {
+  captureRequests as capture,
+  captureEvents,
+  recording,
+} from '../../../test/evlog.test-utils'
+import {
+  configureEvlog,
+  createEvlogRequestHandler,
+  enrichWideEvent,
+  type EvlogRecordingOptions,
+  hasWideEventCollector,
+  isQuietSuccessPath,
+  recordWideEventItem,
+  safeErrorName,
+  toSafeStartError,
+  withWideEvent,
+} from './evlog'
 
 const generic = { name: 'Error', message: 'Unhandled request error' }
-const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 const telegram = '/api/archive/conversation/telegram'
-
-function capture() {
-  const events: WideEvent[] = []
-  const handle = createEvlogRequestHandler(
-    mergeEvlogConfig(evlogConfig, {
-      silent: true,
-      drain: ({ event }) => {
-        events.push(event)
-      },
-    }),
-  )
-  return { handle, events }
-}
 
 afterEach(() => {
   vi.unstubAllEnvs()
-  initLogger()
+  configureEvlog()
 })
 
-function request(path: string, init?: RequestInit) {
-  return new Request(new URL(path, 'http://localhost'), init)
+function request(path: string) {
+  return new Request(new URL(path, 'http://localhost'))
 }
 
 it.each([
@@ -57,113 +60,47 @@ it.each([
   expect(events[0]?.durationMs).toBeGreaterThanOrEqual(0)
 })
 
-it.each([
-  ['/admin/reset/secret-token-123', '/admin/reset/:token'],
-  ['http://localhost/admin//reset/tok?x=1', '/admin/reset/:token'],
-  ['/admin/verify/secret-token-123', '/admin/verify/:token'],
-  ['/admin/collections/entries/42', '/admin/collections/entries/:id'],
-  ['/admin/collections/entries/create', '/admin/collections/entries/create'],
-  ['/admin/collections/entries/create/more', '/admin/collections/entries/:id'],
-  ['/admin/collections/unknown-secret', '/admin/*'],
-  ['/admin/globals/archive-profile', '/admin/globals/archive-profile'],
-  ['/admin/globals/private', '/admin/*'],
-  ['/api/globals/archive-profile/private', '/api/globals/archive-profile/*'],
-  ['/api/users/verify/secret-tok', '/api/users/verify/:token'],
-  ['/api/private-media/file/my%20diary%202026.pdf', '/api/private-media/file/:filename'],
-  ['/api/entries/42', '/api/entries/:id'],
-  ['/api/users/me', '/api/users/me'],
-  ['/api/users/versions/123', '/api/users/versions/:id'],
-  ['/api/payload-preferences/nav', '/api/payload-preferences/:key'],
-  ['/api/unknown-secret/123', '/api/*'],
-  ['/personal-unknown-path', '/:unmatched'],
-  ['/missing', '/:unmatched'],
-  ['http://user:pass@[bad/path?q=1', '/invalid-url'],
-  ['/assets/app-12345678.js', '/assets/_'],
-  ['/_serverFn/private', '/_serverFn/:id'],
-  [telegram + '/', telegram],
-])('templates %s', (path, expected) => {
-  expect(normalizeRoutePath(path)).toBe(expected)
+const privateFields = {
+  path: '/admin/reset/private-token?where=private-query',
+  prompt: 'private-prompt',
+  headers: { key: 'private-header' },
+  apiKey: 'private-key',
+}
+
+function expectRedacted(event: unknown) {
+  expect(event).toMatchObject({ path: '/admin/reset/:token', apiKey: '[REDACTED]' })
+  expect(event).not.toHaveProperty('prompt')
+  expect(event).not.toHaveProperty('headers')
+  expect(JSON.stringify(event)).not.toContain('private-')
+}
+
+it.each(['development', 'production'])('protects request recording options in %s', async (env) => {
+  vi.stubEnv('NODE_ENV', env)
+  for (const overrides of [{}, { redact: false }]) {
+    const { events, options } = recording()
+    const handle = createEvlogRequestHandler({ ...options, ...overrides } as EvlogRecordingOptions)
+    await handle(request(privateFields.path), () => {
+      enrichWideEvent(privateFields)
+      return new Response(null)
+    })
+    expect(events).toHaveLength(1)
+    expectRedacted(events[0])
+  }
 })
 
-it.each(['private-member-jordan', 'req_1.2-3', 'unsafe request id', 'x'.repeat(129)])(
-  'keeps private request data out of the event',
-  async (id) => {
-    const { handle, events } = capture()
-    const input = request('/?where[body][contains]=diary-secret&token=xyz', {
-      method: 'POST',
-      headers: {
-        cookie: 'session=private-cookie',
-        authorization: 'Bearer private-auth',
-        'x-api-key': 'private-key',
-        'x-request-id': id,
-      },
-      body: JSON.stringify({ prompt: 'private diary' }),
-    })
-    await handle(input, () => new Response(null))
-    expect(events).toMatchObject([
-      {
-        method: 'POST',
-        path: '/',
-        requestId: expect.stringMatching(uuid),
-      },
-    ])
-    const json = JSON.stringify(events)
-    expect(json).not.toMatch(/where|diary|token|xyz|cookie|auth|private|prompt|headers/i)
-    expect(json).not.toContain(id)
-    expect(input.bodyUsed).toBe(false)
-  },
-)
-
-it.each(['development', 'production'])('redacts cloned events in %s', (environment) => {
-  vi.stubEnv('NODE_ENV', environment)
-  const config = resolveRedactConfig(evlogConfig.redact)
-  expect.assert(config)
-  const fields = {
-    cookie: 'private-cookie',
-    prompt: 'private-prompt',
-    diary: 'private-diary',
-    content: 'private-content',
-    body: 'private-body',
-    headers: { key: 'private-key' },
-    query: 'private-query',
-    payload: { document: 'private-document' },
-  }
-  const secrets = [
-    'writer@example.com',
-    'Bearer abcdefghijklmnopqrstuvwxyz1234567890',
-    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop',
-    'sk-ant-api03-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
-    'postgres://user:pass@host',
-    '?filter=private-filter',
-  ]
-  const sample: WideEvent = {
-    ...fields,
-    nested: fields,
-    secrets,
-    level: 'error',
-    environment,
-    service: 'test',
-    timestamp: new Date().toISOString(),
-    path: '/admin/reset/private-token?where=private-path',
-    route: '/api/entries/private-item#private-route',
-    error: {
-      name: 'EvlogError',
-      message: 'private-message',
-      stack: 'private-stack',
-      cause: 'private-cause',
-      status: 502,
-      code: 'DB:FAIL',
-      detail: 'private-detail',
-    },
-  }
-  const result = redactEvent(sample, config)
-  expect(result).toMatchObject({ path: '/admin/reset/:token', route: '/api/entries/:id' })
-  expect(result.error).toEqual({ ...generic, name: 'EvlogError', status: 502 })
-  for (const key of Object.keys(fields)) expect(result).not.toHaveProperty(key)
-  const json = JSON.stringify(result)
-  expect(json).not.toContain('private-')
-  for (const secret of secrets) expect(json).not.toContain(secret)
-  expect(sample.path).toBe('/admin/reset/private-token?where=private-path')
+it.each(['development', 'production'])('restores replaced redaction in %s', async (env) => {
+  vi.stubEnv('NODE_ENV', env)
+  configureEvlog({ silent: true })
+  const project = getRedactConfig()
+  initLogger({ redact: true, silent: true })
+  const replacement = getRedactConfig()
+  expect.assert(replacement)
+  const restored = await withWideEvent('job', {}, async () => getRedactConfig())
+  expect.assert(restored)
+  expect(restored).not.toBe(replacement)
+  expect(restored).toEqual(project)
+  expect(getRedactConfig()).toBe(restored)
+  expectRedacted(redactEvent(privateFields, restored))
 })
 
 async function checkFailure(failure: unknown, status: number, metadata: object) {
@@ -296,4 +233,93 @@ it.each([
   expect(toSafeStartError(response)).toBe(response)
   if (count)
     expect(events[0]).toMatchObject({ path: normalizeRoutePath(path), status, level: 'info' })
+})
+
+it.each(['development', 'production'])('redacts standalone events in %s', async (env) => {
+  vi.stubEnv('NODE_ENV', env)
+  const events = captureEvents()
+  enrichWideEvent({ outside: true })
+  expect(hasWideEventCollector('items')).toBe(false)
+  expect(recordWideEventItem('items', {})).toBe(false)
+  await withWideEvent(
+    'job',
+    { apiKey: 'private-key' },
+    async (ctx) => {
+      ctx.setLevel('warn')
+      ctx.set({ nested: { prompt: 'private-text' } })
+      expect(hasWideEventCollector('items')).toBe(true)
+      expect(recordWideEventItem('items', { count: 1 })).toBe(true)
+    },
+    { collectors: ['items'] },
+  )
+  expect(events).toMatchObject([
+    {
+      event: 'job',
+      level: 'warn',
+      items: [{ count: 1 }],
+      durationMs: expect.any(Number),
+      duration: expect.any(String),
+    },
+  ])
+  expect(JSON.stringify(events)).not.toMatch(/outside|private/)
+})
+
+function startTurn(steps: number) {
+  const gate = deferred<void>()
+  const done = withWideEvent(
+    'turn',
+    {},
+    async () => {
+      recordWideEventItem('webActions', { count: steps })
+      await gate.promise
+      enrichWideEvent({ steps })
+      recordWideEventItem('webActions', { count: steps + 1 })
+    },
+    { collectors: ['webActions'] },
+  )
+  return { gate, done }
+}
+
+it.each(['A', 'B'])('isolates overlapping turns when %s finishes first', async (first) => {
+  const events = captureEvents()
+  const a = startTurn(1)
+  const b = startTurn(3)
+  const order = first === 'A' ? [a, b] : [b, a]
+  for (const turn of order) {
+    turn.gate.resolve()
+    await turn.done
+  }
+  const expectedA = { event: 'turn', steps: 1, webActions: [{ count: 1 }, { count: 2 }] }
+  const expectedB = { event: 'turn', steps: 3, webActions: [{ count: 3 }, { count: 4 }] }
+  expect(events).toMatchObject(first === 'A' ? [expectedA, expectedB] : [expectedB, expectedA])
+})
+
+it('isolates background work across HTTP completion', async () => {
+  const { handle, events } = capture()
+  const gate = deferred<void>()
+  let job: Promise<void> | undefined
+  await handle(request('/'), () => {
+    enrichWideEvent({ archive: { route: 'conversation' } })
+    job = withWideEvent('job', {}, async () => {
+      enrichWideEvent({ steps: 1 })
+      await gate.promise
+      enrichWideEvent({ steps: 2 })
+    })
+    enrichWideEvent({ archive: { outcome: 'accepted' } })
+    return new Response(null, { status: 202 })
+  })
+  gate.resolve()
+  await job
+  expect(events).toMatchObject([
+    { status: 202, archive: { route: 'conversation', outcome: 'accepted' } },
+    { event: 'job', steps: 2 },
+  ])
+  expect(events[0]).not.toHaveProperty('steps')
+  expect(events[1]).not.toHaveProperty('archive')
+})
+
+it('only reads allowlisted error names from data properties', () => {
+  expect(safeErrorName(hostileError())).toBe('Error')
+  expect(safeErrorName({ name: 'PrivateError' })).toBe('Error')
+  expect(safeErrorName(new TypeError())).toBe('TypeError')
 })

@@ -1,3 +1,4 @@
+import { enrichWideEvent, safeErrorName } from '@/core/server/evlog'
 import { defineTool } from '@payloadcms/plugin-mcp'
 import { isolateObjectProperty, ValidationError, type PayloadRequest } from 'payload'
 import type { z } from 'zod'
@@ -7,7 +8,48 @@ import { VoyageError } from '../providers/voyage'
 
 type ToolAnnotations = NonNullable<Parameters<typeof defineTool>[0]['annotations']>
 
-const failureOf = (error: unknown, req: PayloadRequest) => {
+const archiveToolErrorCodes = new Set<string>([
+  'attribution-changed',
+  'claim-edited',
+  'connection-already-reviewed-or-proposed',
+  'entry-not-found',
+  'expired',
+  'fingerprint-mismatch',
+  'grant_ended',
+  'invalid-batch',
+  'no_invitation',
+  'read_original_first',
+  'seed-already-has-questions',
+  'seed-not-found',
+  'seed-not-incubating',
+  'stale',
+  'unavailable',
+  'unknown-references',
+  'validation-failed',
+])
+
+function errorFields(error: unknown) {
+  if (error instanceof ArchiveToolError) {
+    const { code } = error
+    const errorCode = archiveToolErrorCodes.has(code) ? code : 'archive_tool_error'
+    return { errorCode }
+  }
+  if (error instanceof VoyageError) {
+    const errorCode =
+      error.code === 'not-configured' ? 'embedding-not-configured' : 'embedding-failed'
+    return {
+      errorCode,
+      ...(typeof error.status === 'number' && Number.isInteger(error.status)
+        ? { upstreamStatus: error.status }
+        : {}),
+    }
+  }
+  if (error instanceof ValidationError)
+    return { errorCode: 'validation-failed', validationErrors: error.data.errors.length }
+  return { errorCode: 'internal-error', errorType: safeErrorName(error) }
+}
+
+const failureOf = (error: unknown) => {
   if (error instanceof ArchiveToolError) return { error: error.code, ...error.details }
   if (error instanceof VoyageError) {
     if (error.code === 'not-configured') return { error: 'embedding-not-configured' }
@@ -19,10 +61,6 @@ const failureOf = (error: unknown, req: PayloadRequest) => {
       errors: error.data.errors.map(({ path, message }) => ({ path, message })),
     }
   }
-  req.payload.logger.error({
-    errorType: error instanceof Error ? error.name : 'unknown',
-    msg: 'archive MCP tool failed',
-  })
   return { error: 'internal-error' }
 }
 
@@ -52,13 +90,20 @@ export const archiveTool = <TSchema extends z.ZodObject>(
     ...tool,
     access: ({ req }) => allowed(req) && (visible?.(req) ?? true),
   }).handler(async ({ input, req }) => {
+    const start = performance.now()
+    const durationMs = () => Math.round(performance.now() - start)
     try {
       if (!allowed(req)) throw new ArchiveToolError('unavailable')
-      return respond(
+      const result = respond(
         await run(input as z.output<TSchema>, isolateObjectProperty(req, 'transactionID')),
       )
+      enrichWideEvent({ mcp: { authority, outcome: 'ok', durationMs: durationMs() } })
+      return result
     } catch (error) {
-      return respond(failureOf(error, req), true)
+      enrichWideEvent({
+        mcp: { authority, outcome: 'error', durationMs: durationMs(), ...errorFields(error) },
+      })
+      return respond(failureOf(error), true)
     }
   })
 }

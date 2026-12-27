@@ -1,3 +1,4 @@
+import { enrichWideEvent, withWideEvent } from '@/core/server/evlog'
 import { z } from 'zod'
 import type { Environment } from '../../model/conversation'
 import { ConversationError, conversationReasons } from '../error'
@@ -141,24 +142,57 @@ function reasonFor(error: unknown) {
   return 'unknown'
 }
 
+function failureFields(error: unknown) {
+  return {
+    reason: reasonFor(error),
+    ...(error instanceof Withheld && error.detail ? { detail: error.detail } : {}),
+    ...(error instanceof Withheld && error.step !== undefined ? { step: error.step } : {}),
+  }
+}
+
 export function observed<Args extends unknown[], T>(
   channel: Environment,
   execute: (...args: Args) => Promise<T>,
 ) {
+  return (...args: Args) =>
+    withWideEvent(
+      'archive.turn',
+      { channel, steps: 0 },
+      async (event) => {
+        try {
+          const result = await execute(...args)
+          event.set({ outcome: 'ok' })
+          return result
+        } catch (error) {
+          event.setLevel('warn')
+          event.set({ outcome: 'unavailable', ...failureFields(error) })
+          throw error
+        }
+      },
+      { collectors: ['webActions'] },
+    )
+}
+
+export function observeRequest<Args extends unknown[], T>(
+  channel: Environment,
+  execute: (...args: Args) => Promise<T>,
+) {
   return async (...args: Args) => {
-    const start = performance.now()
     try {
-      return await execute(...args)
+      const result = await execute(...args)
+      const status = result instanceof Response ? result.status : 200
+      const outcome = status === 202 ? 'accepted' : status >= 400 ? 'unavailable' : 'ok'
+      enrichWideEvent({ archive: { outcome } })
+      return result
     } catch (error) {
-      const durationMs = Math.round(performance.now() - start)
-      let fields = `reason=${reasonFor(error)}`
-      if (error instanceof Withheld) {
-        if (error.detail) fields += ` detail=${error.detail}`
-        if (error.step !== undefined) fields += ` step=${error.step}`
-      }
-      console.warn(
-        `[archive-conversation] unavailable ${fields} channel=${channel} durationMs=${durationMs}`,
-      )
+      enrichWideEvent({
+        archive: {
+          route: 'conversation',
+          channel,
+          outcome: 'unavailable',
+          ...failureFields(error),
+        },
+      })
       throw error
     }
   }

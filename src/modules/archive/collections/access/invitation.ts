@@ -208,6 +208,7 @@ export const invitationEndpoint: Endpoint = {
   path: invitationPath,
   method: 'post',
   handler: ownerRequest(
+    'invitation',
     z.union([request, chatDecision]),
     (req, input) =>
       'binding' in input || input.action === 'invite' || input.action === 'revoke'

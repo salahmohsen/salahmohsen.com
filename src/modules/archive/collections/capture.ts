@@ -85,5 +85,7 @@ const save = (req: PayloadRequest, input: Capture) =>
 export const captureEndpoint: Endpoint = {
   path: capturePath,
   method: 'post',
-  handler: ownerRequest(captureRequest, save, () => reply({ error: 'Capture failed' }, 422)),
+  handler: ownerRequest('capture', captureRequest, save, () =>
+    reply({ error: 'Capture failed' }, 422),
+  ),
 }

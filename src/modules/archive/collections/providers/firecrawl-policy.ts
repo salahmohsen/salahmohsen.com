@@ -1,3 +1,4 @@
+import { hasWideEventCollector, recordWideEventItem, withWideEvent } from '@/core/server/evlog'
 import { BlockList, isIP } from 'node:net'
 import {
   webLimit,
@@ -134,6 +135,31 @@ function outcome(result: TransportResult) {
   }
 }
 
+function actionFields(result: TransportResult) {
+  const code = 'detail' in result ? safeErrorCode(result.code) : undefined
+  return { outcome: outcome(result), ...(code ? { code } : {}) }
+}
+
+async function observeAction(
+  action: 'read_pasted_url' | 'search_web',
+  run: () => Promise<TransportResult>,
+) {
+  if (hasWideEventCollector('webActions')) {
+    const start = performance.now()
+    const result = await run()
+    const durationMs = Math.round(performance.now() - start)
+    recordWideEventItem('webActions', { action, ...actionFields(result), durationMs })
+    return result
+  }
+  return withWideEvent('archive.web', { action }, async (event) => {
+    const result = await run()
+    const fields = actionFields(result)
+    event.set(fields)
+    if (fields.outcome !== 'ok') event.setLevel('warn')
+    return result
+  })
+}
+
 export function guardedTurn(send: Transport) {
   const turn: WebAccessProvider['turn'] = (prompt, grant, signal) => {
     const pasted = new Set(
@@ -156,13 +182,7 @@ export function guardedTurn(send: Transport) {
         return send(body, signal)
       }
       return async (input: string) => {
-        const start = performance.now()
-        const result = await run(input)
-        const durationMs = Math.round(performance.now() - start)
-        const code = 'detail' in result ? safeErrorCode(result.code) : undefined
-        console.info(
-          `[archive-web] action=${name} outcome=${outcome(result)}${code ? ` code=${code}` : ''} durationMs=${durationMs}`,
-        )
+        const result = await observeAction(name, () => run(input))
         const publicResult: WebResult = 'content' in result ? result : { reason: result.reason }
         if (webStopped(publicResult)) stop = publicResult
         return publicResult

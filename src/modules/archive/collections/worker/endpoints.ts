@@ -1,3 +1,4 @@
+import { enrichWideEvent } from '@/core/server/evlog'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { Endpoint } from 'payload'
 import { ENV } from 'varlock/env'
@@ -16,7 +17,10 @@ const command = z.union([
   z.strictObject({ action: z.literal('next'), time }),
   z.strictObject({ action: z.literal('finish'), time, ticket: z.uuid(), output: z.unknown() }),
 ])
-const conflict = () => reply({ error: 'Unavailable' }, 409)
+const conflict = () => {
+  enrichWideEvent({ archive: { outcome: 'conflict' } })
+  return reply({ error: 'Unavailable' }, 409)
+}
 
 const configured = () => ENV.VOYAGE_API_KEY && !ENV.VOYAGE_BASE_URL && ENV.ARCHIVE_WORKER_KEY
 
@@ -33,36 +37,64 @@ const signedMessage = async (req: Parameters<Endpoint['handler']>[0]) => {
 }
 
 const run: Endpoint['handler'] = async (req) => {
+  enrichWideEvent({ archive: { route: 'worker_run' } })
   const message = await signedMessage(req)
   if (typeof message !== 'string') return message
   try {
     const input = command.safeParse(JSON.parse(message))
-    if (!input.success) return reply({ error: 'Invalid request' }, 400)
+    if (!input.success) {
+      enrichWideEvent({ archive: { outcome: 'invalid' } })
+      return reply({ error: 'Invalid request' }, 400)
+    }
     const args = input.data
+    enrichWideEvent({ archive: { job: args.action } })
     if (Math.abs(Date.now() - args.time) > 60000) return denied()
     const result =
       args.action === 'next'
         ? await next(req, args.time)
         : await finish(req, args.ticket, args.output)
-    return result ? reply(result) : denied()
+    if (!result) return denied()
+    const outcome = 'idle' in result ? 'idle' : args.action === 'next' ? 'leased' : 'committed'
+    enrichWideEvent({ archive: { outcome } })
+    return reply(result)
   } catch {
     return conflict()
   }
 }
 
-const entryStatus = ownerRequest(savedEntry, processing, conflict)
+const entryStatus = ownerRequest(
+  'worker_entry',
+  savedEntry,
+  async (req, input) => {
+    const result = await processing(req, input)
+    enrichWideEvent({ archive: { status: result.status } })
+    return result
+  },
+  conflict,
+)
 
 export const workerEndpoints: Endpoint[] = [
   {
     path: processingPath,
     method: 'post',
-    handler: (req) =>
-      req.headers.has('cookie') && !req.headers.has('authorization') ? entryStatus(req) : denied(),
+    handler: (req) => {
+      if (req.headers.has('cookie') && !req.headers.has('authorization')) return entryStatus(req)
+      enrichWideEvent({ archive: { route: 'worker_entry' } })
+      return denied()
+    },
   },
   {
     path: '/archive/worker',
     method: 'post',
-    handler: ownerRequest(controlInput, control, conflict),
+    handler: ownerRequest(
+      'worker_control',
+      controlInput,
+      (req, input) => {
+        enrichWideEvent({ archive: { action: input.action } })
+        return control(req, input)
+      },
+      conflict,
+    ),
   },
   { path: '/archive/worker/run', method: 'post', handler: run },
 ]

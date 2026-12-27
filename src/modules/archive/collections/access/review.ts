@@ -99,5 +99,7 @@ const review = (req: PayloadRequest, input: DiscoveryInput) =>
 export const discoveryEndpoint: Endpoint = {
   path: discoveryPath,
   method: 'post',
-  handler: ownerRequest(discoveryInput, review, () => reply({ error: 'Unavailable' }, 409)),
+  handler: ownerRequest('discoveries', discoveryInput, review, () =>
+    reply({ error: 'Unavailable' }, 409),
+  ),
 }
