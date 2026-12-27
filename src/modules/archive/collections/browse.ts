@@ -1,3 +1,4 @@
+import { enrichWideEvent } from '@/core/server/evlog'
 import type { Endpoint, PayloadRequest } from 'payload'
 import { normalizeArabicSearch } from '../model/arabic-search'
 import { cairoDay } from '../model/correspondence'
@@ -91,12 +92,13 @@ export const browseEndpoints: Endpoint[] = [
   {
     path: browsePath,
     method: 'post',
-    handler: ownerRequest(filters, browse, () => reply({ error: 'Search failed' }, 422)),
+    handler: ownerRequest('browse', filters, browse, () => reply({ error: 'Search failed' }, 422)),
   },
   {
     path: browsePath,
     method: 'get',
     handler: async (req) => {
+      enrichWideEvent({ archive: { route: 'browse', action: 'recent' } })
       if (req.user?.collection !== 'users') return denied()
       const recent = (await writing(req))
         .filter((item) => item.kind !== 'correspondence')

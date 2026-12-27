@@ -1,5 +1,15 @@
-import { initLogger, toLoggerConfig, toMiddlewareOptions, type EvlogConfig } from 'evlog'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import {
+  createLogger,
+  initLogger,
+  mergeEvlogConfig,
+  toLoggerConfig,
+  toMiddlewareOptions,
+  type EvlogConfig,
+  type LogLevel,
+} from 'evlog'
+import {
+  getRedactConfig,
   defineFrameworkIntegration,
   shouldDeferEmitForResponse,
   type MiddlewareLoggerResult,
@@ -12,6 +22,85 @@ import evlogConfig, {
   safeHttpErrorStatus,
   telegramPath,
 } from '../../../evlog.config'
+
+export { safeErrorName } from '../../../evlog.config'
+
+export type EvlogRecordingOptions = Pick<EvlogConfig, 'drain' | 'silent'>
+export type SafeLogValue = string | number | boolean | SafeLogFields | readonly SafeLogValue[]
+export type SafeLogFields = { [key: string]: SafeLogValue | undefined }
+export type WideEventContext = {
+  set: (fields: SafeLogFields) => void
+  setLevel: (level: LogLevel) => void
+}
+
+const { storage, getLogger } = createLoggerStorage(
+  'request context. Make sure the server entry runs withEvlogRequest().',
+  'salahmohsen:evlog',
+)
+const listStorage = new AsyncLocalStorage<Map<string, SafeLogFields[]>>()
+let configured = false
+let activeRedact: ReturnType<typeof getRedactConfig>
+
+function resolveRecordingConfig(options?: EvlogRecordingOptions) {
+  if (!options) return evlogConfig
+  const { drain, silent } = options
+  return mergeEvlogConfig(evlogConfig, {
+    ...(drain !== undefined && { drain }),
+    ...(silent !== undefined && { silent }),
+  })
+}
+
+export function configureEvlog(options?: EvlogRecordingOptions) {
+  const config = resolveRecordingConfig(options)
+  initLogger(toLoggerConfig(config))
+  activeRedact = getRedactConfig()
+  configured = true
+}
+
+function ensureEvlogConfigured() {
+  if (!configured || !activeRedact || getRedactConfig() !== activeRedact) configureEvlog()
+}
+
+export function enrichWideEvent(fields: SafeLogFields) {
+  getLogger()?.set(fields)
+}
+
+export function hasWideEventCollector(key: string) {
+  return Boolean(listStorage.getStore()?.has(key))
+}
+
+export function recordWideEventItem(key: string, item: SafeLogFields) {
+  const items = listStorage.getStore()?.get(key)
+  if (!items) return false
+  items.push(item)
+  return true
+}
+
+export function withWideEvent<T>(
+  event: string,
+  initial: SafeLogFields,
+  run: (ctx: WideEventContext) => Promise<T>,
+  options?: { collectors?: readonly string[] },
+) {
+  ensureEvlogConfigured()
+  const logger = createLogger({ event, ...initial })
+  const lists = new Map<string, SafeLogFields[]>(
+    (options?.collectors ?? []).map((key) => [key, []]),
+  )
+  return storage.run(logger, () =>
+    listStorage.run(lists, async () => {
+      try {
+        return await run({
+          set: (fields) => logger.set(fields),
+          setLevel: (level) => logger.setLevel(level),
+        })
+      } finally {
+        for (const [key, items] of lists) logger.set({ [key]: items })
+        logger.emit()
+      }
+    }),
+  )
+}
 
 type Next = () => Response | Promise<Response>
 
@@ -84,12 +173,9 @@ function observeStreamingResponse(
   })
 }
 
-export function createEvlogRequestHandler(config: EvlogConfig = evlogConfig) {
-  initLogger(toLoggerConfig(config))
-  const { storage } = createLoggerStorage(
-    'request context. Make sure the server entry runs withEvlogRequest().',
-    'salahmohsen:evlog',
-  )
+export function createEvlogRequestHandler(options?: EvlogRecordingOptions) {
+  configureEvlog(options)
+  const config = resolveRecordingConfig(options)
   const integration = defineFrameworkIntegration<{ request: Request; pathname: string }>({
     name: 'salahmohsen-com',
     storage,

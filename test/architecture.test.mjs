@@ -205,6 +205,49 @@ test('Arc appearance stays in Arc props and ui-sdk stays behind its wrappers', (
   assert.deepEqual(findings(lines, sdk, 'no-restricted-imports'), [])
 })
 
+test('server logs use wide events outside bootstrap, CLIs and tests', () => {
+  const blocked = [
+    'src/core/server/job.ts',
+    'src/core/collections/item.ts',
+    'src/modules/notes/server/run.ts',
+    'src/modules/notes/collections/item.ts',
+    'src/app/_payload/api.$.ts',
+    'src/app/_payload/server.functions.ts',
+    'src/app/api/health.ts',
+    'src/payload.config.ts',
+  ]
+  const allowed = [
+    'src/core/server/evlog.ts',
+    'src/core/server/start.mjs',
+    'src/app/_frontend/page.tsx',
+    'src/modules/notes/server/import.cli.ts',
+    'src/modules/notes/ui/card.tsx',
+    'src/modules/notes/server/run.unit.test.ts',
+  ]
+  const calls = [
+    'console.log()',
+    'console.warn()',
+    "console['error']()",
+    'globalThis.console.info()',
+    'window.console.debug()',
+    'req.payload.logger.error()',
+    'console?.warn()',
+  ]
+  const typedCalls = [...calls, 'req.payload!.logger.error()', '(console as Console).error()']
+  const lines = lint(
+    Object.fromEntries(
+      [...blocked, ...allowed].map((path) => [
+        path,
+        (path.endsWith('.mjs') ? calls : typedCalls).join(';\n'),
+      ]),
+    ),
+  )
+  for (const path of [...blocked, ...allowed]) {
+    const actual = findings(lines, path, 'structure(no-server-console)').map(lineOf)
+    assert.deepEqual(actual, blocked.includes(path) ? typedCalls.map((_, i) => i + 1) : [], path)
+  }
+})
+
 test('every source file lives in an allowed home', () => {
   const strays = [
     'src/stray/file.ts',

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { it, expect, vi, onTestFinished } from 'vitest'
+import { it, expect } from 'vitest'
+import { captureEvents } from '../../../../../test/evlog.test-utils'
 import { firecrawl } from './firecrawl'
 
 const url = 'https://x.com/example/status/123?lang=ar'
@@ -25,9 +26,28 @@ function provider(reply: () => Response, addresses = ['93.184.216.34']) {
   return { client, calls, turn: client.turn(url + ' ' + query, all, signal) }
 }
 
+function webEvents() {
+  const events = captureEvents()
+  return (...expected: [string, string, string?][]) => {
+    expect(events).toHaveLength(expected.length)
+    for (const [index, [action, outcome, code]] of expected.entries()) {
+      expect(events[index]).toMatchObject({
+        event: 'archive.web',
+        action,
+        outcome,
+        durationMs: expect.any(Number),
+        level: outcome === 'ok' ? 'info' : 'warn',
+      })
+      expect(events[index]?.code).toBe(code)
+    }
+    expect(JSON.stringify(events)).not.toMatch(
+      /private|synthetic|solar|https?:|lang=|secret|token|owner|9876543210|bad\\ncode/iu,
+    )
+  }
+}
+
 it('logs only the operation, fixed outcome and elapsed milliseconds for each action', async () => {
-  const log = vi.spyOn(console, 'info')
-  onTestFinished(() => log.mockRestore())
+  const check = webEvents()
   const body = 'synthetic private response'
   const page = provider(() => Response.json({ success: true, data: { markdown: body } }))
   await page.turn.readPastedUrl!(url)
@@ -37,22 +57,14 @@ it('logs only the operation, fixed outcome and elapsed milliseconds for each act
   }
   const timeout = AbortSignal.abort(new DOMException(body, 'TimeoutError'))
   await page.client.turn(url, all, timeout).readPastedUrl!(url)
-  expect(log.mock.calls).toEqual([
-    [expect.stringMatching(/^\[archive-web\] action=read_pasted_url outcome=ok durationMs=\d+$/u)],
-    [
-      expect.stringMatching(
-        /^\[archive-web\] action=read_pasted_url outcome=blocked durationMs=\d+$/u,
-      ),
-    ],
-    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_402 durationMs=\d+$/u)],
-    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_429 durationMs=\d+$/u)],
-    [expect.stringMatching(/^\[archive-web\] action=search_web outcome=http_5xx durationMs=\d+$/u)],
-    [
-      expect.stringMatching(
-        /^\[archive-web\] action=read_pasted_url outcome=timeout durationMs=\d+$/u,
-      ),
-    ],
-  ])
+  check(
+    ['read_pasted_url', 'ok'],
+    ['read_pasted_url', 'blocked'],
+    ['search_web', 'http_402'],
+    ['search_web', 'http_429'],
+    ['search_web', 'http_5xx'],
+    ['read_pasted_url', 'timeout'],
+  )
 })
 
 it('boots without a credential and only checks credit status on request', async () => {
@@ -215,11 +227,13 @@ it.each([
   [() => new Response(privateBody, { status: 422 }), 'http_4xx'],
   [
     () => Response.json({ code: 'SCRAPE_ALL_ENGINES_FAILED', error: privateBody }, { status: 500 }),
-    'http_5xx code=SCRAPE_ALL_ENGINES_FAILED',
+    'http_5xx',
+    'SCRAPE_ALL_ENGINES_FAILED',
   ],
   [
     () => Response.json({ success: false, data: { code: 'SCRAPE_TIMEOUT' }, error: privateBody }),
-    'scrape_failed code=SCRAPE_TIMEOUT',
+    'scrape_failed',
+    'SCRAPE_TIMEOUT',
   ],
   [() => Response.json({ success: true, data: {} }), 'empty_markdown'],
   [() => Response.json({ success: true, data: { markdown: null } }), 'empty_markdown'],
@@ -233,16 +247,15 @@ it.each([
     () => Response.json({ code: 'SCRAPE_TIMEOUT', error: 'x'.repeat(65536) }, { status: 500 }),
     'http_5xx',
   ],
-] as const)('keeps diagnostic metadata out of scraped results %#', async (reply, outcome) => {
-  const log = vi.spyOn(console, 'info')
-  onTestFinished(() => log.mockRestore())
-  const result = await provider(reply).turn.readPastedUrl!(url)
-  expect(result).toStrictEqual({ reason: 'unavailable' })
-  const line = new RegExp(
-    '^\\[archive-web\\] action=read_pasted_url outcome=' + outcome + ' durationMs=\\d+$',
-  )
-  expect(log.mock.calls).toEqual([[expect.stringMatching(line)]])
-})
+] as const)(
+  'keeps diagnostic metadata out of scraped results %#',
+  async (reply, outcome, code?: string) => {
+    const check = webEvents()
+    const result = await provider(reply).turn.readPastedUrl!(url)
+    expect(result).toStrictEqual({ reason: 'unavailable' })
+    check(['read_pasted_url', outcome, code])
+  },
+)
 
 it.each([
   'lowercase',
@@ -256,8 +269,7 @@ it.each([
   '9876543210',
   'OWNER_PRIVATE_NAME',
 ])('drops unsafe search failure codes %#', async (code) => {
-  const log = vi.spyOn(console, 'info')
-  onTestFinished(() => log.mockRestore())
+  const check = webEvents()
   for (const body of [
     { success: false, code, error: privateBody },
     { success: false, data: { code }, error: privateBody },
@@ -265,13 +277,11 @@ it.each([
     const { turn } = provider(() => Response.json(body))
     expect(await turn.searchWeb!(query)).toStrictEqual({ reason: 'unavailable' })
   }
-  const line = /^\[archive-web\] action=search_web outcome=scrape_failed durationMs=\d+$/u
-  expect(log.mock.calls).toEqual([[expect.stringMatching(line)], [expect.stringMatching(line)]])
+  check(['search_web', 'scrape_failed'], ['search_web', 'scrape_failed'])
 })
 
 it('propagates a timeout abort raised while reading a non-OK error body', async () => {
-  const log = vi.spyOn(console, 'info')
-  onTestFinished(() => log.mockRestore())
+  const check = webEvents()
   const controller = new AbortController()
   const client = firecrawl(randomUUID(), {
     resolve: async () => ['93.184.216.34'],
@@ -288,11 +298,5 @@ it('propagates a timeout abort raised while reading a non-OK error body', async 
   })!
   const result = await client.turn(url, all, controller.signal).readPastedUrl!(url)
   expect(result).toStrictEqual({ reason: 'timeout' })
-  expect(log.mock.calls).toEqual([
-    [
-      expect.stringMatching(
-        /^\[archive-web\] action=read_pasted_url outcome=timeout durationMs=\d+$/u,
-      ),
-    ],
-  ])
+  check(['read_pasted_url', 'timeout'])
 })

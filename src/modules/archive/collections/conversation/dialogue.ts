@@ -1,3 +1,4 @@
+import { enrichWideEvent } from '@/core/server/evlog'
 import { z } from 'zod'
 import { citationLimits } from '../../model/conversation'
 import { boundaries } from '../../model/partner-guide'
@@ -166,6 +167,7 @@ export async function readReply({
     const remaining = start + thinking - Date.now()
     if (remaining <= 0) throw new ConversationError('timeout')
     const timeoutMs = Math.min(thinking, remaining)
+    enrichWideEvent({ steps: step })
     const result = await infer({ ...input, timeoutMs }, stillAuthorized)
       .then(decision.parse)
       .catch((error: unknown) => providerFailure(error, step))

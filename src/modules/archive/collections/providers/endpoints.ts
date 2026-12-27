@@ -1,3 +1,4 @@
+import { enrichWideEvent } from '@/core/server/evlog'
 import { sql } from '@payloadcms/db-postgres'
 import { timingSafeEqual } from 'node:crypto'
 import type { Endpoint, PayloadRequest } from 'payload'
@@ -141,12 +142,26 @@ const execute = async (req: PayloadRequest, input: Action, scheduled = false) =>
   return inTransaction(req, () => traktAction(req, input, scheduled))
 }
 
-const failure = () =>
-  reply({ error: 'Provider operation failed. Check configuration, authorization and input.' }, 502)
+const failure = () => {
+  enrichWideEvent({ archive: { outcome: 'error' } })
+  return reply(
+    { error: 'Provider operation failed. Check configuration, authorization and input.' },
+    502,
+  )
+}
 
-const owner = ownerRequest(providerRequest, execute, failure)
+const owner = ownerRequest(
+  'providers',
+  providerRequest,
+  (req, input) => {
+    enrichWideEvent({ archive: { action: input.action } })
+    return execute(req, input)
+  },
+  failure,
+)
 
 const schedule: Endpoint['handler'] = async (req) => {
+  enrichWideEvent({ archive: { route: 'providers_run', job: 'trakt_sync' } })
   const key = ENV.TRAKT_SCHEDULE_KEY
   const supplied = Buffer.from(req.headers.get('x-archive-schedule') ?? '')
   if (
@@ -157,6 +172,7 @@ const schedule: Endpoint['handler'] = async (req) => {
     return denied()
   try {
     await execute(req, { action: 'sync', apply: true, full: false }, true)
+    enrichWideEvent({ archive: { outcome: 'ok' } })
     return reply({ ok: true })
   } catch {
     return failure()

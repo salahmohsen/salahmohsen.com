@@ -8,6 +8,7 @@ import { BrokerError } from '@/modules/archive/collections/conversation/failure'
 import type { Broker } from '@/modules/archive/collections/conversation/broker'
 import { conversationPath, type Environment } from '@/modules/archive/model/conversation'
 import { deferred, finishTurn } from '../conversation.test-utils'
+import { captureEvents } from '../evlog.test-utils'
 import { archiveMcp } from '../archive-mcp.test-utils'
 
 const archive = archiveMcp({ scopedReader: true })
@@ -722,21 +723,26 @@ it('does not let one handle stand for a different opened window of the same entr
 })
 
 function failureLog(channel: Environment) {
-  const warnings = vi.spyOn(console, 'warn')
-  onTestFinished(() => {
-    warnings.mockRestore()
-  })
-  return (reason: string, extra = '') => {
-    const line = new RegExp(
-      '^\\[archive-conversation\\] unavailable reason=' +
-        reason +
-        extra +
-        ' channel=' +
-        channel +
-        ' durationMs=\\d+$',
+  const events = captureEvents()
+  return (reason: string, detail?: string) => {
+    expect(events).toMatchObject([
+      {
+        event: 'archive.turn',
+        level: 'warn',
+        channel,
+        outcome: 'unavailable',
+        reason,
+        steps: channel === 'telegram' ? 1 : 2,
+        webActions: [],
+        durationMs: expect.any(Number),
+      },
+    ])
+    expect(events[0]?.detail).toBe(detail)
+    expect(events[0]?.step).toBe(channel === 'telegram' ? 1 : undefined)
+    expect(JSON.stringify(events)).not.toMatch(
+      /https?:|private|secret|What changed|example\.invalid/iu,
     )
-    expect(warnings.mock.calls).toEqual([[expect.stringMatching(line)]])
-    warnings.mockClear()
+    events.length = 0
   }
 }
 
@@ -746,15 +752,11 @@ it('keeps Telegram failures content-free even when a provider error includes the
   for (const [reason, extra, failure] of [
     [
       'provider_abort',
-      ' step=1',
+      undefined,
       (text: string) => Object.assign(new Error(text), { name: 'AbortError' }),
     ],
-    ['provider_error', ' detail=unknown step=1', (text: string) => new Error(text)],
-    [
-      'provider_error',
-      ' detail=upstream_http_5xx step=1',
-      () => new BrokerError('upstream_http_5xx'),
-    ],
+    ['provider_error', 'unknown', (text: string) => new Error(text)],
+    ['provider_error', 'upstream_http_5xx', () => new BrokerError('upstream_http_5xx')],
   ] as const) {
     infer = async (_, { messages }) => {
       throw failure(messages[0]!.text + ' https://example.invalid/secret')

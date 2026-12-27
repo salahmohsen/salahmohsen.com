@@ -187,11 +187,15 @@ export function safeHttpErrorStatus(error: unknown) {
   return undefined
 }
 
-export function safeErrorMetadata(error: unknown) {
+export function safeErrorName(error: unknown) {
   const name = readDataProperty(error, 'name')
+  return typeof name === 'string' && SAFE_ERROR_NAMES.has(name) ? name : 'Error'
+}
+
+export function safeErrorMetadata(error: unknown) {
   const status = safeHttpErrorStatus(error)
   return {
-    name: typeof name === 'string' && SAFE_ERROR_NAMES.has(name) ? name : 'Error',
+    name: safeErrorName(error),
     message: 'Unhandled request error',
     ...(status !== undefined && { status }),
   }

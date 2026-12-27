@@ -54,5 +54,5 @@ const read = async (
 export const readingEndpoint: Endpoint = {
   path: readingPath,
   method: 'post',
-  handler: ownerRequest(readRequest, read, () => reply({ error: 'Unavailable' }, 404)),
+  handler: ownerRequest('reading', readRequest, read, () => reply({ error: 'Unavailable' }, 404)),
 }

@@ -47,6 +47,7 @@ function allowed(source, target) {
   if (from === 'conversation')
     return (
       [
+        'src/core/server/evlog',
         'access/trust',
         'access/read',
         'owner-request',

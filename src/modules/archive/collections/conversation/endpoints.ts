@@ -1,3 +1,4 @@
+import { enrichWideEvent } from '@/core/server/evlog'
 import type { Endpoint, PayloadRequest } from 'payload'
 import { z } from 'zod'
 import {
@@ -15,7 +16,7 @@ import { settings } from './settings'
 import { ConversationError } from '../error'
 import { digest } from '../knowledge/engine'
 import { Conversations } from './sessions'
-import { observed, withhold } from './failure'
+import { observeRequest, withhold } from './failure'
 import type { Admission, Broker } from './broker'
 
 const closed = () => reply({ error: 'Unavailable' }, 409)
@@ -57,8 +58,13 @@ function dashboard(req: PayloadRequest, owner: number) {
   } satisfies Principal
 }
 
+function telegramAction(operation?: Operation, confirm?: string) {
+  return operation?.action ?? (confirm ? 'confirm' : 'turn')
+}
+
 function telegramRoute(owner: number, pin: string | undefined, answer: Answer) {
   return async (req: PayloadRequest) => {
+    enrichWideEvent({ archive: { route: 'conversation', channel: 'telegram' } })
     const user = trustedReader(req, pin)
     const parsed = event.safeParse(await req.json?.().catch(() => null))
     if (!user || !pin?.startsWith([owner, user.id, ''].join(':')) || !parsed.success)
@@ -67,6 +73,7 @@ function telegramRoute(owner: number, pin: string | undefined, answer: Answer) {
       const { turn } = parsed.data
       const operation = 'action' in parsed.data ? parsed.data : undefined
       const confirm = 'confirm' in parsed.data ? parsed.data.confirm : undefined
+      enrichWideEvent({ archive: { action: telegramAction(operation, confirm) } })
       return await answer(
         req,
         {
@@ -236,6 +243,9 @@ function service(owner: number, broker?: Broker, pin?: string, web?: WebAccessPr
   const respond = responder(chats, inspect, broker)
   const configure = settings(chats, inspect, web)
   async function manage(req: PayloadRequest, input: Control) {
+    enrichWideEvent({
+      archive: { route: 'conversation', channel: 'dashboard', action: input.action },
+    })
     if (!Number.isSafeInteger(owner) || owner <= 0) {
       if (input.action !== 'status') return refuse()
       return environment.options.map((host) => ({
@@ -254,7 +264,10 @@ function service(owner: number, broker?: Broker, pin?: string, web?: WebAccessPr
     return configure(req, actor, input)
   }
 
-  return { answer: observed('telegram', respond), manage: observed('dashboard', manage) }
+  return {
+    answer: observeRequest('telegram', respond),
+    manage: observeRequest('dashboard', manage),
+  }
 }
 export function conversationEndpoints(
   owner: number,
@@ -265,7 +278,11 @@ export function conversationEndpoints(
   const { answer, manage } = service(owner, broker, pin, web)
   const telegram = telegramRoute(owner, pin, answer)
   return [
-    { path: conversationPath, method: 'post', handler: ownerRequest(control, manage, closed) },
+    {
+      path: conversationPath,
+      method: 'post',
+      handler: ownerRequest('conversation', control, manage, closed),
+    },
     { path: conversationPath + '/telegram', method: 'post', handler: telegram },
   ] satisfies Endpoint[]
 }
