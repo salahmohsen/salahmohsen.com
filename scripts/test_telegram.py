@@ -180,11 +180,19 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             attempts.append(method)
             if mode == "html":
                 return web.Response(status=200, text=SECRET, content_type="text/html")
-            return web.json_response(dict(ok=True, result=[]), status=200, headers={"Set-Cookie": "test=header-secret"})
+            if mode == "cookie":
+                return web.json_response(dict(ok=True, result=[]), status=200, headers={"Set-Cookie": "test=header-secret"})
+            if mode == "bad_json":
+                return web.Response(status=200, text="{", content_type="application/json")
+            if mode == "ok_false":
+                return web.json_response(dict(ok=False, result=[]), status=200)
+            if mode == "dup_key":
+                return web.Response(status=200, text='{"ok":true,"result":null,"result":[]}', content_type="application/json")
+            return web.Response(status=200, body=b"\xff", content_type="application/json")
 
         api = await loopback(self, upstream)
         await api("getMe", {})
-        for mode in ("html", "cookie"):
+        for mode in ("html", "cookie", "bad_json", "ok_false", "dup_key", "invalid_utf8"):
             with self.subTest(mode=mode):
                 attempts.clear()
                 with self.assertRaises(TelegramProtocolError) as caught:
@@ -1133,6 +1141,65 @@ class Supervision(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(poller_cancelled, [True])
         self.assertEqual(self.record("shutdown")["lastEvent"], "shutdown")
         self.assertFalse(self.socket.exists())
+
+    async def test_begin_shutdown_is_idempotent_for_bounded_turn_cleanup(self):
+        private = self.dedicated()
+        service = await self.start(private)
+        cleaning, allow_finish, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def active_turn():
+            try:
+                await asyncio.Future()
+            finally:
+                cleaning.set()
+                await allow_finish.wait()
+                finished.set()
+
+        private.task = asyncio.create_task(active_turn())
+        await asyncio.sleep(0)
+        private.begin_shutdown()
+        async with asyncio.timeout(5):
+            await cleaning.wait()
+        private.begin_shutdown()
+        teardown = asyncio.create_task(service.aclose())
+        await asyncio.sleep(0)
+        allow_finish.set()
+        async with asyncio.timeout(5):
+            await teardown
+        self.assertTrue(finished.is_set())
+        self.assertEqual(self.record("shutdown")["lastEvent"], "shutdown")
+
+    async def test_same_tick_termination_latches_first_reason(self):
+        from telegram_gateway import POLL_FAILURE
+
+        class ReadyEvent(asyncio.Event):
+            def __init__(self):
+                super().__init__()
+                self.listening = asyncio.Event()
+
+            async def wait(self):
+                self.listening.set()
+                return await super().wait()
+
+        for order in (("fatal", "stop"), ("stop", "fatal")):
+            with self.subTest(order=order):
+                app, _, _ = await synthetic_gateway(self.home, self.api)
+                stop = ReadyEvent()
+                fatal = app[POLL_FAILURE]
+                task = asyncio.create_task(serve_gateway(app, port=0, stop_event=stop, install_signals=False))
+                async with asyncio.timeout(5):
+                    self.assertEqual(await self.api.polling.get(), 0)
+                    await stop.listening.wait()
+                for event in order:
+                    (fatal if event == "fatal" else stop).set()
+                if order[0] == "fatal":
+                    with self.assertRaisesRegex(RuntimeError, "^Dedicated poll stopped$"):
+                        async with asyncio.timeout(5):
+                            await task
+                else:
+                    async with asyncio.timeout(5):
+                        await task
+                self.assertFalse(self.socket.exists())
 
     async def test_process_status_on_fatal_and_sigterm(self):
         program = """

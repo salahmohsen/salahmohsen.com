@@ -25,6 +25,7 @@ from telegram_transport import BrainRequest, dedicated_api
 
 POLL_FAILURE = web.AppKey("poll_failure", asyncio.Event)
 POLL_SHUTDOWN = web.AppKey("poll_shutdown", Callable[[], None])
+POLL_ON_EXIT = web.AppKey("poll_on_exit", list[Callable[[], None]])
 
 
 def checked(response):
@@ -249,9 +250,17 @@ def broker_app(proxy, dialogue, dedicated, resources):
         app.cleanup_ctx.append(dialogue.serve)
     if dedicated:
         fatal = asyncio.Event()
+        callbacks = []
         app[POLL_FAILURE] = fatal
         app[POLL_SHUTDOWN] = dedicated.begin_shutdown
-        dedicated.on_poll_exit = fatal.set
+        app[POLL_ON_EXIT] = callbacks
+
+        def on_poll_exit():
+            for callback in list(callbacks):
+                callback()
+            fatal.set()
+
+        dedicated.on_poll_exit = on_poll_exit
         app.cleanup_ctx.append(dedicated.serve)
     app.on_startup.append(start)
     app.on_cleanup.append(shutdown)
@@ -263,24 +272,47 @@ async def serve_gateway(app, *, host="127.0.0.1", port=8645, stop_event=None, in
     stop = stop_event or asyncio.Event()
     fatal = app.get(POLL_FAILURE)
     begin_shutdown = app.get(POLL_SHUTDOWN)
+    callbacks = app.get(POLL_ON_EXIT)
     loop = asyncio.get_running_loop()
     signals = []
     waiters = []
+    reason = None
+
+    def latch(kind):
+        nonlocal reason
+        if reason is None:
+            reason = kind
+
+    def on_signal():
+        latch("stop")
+        stop.set()
+
+    def on_fatal():
+        latch("fatal")
+
+    if callbacks is not None:
+        callbacks.append(on_fatal)
     fatal_exit = False
     try:
         if install_signals:
             for sig in (signal.SIGINT, signal.SIGTERM):
-                loop.add_signal_handler(sig, stop.set)
+                loop.add_signal_handler(sig, on_signal)
                 signals.append(sig)
         await runner.setup()
         await web.TCPSite(runner, host, port).start()
+        if stop.is_set() and (fatal is None or not fatal.is_set()):
+            latch("stop")
+        elif fatal is not None and fatal.is_set() and not stop.is_set():
+            latch("fatal")
         stop_waiter = asyncio.create_task(stop.wait())
+        stop_waiter.add_done_callback(lambda task: None if task.cancelled() else latch("stop"))
         waiters.append(stop_waiter)
-        fatal_waiter = asyncio.create_task(fatal.wait()) if fatal is not None else None
-        if fatal_waiter is not None:
+        if fatal is not None:
+            fatal_waiter = asyncio.create_task(fatal.wait())
+            fatal_waiter.add_done_callback(lambda task: None if task.cancelled() else latch("fatal"))
             waiters.append(fatal_waiter)
-        done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-        fatal_exit = fatal_waiter is not None and fatal_waiter in done and stop_waiter not in done
+        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        fatal_exit = reason == "fatal"
         if not fatal_exit and begin_shutdown is not None:
             begin_shutdown()
     finally:
@@ -290,6 +322,8 @@ async def serve_gateway(app, *, host="127.0.0.1", port=8645, stop_event=None, in
         try:
             await runner.cleanup()
         finally:
+            if callbacks is not None and on_fatal in callbacks:
+                callbacks.remove(on_fatal)
             for sig in signals:
                 loop.remove_signal_handler(sig)
     if fatal_exit:

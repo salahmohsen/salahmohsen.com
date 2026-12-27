@@ -104,8 +104,12 @@ class BrainRequest(HTTPXRequest):
 
     @staticmethod
     def parse_json_payload(payload):
-        envelope = json.loads(payload.decode(), object_pairs_hook=unique_object, parse_constant=invalid_number)
-        require(isinstance(envelope, dict) and envelope.get("ok") is True and set(envelope) == {"ok", "result"})
+        valid = False
+        with suppress(UnicodeDecodeError, ValueError, RecursionError, OverflowError):
+            envelope = json.loads(payload.decode(), object_pairs_hook=unique_object, parse_constant=invalid_number)
+            valid = isinstance(envelope, dict) and envelope.get("ok") is True and set(envelope) == {"ok", "result"}
+        if not valid:
+            raise TelegramProtocolError()
         return envelope
 
 

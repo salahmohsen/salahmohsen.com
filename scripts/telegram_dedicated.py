@@ -300,6 +300,8 @@ class Dedicated:
             self.brain.dialogue.seen = self.brain.dialogue.continuation = None
 
     def begin_shutdown(self):
+        if self._stopping:
+            return
         self._stopping = True
         if self.poller and not self.poller.done():
             self.poller.cancel()
