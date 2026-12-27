@@ -13,7 +13,9 @@ from uuid import UUID, uuid4
 from aiohttp import web
 
 from telegram_brain import Admission, PrivateFailure, SWITCHES, require
+from telegram_dedicated import POLL_ERROR_KINDS
 from telegram_delivery import CONFIRMATION, DeliveryUnknown, parts, source_keyboard
+from telegram_transport import finite_seconds
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
 TELEGRAM = "archive/conversation/telegram"
@@ -114,8 +116,10 @@ class Typing:
 
 
 class Dialogue:
-    def __init__(self, config, site, infer, *, dedicated=None, typing_api=None, poll_wait=asyncio.sleep):
+    def __init__(self, config, site, infer, *, dedicated=None, typing_api=None, poll_wait=asyncio.sleep,
+                 poll_health=None):
         self.poll_wait = poll_wait
+        self.poll_health = poll_health
         self.config, self.site, self.infer = config, site, infer
         self.dedicated = dedicated
         self.typing_api = typing_api
@@ -301,6 +305,22 @@ class Dialogue:
         except Exception:
             return web.json_response({}, status=403)
 
+    async def health(self, request):
+        raw = self.poll_health() if self.poll_health else {}
+        age = finite_seconds(raw.get("lastPollSuccessAgeSeconds"))
+        kind = raw.get("lastPollErrorKind")
+
+        def count(key):
+            value = raw.get(key)
+            return max(0, value) if type(value) is int else 0
+
+        return web.json_response(dict(
+            dedicatedPollAlive=bool(raw.get("dedicatedPollAlive", False)),
+            lastPollSuccessAgeSeconds=float(age) if age is not None else None,
+            consecutivePollErrors=count("consecutivePollErrors"),
+            totalPollRecoveries=count("totalPollRecoveries"),
+            lastPollErrorKind=kind if isinstance(kind, str) and kind in POLL_ERROR_KINDS else None))
+
     async def serve(self, app):
         path = Path(self.config["brain_socket"])
         folder = path.parent.lstat()
@@ -308,6 +328,7 @@ class Dialogue:
                 and folder.st_uid == os.getuid() and not folder.st_mode & 0o027)
         private = web.Application(client_max_size=400000)
         private.router.add_post("/conversation", self.handle)
+        private.router.add_get("/health", self.health, allow_head=False)
         runner = web.AppRunner(private, access_log=None, handler_cancellation=True)
         await runner.setup()
         try:
