@@ -6,25 +6,31 @@ import tempfile
 import time
 import os
 import sqlite3
+import stat
+import sys
 import unittest
 from contextlib import AsyncExitStack, aclosing
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 from aiohttp import ClientSession, FormData, UnixConnector, web
 from aiohttp.test_utils import TestServer
-from telegram import Bot
+from telegram import Bot, error
 from telegram.error import RetryAfter
 
 from private_dialogue import Dialogue, OPERATIONS, TELEGRAM, respond
 from telegram_brain import Brain, Partner, STOP
-from telegram_dedicated import check_batch
+from telegram_dedicated import Dedicated, check_batch, classify_poll_error
 from telegram_delivery import CONFIRMATION, TOO_LONG, DeliveryUnknown, ProtectedSend, is_bot, parts, source_keyboard
-from telegram_gateway import client, completed, configure, lock_broker, telegram_result
+from telegram_gateway import POLL_SHUTDOWN, broker_app, client, completed, configure, lock_broker, serve_gateway, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
-from telegram_transport import BrainRequest, dedicated_api
+from telegram_transport import BrainRequest, TelegramHTTPStatusError, TelegramProtocolError, check_response, dedicated_api
 
 OWNER = "747474"
+PRIVATE = ("56789:dummy", "https://fixture.invalid/private", OWNER, "synthetic private message", "header-secret")
+SECRET = " ".join(PRIVATE)
 
 
 async def advance(seconds):
@@ -71,7 +77,10 @@ class Telegram:
             return dict(id=self.bot, is_bot=True)
         if method == "getUpdates":
             self.polling.put_nowait(data["offset"])
-            return await self.updates.get()
+            result = await self.updates.get()
+            if isinstance(result, Exception):
+                raise result
+            return result
         if method == "sendChatAction":
             self.actions.put_nowait(data)
             return await self.typing() if self.typing else True
@@ -111,6 +120,147 @@ async def loopback(test, upstream):
 
 
 class Transport(unittest.IsolatedAsyncioTestCase):
+    async def test_status_survives_ptb_without_response_content_or_send_retries(self):
+        attempts = []
+
+        async def upstream(method, data):
+            if method == "getMe":
+                return dict(id=56789, is_bot=True)
+            attempts.append(method)
+            return web.Response(status=status, text=body, content_type=media,
+                                headers={"Retry-After": header, "Set-Cookie": "test=header-secret"})
+
+        api = await loopback(self, upstream)
+        await api("getMe", {})
+        cases = [(code, "text/html", SECRET, "47", None) for code in (401, 409, 500, 502, 504, 201)]
+        for value, header, expected in ((12, "47", 12), (0, SECRET, 0), (1.5, "2", 1.5),
+                                        (True, SECRET, None), (-1, "-9", None), ("123", "1e3", None),
+                                        (None, "12.5", 12.5), (False, "10", 10), (float("inf"), "5", 5)):
+            body = json.dumps(dict(description=SECRET, parameters=dict(retry_after=value)))
+            cases.append((429, "application/json", body, header, expected))
+        cases.extend([
+            (429, "text/html", SECRET, "12", 12),
+            (429, "application/json", "{", "Sun, 06 Nov 1994 08:49:37 GMT", None),
+            (429, "application/json", '{"parameters":{"retry_after":3,"retry_after":7}}', "9", 9),
+            (429, "application/json", " " * 65536 + '{"parameters":{"retry_after":3}}', "4", 4)])
+        for status, media, body, header, expected in cases:
+            with self.subTest(status=status, expected=expected):
+                attempts.clear()
+                with self.assertRaises(TelegramHTTPStatusError) as caught:
+                    await api("getUpdates", dict(offset=0, timeout=30, allowed_updates=["message"]))
+                exc = caught.exception
+                self.assertEqual((exc.status_code, exc.retry_after), (status, expected))
+                self.assertEqual(str(exc), f"HTTP {status}")
+                self.assertIsNone(exc.__cause__)
+                self.assertIsNone(exc.__context__)
+                for secret in PRIVATE:
+                    self.assertNotIn(secret, repr((exc, exc.args)))
+                with self.assertRaises(DeliveryUnknown):
+                    await ProtectedSend(api, OWNER, "56789")("test")
+                self.assertEqual(attempts, ["getUpdates", "sendMessage"])
+
+    async def test_broken_rate_limit_stream_uses_only_numeric_header(self):
+        async def broken():
+            yield b'{"parameters":'
+            raise OSError(SECRET)
+
+        response = httpx.Response(429, headers={"content-type": "application/json", "retry-after": "8"},
+                                  content=broken())
+        with self.assertRaises(TelegramHTTPStatusError) as caught:
+            await check_response(response)
+        self.assertEqual(caught.exception.retry_after, 8)
+        self.assertIsNone(caught.exception.__context__)
+
+    async def test_invalid_200_raises_protocol_error_without_send_retries(self):
+        attempts = []
+
+        async def upstream(method, data):
+            if method == "getMe":
+                return dict(id=56789, is_bot=True)
+            attempts.append(method)
+            if mode == "html":
+                return web.Response(status=200, text=SECRET, content_type="text/html")
+            if mode == "cookie":
+                return web.json_response(dict(ok=True, result=[]), status=200, headers={"Set-Cookie": "test=header-secret"})
+            if mode == "bad_json":
+                return web.Response(status=200, text="{", content_type="application/json")
+            if mode == "ok_false":
+                return web.json_response(dict(ok=False, result=[]), status=200)
+            if mode == "dup_key":
+                return web.Response(status=200, text='{"ok":true,"result":null,"result":[]}', content_type="application/json")
+            return web.Response(status=200, body=b"\xff", content_type="application/json")
+
+        api = await loopback(self, upstream)
+        await api("getMe", {})
+        for mode in ("html", "cookie", "bad_json", "ok_false", "dup_key", "invalid_utf8"):
+            with self.subTest(mode=mode):
+                attempts.clear()
+                with self.assertRaises(TelegramProtocolError) as caught:
+                    await api("getUpdates", dict(offset=0, timeout=30, allowed_updates=["message"]))
+                self.assertEqual(str(caught.exception), "Invalid Telegram response")
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertIsNone(caught.exception.__context__)
+                for secret in PRIVATE:
+                    self.assertNotIn(secret, repr((caught.exception, caught.exception.args)))
+                with self.assertRaises(DeliveryUnknown):
+                    await ProtectedSend(api, OWNER, "56789")("test")
+                self.assertEqual(attempts, ["getUpdates", "sendMessage"])
+
+    async def test_rate_limit_stops_at_body_budget(self):
+        more = asyncio.Event()
+        valid = b'{"parameters":{"retry_after":3}}'
+        padded = valid + b" " * (65536 - len(valid))
+
+        for chunk in (b" " * 65536, padded):
+            more.clear()
+
+            async def stream():
+                yield chunk
+                more.set()
+                yield b"invalid"
+
+            response = httpx.Response(429, headers={"content-type": "application/json", "retry-after": "7"},
+                                      content=stream())
+            try:
+                with self.assertRaises(TelegramHTTPStatusError) as caught:
+                    await check_response(response)
+                self.assertFalse(more.is_set())
+                self.assertEqual(caught.exception.retry_after, 7)
+            finally:
+                await response.aclose()
+
+        called = False
+
+        async def never():
+            nonlocal called
+            called = True
+            yield valid
+
+        declared = httpx.Response(429, headers={"content-type": "application/json", "content-length": "65536",
+                                                "retry-after": "9"}, content=never())
+        try:
+            with self.assertRaises(TelegramHTTPStatusError) as caught:
+                await check_response(declared)
+            self.assertFalse(called)
+            self.assertEqual(caught.exception.retry_after, 9)
+        finally:
+            await declared.aclose()
+
+    async def test_protected_send_times_out_once(self):
+        attempts = []
+
+        async def stalled(method, data):
+            attempts.append(method)
+            await asyncio.Future()
+
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        with self.assertRaises(DeliveryUnknown) as caught:
+            await ProtectedSend(stalled, OWNER, "56789")("test")
+        self.assertIsInstance(caught.exception.__context__, TimeoutError)
+        self.assertAlmostEqual(loop.time() - start, 10, delta=0.5)
+        self.assertEqual(attempts, ["sendMessage"])
+
     async def test_unmodified_results_and_one_attempt(self):
         attempts = []
         text = CONFIRMATION["/incognito"]
@@ -568,6 +718,518 @@ class Ingress(unittest.IsolatedAsyncioTestCase):
 def separate(cfg):
     return dict(cfg, private_default=False, telegram_mode="separate",
                 brain_bot_id="56789", brain_bot="56789:dummy")
+
+
+async def synthetic_gateway(home, api):
+    cfg = dict(telegram=OWNER, local="12345:test", brain_socket=str(home / "broker.sock"))
+    ordinary = Telegram(12345)
+    Proxy(home / ".brain.sqlite", cfg, ordinary, None).db.close()
+    resources = AsyncExitStack()
+    lock_broker(home, resources)
+    proxy, dialogue, dedicated = await configure(home, separate(cfg), True, ordinary, api, None, None)
+    return broker_app(proxy, dialogue, dedicated, resources), proxy, dedicated
+
+
+async def supervised_process(home, fatal):
+    async def api(method, data):
+        if method == "getMe":
+            return dict(id=56789, is_bot=True)
+        print("polling", flush=True)
+        if fatal:
+            raise TelegramHTTPStatusError(401)
+        await asyncio.Future()
+
+    app, _, _ = await synthetic_gateway(Path(home), api)
+    await serve_gateway(app, port=0)
+
+
+class Supervision(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.socket = self.home / "broker.sock"
+        self.path = self.home / "broker-health.json"
+        self.api = Telegram(56789)
+        self.dialogue = Dialogue(dict(brain_socket=str(self.socket)), None, None)
+        self.now = 40.0
+        self.delays = []
+
+    async def backoff(self, delay):
+        self.delays.append(delay)
+
+    def dedicated(self, **options):
+        private = Dedicated(self.home, OWNER, "56789", self.api, self.dialogue,
+                            monotonic=lambda: self.now, sleep=self.backoff, **options)
+        private.started -= 1
+        self.addCleanup(private.db.close)
+        self.dialogue.poll_health = private.health
+        return private
+
+    async def start(self, private):
+        service = await self.enterAsyncContext(aclosing(private.serve(None)))
+        await anext(service)
+        async with asyncio.timeout(5):
+            self.assertEqual(await self.api.polling.get(), 0)
+        return service
+
+    async def feed(self, *responses):
+        offsets = []
+        async with asyncio.timeout(5):
+            for response in responses:
+                self.api.updates.put_nowait(response)
+                offsets.append(await self.api.polling.get())
+        return offsets
+
+    def record(self, event):
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        text = self.path.read_text()
+        for secret in PRIVATE:
+            self.assertNotIn(secret, text)
+        data = json.loads(text)
+        self.assertEqual(set(data), {"startedAtUtc", "lastEvent", "lastErrorKind", "lastErrorAtUtc",
+                                     "consecutivePollErrors", "totalPollRecoveries"})
+        self.assertEqual(data["lastEvent"], event)
+        self.assertRegex(data["startedAtUtc"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        return data
+
+    async def socket_client(self):
+        service = await self.enterAsyncContext(aclosing(self.dialogue.serve(None)))
+        await anext(service)
+        return await self.enterAsyncContext(ClientSession(connector=UnixConnector(path=str(self.socket))))
+
+    async def read_health(self, http, *, alive=False, age=None, errors=0, recoveries=0, kind=None):
+        async with http.get("http://localhost/health") as response:
+            self.assertEqual(response.status, 200)
+            text = await response.text()
+            for secret in PRIVATE:
+                self.assertNotIn(secret, text)
+            self.assertEqual(json.loads(text), dict(dedicatedPollAlive=alive, lastPollSuccessAgeSeconds=age,
+                                                    consecutivePollErrors=errors, totalPollRecoveries=recoveries,
+                                                    lastPollErrorKind=kind))
+
+    def test_ptb_and_httpx_classification(self):
+        for exc, kind in ((error.InvalidToken(), "unauthorized"), (error.Conflict(SECRET), "conflict"),
+                          (httpx.ReadTimeout(SECRET), "timeout"), (error.BadRequest(SECRET), "http_4xx"),
+                          (error.Forbidden(SECRET), "http_4xx"), (error.EndPointNotFound(SECRET), "http_4xx"),
+                          (TelegramProtocolError(), "unexpected"), (TelegramHTTPStatusError(201), "unexpected")):
+            self.assertEqual(classify_poll_error(exc), (kind, None))
+        for value in (7, timedelta(seconds=7)):
+            self.assertEqual(classify_poll_error(RetryAfter(value)), ("rate_limit", 7))
+
+    async def test_transient_errors_preserve_buffer_and_active_task(self):
+        private = self.dedicated()
+        service = await self.start(private)
+        self.dialogue.mode, self.dialogue.continuation, self.dialogue.seen = "/incognito", SECRET, 37
+        chunk = update(1, SECRET)
+        await private.route(chunk)
+        task = private.task
+        for count, (exc, kind) in enumerate((
+                (error.TimedOut(), "timeout"), (TimeoutError(), "timeout"),
+                (error.NetworkError(SECRET), "network"), (httpx.ConnectError(SECRET), "network"),
+                (OSError(SECRET), "network"), (TelegramHTTPStatusError(502), "http_5xx"),
+                (TelegramHTTPStatusError(503), "http_5xx")), 1):
+            await self.feed(exc)
+            self.assertEqual(private.health()["consecutivePollErrors"], count)
+            self.assertEqual(private.health()["lastPollErrorKind"], kind)
+            self.assertIsNone(private.health()["lastPollSuccessAgeSeconds"])
+        await self.feed([])
+        self.assertEqual(self.delays, [1, 2, 4, 8, 16, 30, 30])
+        self.assertEqual(private.health()["consecutivePollErrors"], 0)
+        self.assertEqual(private.health()["totalPollRecoveries"], 1)
+        self.assertEqual((self.dialogue.mode, self.dialogue.continuation, self.dialogue.seen),
+                         ("/incognito", SECRET, 37))
+        self.assertEqual(private.chunks, [chunk])
+        self.assertIs(private.task, task)
+        self.assertFalse(task.done())
+        await service.aclose()
+        self.assertTrue(task.cancelled())
+        self.assertFalse(private.chunks)
+        self.assertIsNone(self.dialogue.continuation)
+        self.assertIsNone(self.dialogue.seen)
+
+    async def test_rate_limit_and_conflict_streaks_reset(self):
+        private = self.dedicated()
+        await self.start(private)
+        await self.feed(*(TelegramHTTPStatusError(429, n) for n in (0, 12, 120, None)), [])
+        self.assertEqual(self.delays, [1, 12, 60, 8])
+        self.assertEqual(private.health()["totalPollRecoveries"], 1)
+        await self.feed(TelegramHTTPStatusError(409), TelegramHTTPStatusError(409), [],
+                        TelegramHTTPStatusError(409), TelegramHTTPStatusError(409), OSError(),
+                        TelegramHTTPStatusError(409), [])
+        self.assertEqual(self.delays[4:], [1, 2, 1, 2, 4, 8])
+        self.assertEqual(private.health()["totalPollRecoveries"], 3)
+        self.assertEqual(private.health()["consecutivePollErrors"], 0)
+
+    async def test_only_successfully_dispatched_updates_advance_offset(self):
+        for persistent in (False, True):
+            with self.subTest(persistent=persistent), tempfile.TemporaryDirectory() as folder:
+                self.home = Path(folder)
+                self.path = self.home / "broker-health.json"
+                self.delays.clear()
+                private = self.dedicated()
+                service = await self.start(private)
+                batch = [update(1, "/stop"), update(2, "/new"), update(3, "/stop")]
+                batch[1]["message"]["entities"] = [dict(type="bold", offset=0, length=4)]
+
+                def authorize(action, table, column, db, source):
+                    if action == sqlite3.SQLITE_READ and table == "receipts":
+                        return sqlite3.SQLITE_DENY
+                    return sqlite3.SQLITE_OK
+
+                private.db.set_authorizer(authorize)
+                self.assertEqual(await self.feed(batch), [102])
+                self.assertIsNone(private.last_poll_success_at)
+                if persistent:
+                    self.assertEqual(await self.feed(*([batch[1:]] * 3)), [102] * 3)
+                    self.api.updates.put_nowait(batch[1:])
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        await private.poller
+                    self.assertEqual(self.delays, [1, 2, 4, 8])
+                    self.assertEqual(self.record("poll_fatal")["consecutivePollErrors"], 5)
+                private.db.set_authorizer(None)
+                if not persistent:
+                    self.assertEqual(await self.feed(batch[1:]), [104])
+                    self.assertEqual(private.total_poll_recoveries, 1)
+                rows = private.db.execute("SELECT id FROM receipts ORDER BY id").fetchall()
+                self.assertEqual(rows, [(101,)] if persistent else [(101,), (102,), (103,)])
+                await service.aclose()
+
+    async def test_invalid_batch_never_dispatches_or_advances(self):
+        private = self.dedicated()
+        await self.start(private)
+        invalid = [update(1, "/stop"), update(3), update(2)]
+        self.assertEqual(await self.feed(*([invalid] * 4)), [0] * 4)
+        self.api.updates.put_nowait(invalid)
+        with self.assertRaises(ValueError):
+            await private.poller
+        self.assertEqual(self.delays, [1, 2, 4, 8])
+        self.assertEqual(private.db.execute("SELECT * FROM receipts").fetchall(), [])
+        self.assertEqual(self.record("poll_fatal")["lastErrorKind"], "unexpected")
+
+    async def test_socket_defaults_and_validation(self):
+        http = await self.socket_client()
+        await self.read_health(http)
+        async with http.head("http://localhost/health") as response:
+            self.assertEqual(response.status, 405)
+        for age in (True, -1, float("inf"), float("nan"), 10**500, SECRET):
+            self.dialogue.poll_health = lambda: dict(lastPollSuccessAgeSeconds=age, consecutivePollErrors=-2,
+                                                     totalPollRecoveries=True, lastPollErrorKind=[SECRET], text=SECRET)
+            await self.read_health(http)
+
+    async def test_socket_privacy_recovery_fatal_and_restart(self):
+        http = await self.socket_client()
+        exited = asyncio.Event()
+        private = self.dedicated(on_poll_exit=exited.set)
+        service = await self.start(private)
+        await self.read_health(http, alive=True)
+        self.record("started")
+        inode = self.path.stat().st_ino
+        await self.feed([])
+        self.assertEqual(self.path.stat().st_ino, inode)
+        for index, (status, kind) in enumerate(((429, "rate_limit"), (502, "http_5xx"), (409, "conflict"),
+                                               (None, "network"), (None, "unexpected"), (401, "unauthorized")), 1):
+            if status:
+                response = httpx.Response(status, text=SECRET, headers={"Retry-After": SECRET, "X-Test": SECRET})
+                with self.assertRaises(TelegramHTTPStatusError) as caught:
+                    await check_response(response)
+                failure = caught.exception
+            else:
+                failure = error.NetworkError(SECRET) if kind == "network" else RuntimeError(SECRET)
+            if status == 401:
+                self.api.updates.put_nowait(failure)
+                async with asyncio.timeout(5):
+                    await exited.wait()
+                await self.read_health(http, errors=1, recoveries=index - 1, kind=kind, age=0.0)
+                break
+            self.now += 3.14159
+            await self.feed(failure)
+            await self.read_health(http, alive=True, age=3.142, errors=1, recoveries=index - 1, kind=kind)
+            self.assertEqual(self.record("poll_error")["lastErrorKind"], kind)
+            await self.feed([])
+            self.assertEqual(self.record("poll_recovered")["totalPollRecoveries"], index)
+            await self.read_health(http, alive=True, age=0.0, recoveries=index, kind=kind)
+        await service.aclose()
+        failed = self.record("poll_fatal")
+        self.assertEqual(failed["lastErrorKind"], "unauthorized")
+        self.assertRegex(failed["lastErrorAtUtc"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        restarted = await self.start(self.dedicated())
+        await self.read_health(http, alive=True)
+        self.assertEqual(self.record("started")["lastErrorKind"], "unauthorized")
+        self.assertEqual(self.record("started")["lastErrorAtUtc"], failed["lastErrorAtUtc"])
+        await restarted.aclose()
+        self.record("shutdown")
+        await self.read_health(http)
+
+    async def test_ignore_unsafe_history_and_unwritable_destination(self):
+        valid = dict(lastErrorKind="network", lastErrorAtUtc="2026-12-25T00:00:00Z")
+        target = self.home / "other"
+        target.write_text(json.dumps(valid))
+        self.path.symlink_to(target)
+        for payload in (None, json.dumps(dict(valid, lastErrorKind=SECRET)),
+                        json.dumps(dict(valid, lastErrorAtUtc=SECRET)), json.dumps(valid) + " " * 4096, "{"):
+            if payload is not None:
+                self.path.write_text(payload)
+            service = await self.start(self.dedicated())
+            data = self.record("started")
+            self.assertIsNone(data["lastErrorKind"])
+            self.assertIsNone(data["lastErrorAtUtc"])
+            await service.aclose()
+        self.assertEqual(json.loads(target.read_text()), valid)
+        self.path.unlink()
+        self.path.mkdir()
+        private = self.dedicated()
+        service = await self.start(private)
+        await self.feed(OSError(), [])
+        self.assertEqual(private.total_poll_recoveries, 1)
+        await service.aclose()
+        self.assertFalse(list(self.home.glob(".broker-health-*.tmp")))
+
+    async def test_gateway_cleanup_and_failure_thresholds(self):
+        for code, count, kind in ((401, 1, "unauthorized"), (409, 3, "conflict"), (400, 5, "http_4xx"),
+                                  (403, 5, "http_4xx"), (None, 5, "unexpected"), (None, 0, None)):
+            with self.subTest(code=code, count=count):
+                self.delays.clear()
+                app, proxy, private = await synthetic_gateway(self.home, self.api)
+                private.sleep = self.backoff
+                stop = asyncio.Event()
+                task = asyncio.create_task(serve_gateway(app, port=0, stop_event=stop, install_signals=False))
+                async with asyncio.timeout(5):
+                    self.assertEqual(await self.api.polling.get(), 0)
+                self.assertTrue(self.socket.is_socket())
+                async with AsyncExitStack() as other:
+                    with self.assertRaises(BlockingIOError):
+                        lock_broker(self.home, other)
+                async with ClientSession(connector=UnixConnector(path=str(self.socket))) as http:
+                    await self.read_health(http, alive=True)
+                if count:
+                    failures = [TelegramHTTPStatusError(code) if code else RuntimeError(SECRET) for _ in range(count)]
+                    self.assertEqual(await self.feed(*failures[:-1]), [0] * (count - 1))
+                    self.api.updates.put_nowait(failures[-1])
+                    with self.assertRaisesRegex(RuntimeError, "^Dedicated poll stopped$"):
+                        async with asyncio.timeout(5):
+                            await task
+                    self.assertTrue(self.api.polling.empty())
+                    self.assertEqual(self.delays, [1, 2, 4, 8][:count - 1])
+                    data = self.record("poll_fatal")
+                    self.assertEqual((data["lastErrorKind"], data["consecutivePollErrors"]), (kind, count))
+                else:
+                    stop.set()
+                    await task
+                    self.record("shutdown")
+                self.assertFalse(self.socket.exists())
+                for db in (proxy.db, private.db):
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        db.execute("SELECT 1")
+                async with AsyncExitStack() as restarted:
+                    lock_broker(self.home, restarted)
+
+    async def test_unexpected_clean_poller_return_is_fatal(self):
+        class ReturningPoller(Dedicated):
+            async def poll(self):
+                return
+
+        private = ReturningPoller(self.home, OWNER, "56789", self.api, self.dialogue)
+        proxy = Proxy(self.home / ".brain.sqlite", dict(telegram=OWNER, local="12345:test"), None, None)
+        app = broker_app(proxy, self.dialogue, private, AsyncExitStack())
+        with self.assertRaisesRegex(RuntimeError, "^Dedicated poll stopped$"):
+            async with asyncio.timeout(5):
+                await serve_gateway(app, port=0, install_signals=False)
+        self.assertEqual(self.record("poll_fatal")["lastErrorKind"], "unexpected")
+        self.assertFalse(self.socket.exists())
+
+    async def test_invalid_200_protocol_error_is_fatal_after_five(self):
+        private = self.dedicated()
+        await self.start(private)
+        self.assertEqual(await self.feed(*([TelegramProtocolError()] * 4)), [0] * 4)
+        self.api.updates.put_nowait(TelegramProtocolError())
+        with self.assertRaises(TelegramProtocolError):
+            await private.poller
+        self.assertEqual(self.delays, [1, 2, 4, 8])
+        data = self.record("poll_fatal")
+        self.assertEqual((data["lastErrorKind"], data["consecutivePollErrors"]), ("unexpected", 5))
+
+    async def test_surrogate_update_preserves_buffered_chunk_and_receipts(self):
+        private = self.dedicated(debounce=10)
+        service = await self.start(private)
+        valid = update(1, "valid")
+        bad = update(2, "\ud800")
+        await private.route(valid)
+        task = private.task
+        self.assertEqual(await self.feed(*([[bad]] * 4)), [0] * 4)
+        self.assertEqual(private.chunks, [valid])
+        self.assertIs(private.task, task)
+        self.assertFalse(task.done())
+        self.assertEqual(private.db.execute("SELECT id FROM receipts ORDER BY id").fetchall(), [(101,)])
+        self.api.updates.put_nowait([bad])
+        with self.assertRaises(UnicodeEncodeError):
+            await private.poller
+        self.assertEqual(self.delays, [1, 2, 4, 8])
+        self.assertEqual(self.record("poll_fatal")["lastErrorKind"], "unexpected")
+        await service.aclose()
+
+    async def test_shutdown_races_preserve_fatal_and_cancel_poller_before_drain(self):
+        app, proxy, private = await synthetic_gateway(self.home, self.api)
+        stop = asyncio.Event()
+
+        async def signal_during_cleanup(app):
+            stop.set()
+
+        app.on_cleanup.append(signal_during_cleanup)
+        task = asyncio.create_task(serve_gateway(app, port=0, stop_event=stop, install_signals=False))
+        async with asyncio.timeout(5):
+            self.assertEqual(await self.api.polling.get(), 0)
+        self.api.updates.put_nowait(TelegramHTTPStatusError(401))
+        with self.assertRaisesRegex(RuntimeError, "^Dedicated poll stopped$"):
+            async with asyncio.timeout(5):
+                await task
+        self.assertEqual(self.record("poll_fatal")["lastErrorKind"], "unauthorized")
+        self.assertFalse(self.socket.exists())
+
+        import socket
+
+        class ReadyEvent(asyncio.Event):
+            def __init__(self):
+                super().__init__()
+                self.listening = asyncio.Event()
+
+            async def wait(self):
+                self.listening.set()
+                return await super().wait()
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        app, proxy, private = await synthetic_gateway(self.home, self.api)
+        entered, release = asyncio.Event(), asyncio.Event()
+        poller_cancelled = []
+
+        async def slow(request):
+            entered.set()
+            await release.wait()
+            poller_cancelled.append(private.poller.done() or private.poller.cancelling() > 0)
+            return web.json_response({"ok": True})
+
+        app.router.add_get("/drain", slow)
+        began = asyncio.Event()
+        original_shutdown = app[POLL_SHUTDOWN]
+
+        def track_shutdown():
+            original_shutdown()
+            began.set()
+
+        app[POLL_SHUTDOWN] = track_shutdown
+        stop = ReadyEvent()
+        task = asyncio.create_task(serve_gateway(app, host="127.0.0.1", port=port,
+                                                 stop_event=stop, install_signals=False))
+        async with asyncio.timeout(5):
+            self.assertEqual(await self.api.polling.get(), 0)
+            await stop.listening.wait()
+        async with ClientSession() as http:
+            inflight = asyncio.create_task(http.get(f"http://127.0.0.1:{port}/drain"))
+            async with asyncio.timeout(5):
+                await entered.wait()
+            stop.set()
+            async with asyncio.timeout(5):
+                await began.wait()
+            self.api.updates.put_nowait(TelegramHTTPStatusError(401))
+            release.set()
+            async with asyncio.timeout(5):
+                response = await inflight
+                response.close()
+                await task
+        self.assertEqual(poller_cancelled, [True])
+        self.assertEqual(self.record("shutdown")["lastEvent"], "shutdown")
+        self.assertFalse(self.socket.exists())
+
+    async def test_begin_shutdown_is_idempotent_for_bounded_turn_cleanup(self):
+        private = self.dedicated()
+        service = await self.start(private)
+        cleaning, allow_finish, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def active_turn():
+            try:
+                await asyncio.Future()
+            finally:
+                cleaning.set()
+                await allow_finish.wait()
+                finished.set()
+
+        private.task = asyncio.create_task(active_turn())
+        await asyncio.sleep(0)
+        private.begin_shutdown()
+        async with asyncio.timeout(5):
+            await cleaning.wait()
+        private.begin_shutdown()
+        teardown = asyncio.create_task(service.aclose())
+        await asyncio.sleep(0)
+        allow_finish.set()
+        async with asyncio.timeout(5):
+            await teardown
+        self.assertTrue(finished.is_set())
+        self.assertEqual(self.record("shutdown")["lastEvent"], "shutdown")
+
+    async def test_same_tick_termination_latches_first_reason(self):
+        from telegram_gateway import POLL_FAILURE
+
+        class ReadyEvent(asyncio.Event):
+            def __init__(self):
+                super().__init__()
+                self.listening = asyncio.Event()
+
+            async def wait(self):
+                self.listening.set()
+                return await super().wait()
+
+        for order in (("fatal", "stop"), ("stop", "fatal")):
+            with self.subTest(order=order):
+                app, _, _ = await synthetic_gateway(self.home, self.api)
+                stop = ReadyEvent()
+                fatal = app[POLL_FAILURE]
+                task = asyncio.create_task(serve_gateway(app, port=0, stop_event=stop, install_signals=False))
+                async with asyncio.timeout(5):
+                    self.assertEqual(await self.api.polling.get(), 0)
+                    await stop.listening.wait()
+                for event in order:
+                    (fatal if event == "fatal" else stop).set()
+                if order[0] == "fatal":
+                    with self.assertRaisesRegex(RuntimeError, "^Dedicated poll stopped$"):
+                        async with asyncio.timeout(5):
+                            await task
+                else:
+                    async with asyncio.timeout(5):
+                        await task
+                self.assertFalse(self.socket.exists())
+
+    async def test_process_status_on_fatal_and_sigterm(self):
+        program = """
+import asyncio, sys
+from test_telegram import supervised_process
+try:
+    asyncio.run(supervised_process(sys.argv[1], sys.argv[2] == 'fatal'))
+except Exception:
+    raise SystemExit('Telegram broker stopped.') from None
+"""
+        for mode, code, event in (("fatal", 1, "poll_fatal"), ("term", 0, "shutdown")):
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-B", "-c", program, str(self.home), mode,
+                cwd=Path(__file__).resolve().parent,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            try:
+                async with asyncio.timeout(5):
+                    ready = await process.stdout.readline()
+                    if ready and mode == "term":
+                        process.terminate()
+                    _, stderr = await process.communicate()
+                self.assertEqual(ready, b"polling\n", stderr)
+                self.assertEqual(process.returncode, code, stderr)
+                self.assertEqual(stderr, b"Telegram broker stopped.\n" if code else b"")
+                self.record(event)
+                self.assertFalse(self.socket.exists())
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
 
 
 class Routing(unittest.IsolatedAsyncioTestCase):

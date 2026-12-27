@@ -6,7 +6,9 @@ import json
 import logging
 import os
 import re
+import signal
 import sys
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 from pathlib import Path
 
@@ -20,6 +22,10 @@ from telegram_dedicated import Dedicated
 from telegram_delivery import ProtectedSend, is_bot
 from telegram_proxy import Proxy, RateLimit
 from telegram_transport import BrainRequest, dedicated_api
+
+POLL_FAILURE = web.AppKey("poll_failure", asyncio.Event)
+POLL_SHUTDOWN = web.AppKey("poll_shutdown", Callable[[], None])
+POLL_ON_EXIT = web.AppKey("poll_on_exit", list[Callable[[], None]])
 
 
 def checked(response):
@@ -173,6 +179,7 @@ async def configure(home, cfg, enabled, api, private_api, site, model):
                             typing_api=private_api if separate else None)
         if separate:
             dedicated = Dedicated(home, owner, separate, private_api, dialogue)
+            dialogue.poll_health = dedicated.health
     return proxy, dialogue, dedicated
 
 
@@ -223,6 +230,10 @@ async def gateway(enabled):
         await resources.aclose()
         raise
 
+    return broker_app(proxy, dialogue, dedicated, resources)
+
+
+def broker_app(proxy, dialogue, dedicated, resources):
     async def start(app):
         if not proxy.hold and proxy.notice == 0:
             await proxy.prompt("" if proxy.private_default else STOP)
@@ -238,10 +249,89 @@ async def gateway(enabled):
     if dialogue:
         app.cleanup_ctx.append(dialogue.serve)
     if dedicated:
+        fatal = asyncio.Event()
+        callbacks = []
+        app[POLL_FAILURE] = fatal
+        app[POLL_SHUTDOWN] = dedicated.begin_shutdown
+        app[POLL_ON_EXIT] = callbacks
+
+        def on_poll_exit():
+            for callback in list(callbacks):
+                callback()
+            fatal.set()
+
+        dedicated.on_poll_exit = on_poll_exit
         app.cleanup_ctx.append(dedicated.serve)
     app.on_startup.append(start)
     app.on_cleanup.append(shutdown)
     return app
+
+
+async def serve_gateway(app, *, host="127.0.0.1", port=8645, stop_event=None, install_signals=True):
+    runner = web.AppRunner(app, access_log=None)
+    stop = stop_event or asyncio.Event()
+    fatal = app.get(POLL_FAILURE)
+    begin_shutdown = app.get(POLL_SHUTDOWN)
+    callbacks = app.get(POLL_ON_EXIT)
+    loop = asyncio.get_running_loop()
+    signals = []
+    waiters = []
+    reason = None
+
+    def latch(kind):
+        nonlocal reason
+        if reason is None:
+            reason = kind
+
+    def on_signal():
+        latch("stop")
+        stop.set()
+
+    def on_fatal():
+        latch("fatal")
+
+    if callbacks is not None:
+        callbacks.append(on_fatal)
+    fatal_exit = False
+    try:
+        if install_signals:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(sig, on_signal)
+                signals.append(sig)
+        await runner.setup()
+        await web.TCPSite(runner, host, port).start()
+        if stop.is_set() and (fatal is None or not fatal.is_set()):
+            latch("stop")
+        elif fatal is not None and fatal.is_set() and not stop.is_set():
+            latch("fatal")
+        stop_waiter = asyncio.create_task(stop.wait())
+        stop_waiter.add_done_callback(lambda task: None if task.cancelled() else latch("stop"))
+        waiters.append(stop_waiter)
+        if fatal is not None:
+            fatal_waiter = asyncio.create_task(fatal.wait())
+            fatal_waiter.add_done_callback(lambda task: None if task.cancelled() else latch("fatal"))
+            waiters.append(fatal_waiter)
+        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        fatal_exit = reason == "fatal"
+        if not fatal_exit and begin_shutdown is not None:
+            begin_shutdown()
+    finally:
+        for waiter in waiters:
+            waiter.cancel()
+        await asyncio.gather(*waiters, return_exceptions=True)
+        try:
+            await runner.cleanup()
+        finally:
+            if callbacks is not None and on_fatal in callbacks:
+                callbacks.remove(on_fatal)
+            for sig in signals:
+                loop.remove_signal_handler(sig)
+    if fatal_exit:
+        raise RuntimeError("Dedicated poll stopped")
+
+
+async def run_gateway(enabled):
+    await serve_gateway(await gateway(enabled))
 
 
 if __name__ == "__main__":
@@ -250,8 +340,7 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["probe"]:
             asyncio.run(probe())
         elif sys.argv[1:] in (["serve"], ["filter"]):
-            web.run_app(gateway(sys.argv[1] == "serve"), host="127.0.0.1", port=8645,
-                        access_log=None, print=None)
+            asyncio.run(run_gateway(sys.argv[1] == "serve"))
         else:
             raise ValueError()
     except Exception:
