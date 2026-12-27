@@ -12,11 +12,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export default defineConfig(
   withPayload(
     ({ pluginOptions }) => ({
+      environments: {
+        ssr: { build: { rolldownOptions: { output: { entryFileNames: 'server.js' } } } },
+      },
       plugins: [
         tailwindcss(),
         rsc(pluginOptions.rsc),
         tanstackStart({
           ...pluginOptions.tanstackStart,
+          server: {
+            ...pluginOptions.tanstackStart.server,
+            entry: './core/server/entry.ts',
+          },
           importProtection: {
             ...pluginOptions.tanstackStart.importProtection,
             client: {
