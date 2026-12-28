@@ -12,7 +12,7 @@ import sys
 import time
 import zlib
 from collections.abc import Callable
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
 
 from aiohttp import (
@@ -45,6 +45,9 @@ POLL_SHUTDOWN = web.AppKey("poll_shutdown", Callable[[], None])
 POLL_ON_EXIT = web.AppKey("poll_on_exit", list[Callable[[], None]])
 
 
+SSE_LINE_LIMIT = 4 * 1024 * 1024
+SSE_STREAM_LIMIT = 16 * 1024 * 1024
+SSE_READ_CHUNK_SIZE = 64 * 1024
 INFER_TOTAL_TIMEOUT = 480.0
 INFER_RETRY_BACKOFF = 2.0
 MIN_RETRY_AFTER_BACKOFF = 1.0
@@ -74,6 +77,35 @@ def checked(response):
     return response
 
 
+async def iter_sse_lines(content, *, line_limit=SSE_LINE_LIMIT, stream_limit=SSE_STREAM_LIMIT):
+    buf = bytearray()
+    total = 0
+    async for chunk in content.iter_chunked(SSE_READ_CHUNK_SIZE):
+        pos = 0
+        while pos < len(chunk):
+            nl = chunk.find(b"\n", pos)
+            end = len(chunk) if nl < 0 else nl + 1
+            piece_len = end - pos
+            line_room = line_limit - len(buf)
+            stream_room = stream_limit - total - len(buf)
+            if piece_len > line_room or piece_len > stream_room:
+                raise BrokerFailure("stream_bytes_too_large" if stream_room < line_room else "stream_line_too_large")
+            if nl < 0:
+                buf.extend(chunk[pos:])
+                break
+            total += len(buf) + piece_len
+            if buf:
+                buf.extend(chunk[pos:end])
+                raw = bytes(buf)
+                buf = bytearray()
+            else:
+                raw = chunk[pos:end]
+            pos = end
+            yield raw
+    if buf:
+        raise BrokerFailure("stream_parse")
+
+
 async def completed(response):
     if response.status == 429:
         raise BrokerFailure("upstream_http_429")
@@ -87,40 +119,37 @@ async def completed(response):
     if media:
         require_code(media[0].partition(";")[0].strip().lower() in ("text/event-stream", "application/octet-stream"),
                      "stream_parse")
-    total = 0
     name = event = None
-    async for raw in response.content:
-        total += len(raw)
-        require_code(total <= 1024 * 1024, "stream_too_large")
-        require_code(raw.endswith(b"\n"), "stream_parse")
-        try:
-            line = raw[:-1].removesuffix(b"\r").decode("utf-8")
-        except UnicodeDecodeError:
-            raise BrokerFailure("stream_parse") from None
-        if line.startswith(":"):
-            continue
-        if line.startswith("event:"):
-            require_code(name is None, "stream_parse")
-            name = line[6:].removeprefix(" ")
-        elif line.startswith("data: "):
-            require_code(event is None, "stream_parse")
+    async with aclosing(iter_sse_lines(response.content)) as lines:
+        async for raw in lines:
             try:
-                event = json.loads(line[6:])
-            except ValueError:
+                line = raw[:-1].removesuffix(b"\r").decode("utf-8")
+            except UnicodeDecodeError:
                 raise BrokerFailure("stream_parse") from None
-            require_code(isinstance(event, dict) and isinstance(event.get("type"), str)
-                         and event["type"].startswith("response."), "stream_parse")
-        else:
-            require_code(not line, "stream_parse")
-            if name is not None:
-                require_code(event is not None and name == event["type"], "stream_parse")
-            if event is not None:
-                require_code(event.get("error") is None and event["type"] != "response.failed", "bad_response_shape")
-                if event["type"] == "response.incomplete":
-                    raise BrokerFailure("stream_incomplete")
-                if event["type"] == "response.completed":
-                    return checked(event.get("response"))
-            name = event = None
+            if line.startswith(":"):
+                continue
+            if line.startswith("event:"):
+                require_code(name is None, "stream_parse")
+                name = line[6:].removeprefix(" ")
+            elif line.startswith("data: "):
+                require_code(event is None, "stream_parse")
+                try:
+                    event = json.loads(line[6:])
+                except ValueError:
+                    raise BrokerFailure("stream_parse") from None
+                require_code(isinstance(event, dict) and isinstance(event.get("type"), str)
+                             and event["type"].startswith("response."), "stream_parse")
+            else:
+                require_code(not line, "stream_parse")
+                if name is not None:
+                    require_code(event is not None and name == event["type"], "stream_parse")
+                if event is not None:
+                    require_code(event.get("error") is None and event["type"] != "response.failed", "bad_response_shape")
+                    if event["type"] == "response.incomplete":
+                        raise BrokerFailure("stream_incomplete")
+                    if event["type"] == "response.completed":
+                        return checked(event.get("response"))
+                name = event = None
     if name is not None:
         require_code(name.startswith("response."), "stream_parse")
         if event is not None:
@@ -175,7 +204,7 @@ async def infer(
         except BrokerFailure as error:
             failure = error
         except LineTooLong:
-            raise BrokerFailure("stream_too_large") from None
+            raise BrokerFailure("stream_line_too_large") from None
         except (TimeoutError, ServerTimeoutError):
             raise BrokerFailure("upstream_timeout") from None
         except (ClientSSLError, ssl.SSLError):
@@ -234,7 +263,7 @@ async def probe():
                               requested_tier=None, reported_tier=response.get("service_tier"),
                               requested_store=False, reported_store=response.get("store"),
                               requested_token_cap=None, reported_token_cap=limit,
-                              stream_byte_limit=1048576, tools=0)))
+                              stream_byte_limit=SSE_STREAM_LIMIT, stream_line_limit=SSE_LINE_LIMIT, tools=0)))
 
 
 async def telegram_result(response, *, download=False):

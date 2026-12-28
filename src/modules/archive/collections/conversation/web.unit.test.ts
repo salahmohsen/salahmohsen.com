@@ -7,9 +7,9 @@ it('drops oversized untrusted frames without truncating archive evidence or rele
   const web = new WebActions({ searchWeb: async () => ({ content: 'س'.repeat(12000) }) })
   await web.handle(JSON.stringify({ search_web: 'research' }), false)
   const messages = [{ role: 'user' as const, text: 'research' }]
-  const step = { call: 'example', name: 'browse_originals', input: {}, result: 'a'.repeat(280000) }
+  const step = { call: 'example', name: 'browse_originals', input: {}, result: 'a'.repeat(880000) }
   const frame = inference(messages, [step], 'writing', { time: 'clock', web })
-  expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(300000)
+  expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(900000)
   expect(frame.messages).toEqual(messages)
   expect(frame.steps[0]).toEqual(step)
   const release = () =>

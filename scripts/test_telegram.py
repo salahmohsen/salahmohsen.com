@@ -11,6 +11,7 @@ import sys
 import unittest
 from contextlib import AsyncExitStack, aclosing
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,7 +25,7 @@ from private_dialogue import BROKER_ERROR_CODES, BrokerFailure, Dialogue, INFER_
 from telegram_brain import Brain, Partner, STOP
 from telegram_dedicated import Dedicated, check_batch, classify_poll_error
 from telegram_delivery import CONFIRMATION, TOO_LONG, DeliveryUnknown, ProtectedSend, is_bot, parts, source_keyboard
-from telegram_gateway import POLL_SHUTDOWN, broker_app, client, completed, configure, infer, lock_broker, serve_gateway, telegram_result
+from telegram_gateway import POLL_SHUTDOWN, broker_app, client, completed, configure, infer, iter_sse_lines, lock_broker, serve_gateway, telegram_result
 from telegram_proxy import BLOCKED, RESUME, Proxy, private_notice
 from telegram_transport import BrainRequest, TelegramHTTPStatusError, TelegramProtocolError, check_response, dedicated_api
 
@@ -339,6 +340,26 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
         for text in ("x" * 32769, "x" + "\u0301" * 4096):
             with self.assertRaises(ValueError):
                 parts(text)
+
+    async def test_full_arabic_answer_with_final_source_buttons(self):
+        paragraph = "زَرَعْنا النَّعناع في الحديقة. \u2066[1, 12)\u2069\n\n"
+        text = (paragraph * (32768 // len(paragraph))).ljust(32768, "س")
+        self.assertEqual(len(text.encode("utf-16-le")) // 2, 32768)
+        chunks = parts(text)
+        self.assertEqual("".join(chunks), text)
+        self.assertTrue(all(0 < len(chunk) <= 4096 for chunk in chunks))
+        sources = [dict(key=str(uuid4()), label=f"تدوينة {i}", detail="غير معروف") for i in range(16)]
+        keyboard = source_keyboard("fixture.invalid", dict(locale="ar", sources=sources))
+        api = Telegram(12345)
+        send = ProtectedSend(api, OWNER, "12345")
+        for index, chunk in enumerate(chunks, 1):
+            mid = await send(chunk, keyboard=keyboard if index == len(chunks) else None)
+            self.assertEqual(mid, 800 + index)
+        self.assertTrue(all("reply_markup" not in sent for sent in api.sent[:-1]))
+        self.assertEqual(len(api.sent[-1]["reply_markup"]["inline_keyboard"]), 16)
+        for oversized in ("س" * 32769, "🌧" * 16384 + "x"):
+            with self.assertRaises(ValueError):
+                parts(oversized)
 
     async def test_only_a_verified_receipt_counts(self):
         api = Telegram(12345)
@@ -1640,6 +1661,15 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.old.sent or self.new.sent)
 
 
+def deep_frame():
+    prompt = dict(role="user", text=("المتحف " * 3500)[:24000])
+    history = [prompt, dict(role="assistant", text="المراكب " * 4000)] * 3
+    steps = [dict(call=str(uuid4()), name="reread_original", input=dict(entryId=i, offset=0),
+                  result=dict(handle=str(uuid4()), passage="الميناء " + "الجزيرة " * 499, nextOffset=None))
+             for i in range(1, 16)]
+    return dict(guide="راجع المقاطع", messages=[*history, prompt], steps=steps, tools=[], final=True)
+
+
 class Provider(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         async def respond(request):
@@ -1671,7 +1701,17 @@ class Provider(unittest.IsolatedAsyncioTestCase):
         data = json.dumps(dict(type="response.completed", response=response)).encode()
         return b"event: response.completed\ndata: " + data + b"\n\n"
 
-    async def upstream(self, *replies):
+    async def padded_stream(self, size):
+        end = self.stream()
+        line = b":" + b" " * (64 * 1024 - 2) + b"\n"
+        count, remainder = divmod(size - len(end), len(line))
+        for _ in range(count):
+            yield line
+        if remainder:
+            yield line[:remainder - 1] + b"\n"
+        yield end
+
+    async def upstream(self, *replies, http=None):
         requests, sleeps = [], []
         clock = 0.0
 
@@ -1703,7 +1743,7 @@ class Provider(unittest.IsolatedAsyncioTestCase):
                        sleep=backoff, monotonic=lambda: clock)
 
         async def run(**changes):
-            return await infer(self.http, dict(tools=[], input=SECRET), **dict(options, **changes))
+            return await infer(http or self.http, dict(tools=[], input=SECRET), **dict(options, **changes))
 
         return run, requests, sleeps
 
@@ -1740,7 +1780,9 @@ class Provider(unittest.IsolatedAsyncioTestCase):
     async def test_permanent_failures_do_not_retry(self):
         for first, code in [
             (400, "upstream_http_4xx"), (401, "upstream_http_4xx"),
-            (b":" + b"x" * 1048576 + b"\n", "stream_too_large"),
+            (b":" + b"x" * (4 * 1024 * 1024 - 1) + b"\n", "stream_line_too_large"),
+            (b":" + b"x" * (4 * 1024 * 1024), "stream_line_too_large"),
+            (self.padded_stream(16 * 1024 * 1024 + 1), "stream_bytes_too_large"),
             (b"data: " + SECRET.encode() + b"\n", "stream_parse"),
             (b'event: response.failed\ndata: {"type":"response.incomplete"}\n\n', "stream_parse"),
             (b'event: response.failed\ndata: {"type":"response.incomplete"}\n', "stream_parse"),
@@ -1750,7 +1792,6 @@ class Provider(unittest.IsolatedAsyncioTestCase):
             (b"event: response.failed\n", "bad_response_shape"),
             (b'data: {"type":"response.incomplete"}\ndata: {"type":"response.incomplete"}\n\n', "stream_parse"),
             (b'data: {"type":"response.incomplete","error":{"code":"x"}}\n\n', "bad_response_shape"),
-            (b"a" * (2 * 1024 * 1024) + b"\n", "stream_too_large"),
             ((200, {"Content-Encoding": "gzip", "Content-Type": "text/event-stream"}, b"not-gzip"), "stream_parse"),
             (self.stream(model=SECRET), "bad_response_shape"),
             (self.stream(tools=None), "bad_response_shape"),
@@ -1763,6 +1804,15 @@ class Provider(unittest.IsolatedAsyncioTestCase):
                     await run()
                 self.assertEqual(failure.exception.code, code)
                 self.assertEqual((len(requests), sleeps), (1, []))
+
+        async def bounded_reader(response):
+            await response.content.readuntil()
+
+        async with ClientSession(read_bufsize=65536, raise_for_status=bounded_reader) as http:
+            run, requests, sleeps = await self.upstream(b":" + b"x" * (256 * 1024) + b"\n", http=http)
+            with self.assertRaisesRegex(BrokerFailure, "^stream_line_too_large$"):
+                await run()
+            self.assertEqual((len(requests), sleeps), (1, []))
 
         attempts = []
 
@@ -1884,7 +1934,8 @@ class Provider(unittest.IsolatedAsyncioTestCase):
         upstream = {
             "upstream_http_429": 429, "upstream_http_5xx": 503, "upstream_http_4xx": 401,
             "upstream_network": None, "stream_incomplete": b"", "stream_parse": SECRET.encode(),
-            "stream_too_large": b":" + b"x" * 1048576 + b"\n",
+            "stream_line_too_large": b":" + b"x" * (4 * 1024 * 1024) + b"\n",
+            "stream_bytes_too_large": self.padded_stream(16 * 1024 * 1024 + 1),
         }
 
         async def model(body):
@@ -1917,8 +1968,71 @@ class Provider(unittest.IsolatedAsyncioTestCase):
                 async with self.http.post(server.make_url("/conversation"), json=data) as response:
                     self.assertEqual(response.status, 403)
                     self.assertEqual(await response.json(), {"errorCode": code})
-                    for private in PRIVATE:
+                    for private in (*PRIVATE, SECRET):
                         self.assertNotIn(private, await response.text())
+
+    async def test_deep_arabic_conversation_socket(self):
+        async def model(body):
+            prompts = [item["content"] for item in body["input"] if item.get("role") == "user"]
+            self.assertEqual(len(prompts[-1]), 24000)
+            self.assertEqual(sum(item.get("type") == "function_call_output" for item in body["input"]), 15)
+            return [message("إجابة")]
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            path = folder + "/reader.sock"
+            dialogue = Dialogue(dict(owner=OWNER, host="fixture.invalid", brain_socket=path), None, model)
+            data = dict(environment="dashboard", instance=dialogue.instance, input=deep_frame())
+            raw = json.dumps(data, ensure_ascii=False).encode()
+            self.assertGreater(len(raw), 450000)
+            async with aclosing(dialogue.serve(None)) as listener:
+                await anext(listener)
+                async with ClientSession(connector=UnixConnector(path=path)) as http:
+                    url = "http://localhost/conversation"
+                    headers = {"Content-Type": "application/json"}
+                    async with http.post(url, data=raw, headers=headers) as reply:
+                        self.assertEqual(reply.status, 200)
+                        self.assertEqual(await reply.json(), {"answer": "إجابة"})
+                    oversized = json.dumps(dict(data, padding=SECRET), ensure_ascii=False).encode()
+                    oversized = oversized.ljust(1024 * 1024 + 1)
+                    async with http.post(url, data=BytesIO(oversized), headers=headers) as reply:
+                        self.assertEqual(reply.status, 403)
+                        self.assertEqual(await reply.json(), {"errorCode": "request_too_large"})
+                        for private in (*PRIVATE, SECRET):
+                            self.assertNotIn(private, await reply.text())
+
+    async def test_step_16_arabic_stream(self):
+        frame = deep_frame()
+        frame["messages"] = frame["messages"][-1:]
+        passage = frame["steps"][-1]["result"]
+        answer = grounded(claim("المراكب قريبة من الشط. " * 1400, (passage, "الميناء")))
+        draft = answer["content"][0]["text"]
+        reasoning = dict(type="reasoning", encrypted_content="A" * (132 * 1024), summary=[])
+        end = self.stream(output=[reasoning, answer])
+        self.assertGreater(len(end.splitlines()[1]), 128 * 1024)
+
+        def delta(kind, token):
+            data = json.dumps(dict(type=kind, delta=token), ensure_ascii=False)
+            return ("event: " + kind + "\ndata: " + data + "\n\n").encode()
+
+        summary = delta("response.reasoning_summary_text.delta", "أراجع") * 4000
+        tokens = {token: delta("response.output_text.delta", token) for token in set(draft)}
+        output = b"".join(tokens[token] for token in draft)
+        self.assertGreater(len(summary) + len(output), 1536 * 1024)
+
+        async def stream():
+            for block in (summary, output, end):
+                for offset in range(0, len(block), 65536):
+                    yield block[offset:offset + 65536]
+
+        async with ClientSession() as default, ClientSession(read_bufsize=65536) as small:
+            for http in (self.http, default, small):
+                self.body, self.media, self.status = stream(), "text/event-stream", 200
+
+                async def model(body):
+                    result = await infer(http, body, url=self.server.make_url("/responses"), header_factory=dict)
+                    return result["output"]
+
+                self.assertEqual(await respond(model, frame), dict(answer=draft))
 
     async def test_verified_stream(self):
         for media in ("text/event-stream; charset=utf-8", "application/octet-stream", None):
@@ -1967,10 +2081,32 @@ class Provider(unittest.IsolatedAsyncioTestCase):
     async def test_limits(self):
         self.assertEqual(self.http.timeout.total, 120)
         end = self.stream()
-        padding = b":" + b" " * (1024 * 1024 - len(end) - 3) + b"\n\n"
-        await self.read(padding + end)
-        with self.assertRaises(ValueError):
-            await self.read(b":" + padding + end)
+        line = b":" + b" " * (4 * 1024 * 1024 - 2) + b"\n"
+        await self.read(line + end)
+        with self.assertRaisesRegex(BrokerFailure, "^stream_line_too_large$"):
+            await self.read(b":" + line + end)
+        await self.read(self.padded_stream(16 * 1024 * 1024))
+        with self.assertRaisesRegex(BrokerFailure, "^stream_bytes_too_large$"):
+            await self.read(self.padded_stream(16 * 1024 * 1024 + 1))
+
+        class Chunks:
+            def __init__(self, items):
+                self.items = items
+
+            async def iter_chunked(self, size):
+                for item in self.items:
+                    yield item
+
+        for chunks, code in (
+            ([b"123\n", b"123456\n"], "stream_bytes_too_large"),
+            ([b"123\n", b"12", b"34", b"56\n"], "stream_bytes_too_large"),
+            ([b"123456\n"], "stream_line_too_large"),
+            ([b"12", b"34", b"56\n"], "stream_line_too_large"),
+        ):
+            with self.subTest(chunks=chunks), self.assertRaisesRegex(BrokerFailure, f"^{code}$"):
+                async with aclosing(iter_sse_lines(Chunks(chunks), line_limit=4, stream_limit=7)) as lines:
+                    async for _ in lines:
+                        pass
 
     async def test_only_one_action_after_commentary(self):
         frame = dict(messages=[], steps=[], tools=[dict(name=name) for name in OPERATIONS], guide="")

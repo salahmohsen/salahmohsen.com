@@ -100,7 +100,31 @@ function ask(socket: string, signal = new AbortController().signal) {
   )
 }
 
+it('accepts an escaped 48000-unit draft and exactly 128000 units on the inference socket', async () => {
+  const sources = ['قبل المطر', 'بعد العاصفة'].map((anchor) => ({ handle: randomUUID(), anchor }))
+  const draft = (first: string) => {
+    const claims = Array.from({ length: 40 }, (_, index) => ({
+      text: index ? 'تغيّر الطقس. '.repeat(45) : first,
+      sources,
+    }))
+    return JSON.stringify({ claims }, null, '\t'.repeat(8))
+  }
+  const escaped = draft('س'.repeat(48000 - draft('').length))
+  expect(escaped).toHaveLength(48000)
+  const wrapper = JSON.stringify({ answer: escaped })
+  expect(wrapper.length).toBeGreaterThan(64000)
+  await expect(ask(await socketFixture(200, wrapper))).resolves.toEqual({ answer: escaped })
+
+  const answer = 'س'.repeat(128000 - JSON.stringify({ answer: '' }).length)
+  const exact = JSON.stringify({ answer })
+  expect(exact).toHaveLength(128000)
+  await expect(ask(await socketFixture(200, exact))).resolves.toEqual({ answer })
+})
+
 it.each([
+  [403, '{"errorCode":"stream_line_too_large"}', 'stream_line_too_large'],
+  [403, '{"errorCode":"stream_bytes_too_large"}', 'stream_bytes_too_large'],
+  [403, '{"errorCode":"stream_too_large"}', 'broker_http_403'],
   [403, '{"errorCode":"upstream_http_5xx"}', 'upstream_http_5xx'],
   [403, '{}', 'broker_http_403'],
   [403, '{"errorCode":"secret question"}', 'broker_http_403'],
@@ -109,7 +133,7 @@ it.each([
   [502, 'private gateway failure', 'broker_http_502'],
   [200, 'secret', 'broker_bad_json'],
   [200, '{"unexpected":"secret"}', 'decision_schema'],
-  [200, 'x'.repeat(64001), 'broker_response_too_large'],
+  [200, 'x'.repeat(128001), 'broker_response_too_large'],
 ] as const)('reports only a bounded diagnostic for response %#', async (status, body, detail) => {
   const socket = await socketFixture(status, body)
   await expect(ask(socket)).rejects.toMatchObject({ name: 'BrokerError', message: detail, detail })
