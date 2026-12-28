@@ -10,8 +10,16 @@ export class ArchiveToolError extends Error {
 
 export const conversationReasons = ['access', 'restart', 'limit', 'timeout', 'length'] as const
 
+const conversationDetails = new Set(['draft_length', 'rendered_length'])
+
 export class ConversationError extends Error {
-  constructor(readonly reason: (typeof conversationReasons)[number]) {
+  readonly detail?: string
+
+  constructor(
+    readonly reason: (typeof conversationReasons)[number],
+    detail?: string,
+  ) {
     super(reason)
+    if (detail !== undefined) this.detail = conversationDetails.has(detail) ? detail : 'unknown'
   }
 }

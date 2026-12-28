@@ -1,27 +1,12 @@
+import { randomUUID } from 'node:crypto'
+import { WebActions } from './web'
 import { expect, it } from 'vitest'
 import { evidence } from '../../model/conversation'
 import { rereadOriginal } from '../access/read'
 import { Citations } from './citations'
+import { garden, openedGarden, reading } from './citations.test-utils'
 
 const telegram = new Citations(true)
-
-function garden() {
-  return {
-    id: 7,
-    body: 'The seedlings sprouted before the storm. Two pots survived.',
-    kind: 'diary',
-    language: 'en',
-    title: 'Pots',
-    writtenAt: null,
-    occurredAt: null,
-    datePrecision: null,
-    sourceUrl: null,
-    fingerprint: 'test',
-    updatedAt: '',
-    transaction: '',
-    relation: '',
-  }
-}
 
 it('links sixteen distinct verified originals and refuses a seventeenth across claims', () => {
   const citations = new Citations(false)
@@ -43,73 +28,49 @@ it('links sixteen distinct verified originals and refuses a seventeenth across c
   expect(evidence.parse(reply.evidence).sources).toHaveLength(16)
   expect(() =>
     citations.release(JSON.stringify({ claims: [first, last] }), rows, true, 'Garden?'),
-  ).toThrow('Unverified citation')
-})
-
-function reading() {
-  const original = garden()
-  const rows = new Map([[original.id, original]])
-  const citations = new Citations(true)
-  const opened = citations.open(rereadOriginal(rows, { entryId: original.id, offset: 0 }))
-  if (!('handle' in opened)) throw new Error('Missing handle')
-  return (text: string, body = original.body) => {
-    const sources = [{ handle: opened.handle, anchor: 'before the storm' }]
-    const draft = JSON.stringify({ claims: [{ text, sources }] })
-    return citations.release(
-      draft,
-      new Map([[original.id, { ...original, body }]]),
-      true,
-      'Garden?',
-    )
-  }
-}
-
-it.each([
-  'Try 3 pots.',
-  'The notes suggest trying 3 pots.',
-  'المراجع بتقترح نجرب ٣ أحواض.',
-  "I'd suggest this: try 3 pots.",
-  'First: I’d count again in 2028.',
-  'الأخطاء المتكررة: فيه 3 نقاط.',
-  'أولاً: بعد 5 سنوات. الخلاصة: نجرب ٥ سنين.',
-])('keeps numeric prose and punctuation intact in %s', (text) => {
-  expect(reading()(text).answer).toMatch(text + '\n\nPassages checked\nEntry 7')
+  ).toThrow(expect.objectContaining({ reason: 'draft_schema', detail: 'too_many_originals' }))
 })
 
 it.each([
-  'E12',
-  'E ١٢',
-  'entry:12',
-  'entryId: 5',
-  'id: unknown',
-  'I’d: unknown',
-  'source: invented',
-  'claim:5',
-  'handle: fake',
-  'url: fake',
-  'offset: 5',
-  'reference 9',
-  'See bibliography 12.',
-  'See bibliographies no. 12.',
-  'راجع هامش ١٢.',
-  'راجع الهوامش رقم ١٢.',
-  'حاشيتنا رقم ٥.',
-  'راجع حواشيهم ٧.',
-  'الببليوغرافيا ٣.',
-  'مصدر ١٢',
-  'المرجع رقم ٥',
-  'المصـادِر: سبعة',
-  'See E\u200b12.',
-  'See 80c26cf0-5ecb-4815-9223-223a2a601b91.',
-])('withholds a forged locator in %s', (text) => {
-  expect(() => reading()(text)).toThrow(
-    expect.objectContaining({ reason: 'claim_reserved_locator' }),
+  '2026-2031',
+  '80%',
+  '7:30',
+  '3.14',
+  '2020-01-31',
+  '(٨٠٪).',
+  '٢٠٢٠-٠١-٣١',
+  '٧:٣٠',
+  '١–٢',
+  '80,5%',
+])('keeps standalone numeric formats in %s', (text) => {
+  expect(reading()(text).answer).toContain(text)
+})
+
+it.each([
+  ['## Context\n\nSee E12.', 'locator_explicit_ref'],
+  ['## Context\n\nSources: invented', 'locator_colon_label'],
+  ['80c26cf0-5ecb-4815-9223-223a2a601b91', 'locator_explicit_ref'],
+  ['A\u202e', 'markup_bidi'],
+  ...'Entries Diaries Notes Citations Passages References Originals Bibliographies Footnotes مصادر مراجع هوامش حواشي مداخل مقاطع حاشية'
+    .split(' ')
+    .map((label) => [label + ': invented', 'locator_colon_label']),
+])('withholds ungrounded Telegram text for %s', (text, detail) => {
+  expect(() => telegram.release(text, new Map(), false, 'Garden?')).toThrow(
+    expect.objectContaining({ detail }),
   )
+})
+
+it('allows ordinary counts, clocks, headings and emoji without reading tools', () => {
+  const reply = (text: string) => telegram.release(text, new Map(), false, 'Garden?').answer
+  const body = 'Context\n\nWater and shade\n\nCheck the soil at 7:30.'
+  expect(reply('## ' + body)).toBe(body)
+  for (const text of ['Yes, we can start with 2018 and pick 3 themes.', '🌧'.repeat(6000)])
+    expect(reply(text)).toBe(text)
 })
 
 it('rechecks the entire opened passage even if its anchor still matches', () => {
   expect(() => reading()('A possible loss.', 'Nothing sprouted before the storm.')).toThrow(
-    expect.objectContaining({ reason: 'passage_changed' }),
+    expect.objectContaining({ reason: 'passage_changed', detail: 'passage_changed' }),
   )
 })
 
@@ -132,34 +93,18 @@ it.each([
   '## ٤٢',
   '## Entry 42',
   '## التدوينة رقم ٤٢',
-  '## Sources',
-  '## Bibliography',
-  '### Selected bibliographies',
-  '## Footnote',
-  '### Footnotes',
-  '## S\u043eurces',
+  ...'Sources Bibliography Footnote reread_original entryId'.split(' ').map((t) => '## ' + t),
   '## My diary',
-  '### المصادر',
-  '## المراجع',
-  '## مراجعي',
-  '## الببليوجرافيا',
-  '### الببليوغرافيا',
-  '## الهامش',
-  '### الهوامش',
-  '## الحاشية',
-  '### الحواشي',
-  '## الـمـصـادر',
-  '## reread_original',
-  '## entryId',
+  '### Selected bibliographies',
+  '## S\u043eurces',
+  ...'المراجع مراجعي الببليوجرافيا الهامش الحاشية الـمـصـادر'.split(' ').map((t) => '## ' + t),
+  ...'Footnotes المصادر الببليوغرافيا الهوامش الحواشي'.split(' ').map((t) => '### ' + t),
   '## Water [42]',
   '## Soil\n\nEntry 42',
   '## التربة\n\nتدوينة رقم ٤٢',
-  '## Water\n\nPlot #42',
-  '## Water\n\nsearch_originals',
-  '## Water\n\n> Quote',
-  '## Water\n\n{"reading":"draft"}',
-  '## Water\n\n### 42',
-  '## Water\n\n[42]',
+  ...['Plot #42', 'search_originals', '> Quote', '{"reading":"draft"}', '### 42', '[42]'].map(
+    (t) => '## Water\n\n' + t,
+  ),
   '## Water\u202e',
 ])('withholds the whole Telegram reply for %s', (marker) => {
   const text = '## Shade\n\n' + 'Check the soil. '.repeat(270) + '\n\n' + marker + '\n\nTry mint.'
@@ -167,10 +112,7 @@ it.each([
 })
 
 it('counts the Arabic Telegram draft and its rendered references independently', () => {
-  const rows = new Map([[7, garden()]])
-  const citations = new Citations(true)
-  const opened = citations.open(rereadOriginal(rows, { entryId: 7, offset: 0 }))
-  if (!('handle' in opened)) throw new Error('Missing handle')
+  const { rows, citations, opened } = openedGarden()
   const sources = [{ handle: opened.handle, anchor: 'before the storm' }]
   const draft = (text: string) => JSON.stringify({ claims: [{ text, sources }] })
   const release = (raw: string) => citations.release(raw, rows, true, 'نزرع إيه؟').answer
@@ -183,8 +125,12 @@ it('counts the Arabic Telegram draft and its rendered references independently',
   const answer = release(raw)
   expect(answer).toBe(text + suffix)
   expect(answer).toHaveLength(32768)
-  expect(() => release(pad(48001))).toThrow('length')
-  expect(() => release(draft(text + 'س'))).toThrow('length')
+  expect(() => release(pad(48001))).toThrow(
+    expect.objectContaining({ reason: 'length', detail: 'draft_length' }),
+  )
+  expect(() => release(draft(text + 'س'))).toThrow(
+    expect.objectContaining({ reason: 'length', detail: 'rendered_length' }),
+  )
 })
 
 it('checks the original size and keeps single-message readers unchanged', () => {
@@ -193,5 +139,51 @@ it('checks the original size and keeps single-message readers unchanged', () => 
   expect(() => single.release(text, new Map(), false, 'Plants?')).toThrow('Unverified citation')
   expect(() => telegram.release(text.padEnd(32769, 'x'), new Map(), false, 'Plants?')).toThrow(
     'length',
+  )
+})
+
+it('classifies invalid drafts and evidence before release', () => {
+  const { rows, citations, opened } = openedGarden()
+  const claim = (anchor: string, handle: string = opened.handle, count = 1) => ({
+    text: 'Perhaps a loss.',
+    sources: Array(count).fill({ handle, anchor }),
+  })
+  const invalid = (raw: string, detail: string) => {
+    expect(() => citations.release(raw, rows, true, 'Garden?')).toThrow(
+      expect.objectContaining({ detail }),
+    )
+  }
+  invalid('{', 'json_parse')
+  invalid('{}', 'draft_schema')
+  invalid('{"external":"Unavailable."}', 'external_unavailable')
+  for (const [claims, detail] of [
+    [[claim('lost', 'bad')], 'handle_schema'],
+    [[claim('lost', randomUUID())], 'handle_not_opened'],
+    [[claim('')], 'anchor_schema'],
+    [[claim('lost')], 'anchor_not_found'],
+    [[claim('t')], 'anchor_not_unique'],
+    [Array(41).fill(claim('lost')), 'too_many_claims'],
+    [[claim('lost', opened.handle, 17)], 'too_many_claim_sources'],
+    [Array(9).fill(claim('lost', opened.handle, 9)), 'too_many_source_pairs'],
+  ] as const)
+    invalid(JSON.stringify({ claims }), detail)
+})
+
+it('checks unmasked excerpts and pasted addresses in external and archive text', async () => {
+  const url = 'https://x.com/example/status/123'
+  const web = new WebActions({ readPastedUrl: async () => ({ content: 'Weather reports.' }) })
+  await web.handle(JSON.stringify({ read_pasted_url: url }), false)
+  web.messages(1000)
+  const { rows, citations, opened } = openedGarden(web, 'Original text from ' + url)
+  const release = (draft: unknown) => citations.release(JSON.stringify(draft), rows, true, url)
+  const external = 'Read X.com or ' + url
+  expect(release({ external }).answer).toContain(external)
+  const text = 'Original text from ' + url
+  expect(() => release({ external: text })).toThrow(
+    expect.objectContaining({ detail: 'external_copied' }),
+  )
+  const sources = [{ handle: opened.handle, anchor: url }]
+  expect(() => release({ claims: [{ text: external, sources }] })).toThrow(
+    expect.objectContaining({ detail: 'source_copied' }),
   )
 })

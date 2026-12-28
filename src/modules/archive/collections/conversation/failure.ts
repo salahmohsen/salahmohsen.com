@@ -3,14 +3,12 @@ import { z } from 'zod'
 import type { Environment } from '../../model/conversation'
 import { ConversationError, conversationReasons } from '../error'
 
-const rejection = z.enum([
-  ...conversationReasons,
+const fixable = [
   'claim_url',
   'claim_markup',
   'claim_reserved_locator',
   'claim_excerpt',
   'handle_unknown',
-  'passage_changed',
   'anchor_missing',
   'anchor_nonunique',
   'claim_limit',
@@ -18,6 +16,15 @@ const rejection = z.enum([
   'source_pair_limit',
   'json_parse',
   'draft_schema',
+] as const
+export const repairableReasons = [...fixable, 'length'] as const
+export type RepairableReason = (typeof repairableReasons)[number]
+const repairableWithheld = z.enum(fixable)
+
+const rejection = z.enum([
+  ...conversationReasons,
+  ...fixable,
+  'passage_changed',
   'identity_recheck',
   'broker_inspect',
   'provider_abort',
@@ -57,6 +64,39 @@ const siteErrorCodes = new Set<string>([
   'decision_schema',
   'unknown',
 ])
+const citationFailures = {
+  json_parse: 'json_parse',
+  draft_schema: 'draft_schema',
+  external_unavailable: 'draft_schema',
+  too_many_originals: 'draft_schema',
+  locator_reserved_name: 'claim_reserved_locator',
+  locator_explicit_ref: 'claim_reserved_locator',
+  locator_colon_label: 'claim_reserved_locator',
+  url_scheme: 'claim_url',
+  url_domain: 'claim_url',
+  markup_syntax: 'claim_markup',
+  markup_quote: 'claim_markup',
+  markup_bidi: 'claim_markup',
+  markup_script: 'claim_markup',
+  markup_colon_spacing: 'claim_markup',
+  markup_chars: 'claim_markup',
+  handle_schema: 'handle_unknown',
+  handle_not_opened: 'handle_unknown',
+  passage_changed: 'passage_changed',
+  anchor_schema: 'anchor_missing',
+  anchor_not_found: 'anchor_missing',
+  anchor_not_unique: 'anchor_nonunique',
+  source_copied: 'claim_excerpt',
+  external_copied: 'claim_excerpt',
+  too_many_claims: 'claim_limit',
+  too_many_claim_sources: 'claim_source_limit',
+  too_many_source_pairs: 'source_pair_limit',
+} as const
+const citationDetailCodes = new Set([
+  ...Object.keys(citationFailures),
+  'draft_length',
+  'rendered_length',
+])
 const brokerHttpPattern = /^broker_http_[1-5]\d{2}$/u
 
 export function brokerErrorCode(raw: unknown) {
@@ -65,7 +105,10 @@ export function brokerErrorCode(raw: unknown) {
 
 function safeDetail(detail?: string) {
   return typeof detail === 'string' &&
-    (brokerErrorCodes.has(detail) || siteErrorCodes.has(detail) || brokerHttpPattern.test(detail))
+    (brokerErrorCodes.has(detail) ||
+      siteErrorCodes.has(detail) ||
+      citationDetailCodes.has(detail) ||
+      brokerHttpPattern.test(detail))
     ? detail
     : 'unknown'
 }
@@ -100,6 +143,26 @@ class Withheld extends Error {
 
 export function withhold(reason: z.infer<typeof rejection>, meta?: Metadata): never {
   throw new Withheld(reason, meta)
+}
+
+export function rejectCitation(detail: keyof typeof citationFailures) {
+  return withhold(citationFailures[detail], { detail })
+}
+
+export function rejectDraft(issues: z.ZodError['issues']) {
+  for (const issue of issues) {
+    const field = issue.path.at(-1)
+    if (field === 'anchor') return rejectCitation('anchor_schema')
+    if (field === 'handle') return rejectCitation('handle_schema')
+    if (issue.code === 'too_big')
+      return rejectCitation(field === 'claims' ? 'too_many_claims' : 'too_many_claim_sources')
+  }
+  return rejectCitation('draft_schema')
+}
+
+export function bounded(text: string, limit: number, detail: 'draft_length' | 'rendered_length') {
+  if (text.length > limit) throw new ConversationError('length', detail)
+  return text
 }
 
 function interrupted(error: unknown) {
@@ -143,10 +206,25 @@ function reasonFor(error: unknown) {
   return 'unknown'
 }
 
+function failureDetail(error: unknown) {
+  if (error instanceof Withheld || error instanceof ConversationError) {
+    if (error.detail !== undefined) return { detail: safeDetail(error.detail) }
+  }
+  return {}
+}
+
+export function repairableFailure(error: unknown) {
+  if (error instanceof ConversationError && error.reason === 'length')
+    return { reason: error.reason, ...failureDetail(error) } as const
+  if (!(error instanceof Withheld)) return
+  const reason = repairableWithheld.safeParse(error.reason).data
+  if (reason) return { reason, ...failureDetail(error) }
+}
+
 function failureFields(error: unknown) {
   return {
     reason: reasonFor(error),
-    ...(error instanceof Withheld && error.detail ? { detail: error.detail } : {}),
+    ...failureDetail(error),
     ...(error instanceof Withheld && error.step !== undefined ? { step: error.step } : {}),
   }
 }
@@ -158,7 +236,7 @@ export function observed<Args extends unknown[], T>(
   return (...args: Args) =>
     withWideEvent(
       'archive.turn',
-      { channel, steps: 0 },
+      { channel, steps: 0, repairAttempts: 0, repairReasons: [] },
       async (event) => {
         try {
           const result = await execute(...args)

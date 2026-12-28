@@ -2,8 +2,17 @@ import { enrichWideEvent } from '@/core/server/evlog'
 import { captureEvents, captureRequests } from '../../../../../test/evlog.test-utils'
 import { firecrawl } from '../providers/firecrawl'
 import { expect, it } from 'vitest'
+import { ConversationError } from '../error'
+import { z } from 'zod'
 import { readReply } from './dialogue'
-import { BrokerError, observed, observeRequest, withhold } from './failure'
+import {
+  BrokerError,
+  observed,
+  observeRequest,
+  repairableFailure,
+  repairableReasons,
+  withhold,
+} from './failure'
 
 const secret = 'synthetic private question https://private.invalid/secret'
 const abort = new DOMException(secret, 'AbortError')
@@ -21,6 +30,8 @@ function expectWarning() {
         level: 'warn',
         steps: step ?? 0,
         webActions: [],
+        repairAttempts: 0,
+        repairReasons: [],
         durationMs: expect.any(Number),
         reason,
       },
@@ -178,4 +189,62 @@ it('keeps a synchronous failure on its HTTP event', async () => {
     },
   ])
   expect(events[0]).not.toHaveProperty('event')
+})
+
+it.each([
+  ['draft_length', 'draft_length'],
+  ['rendered_length', 'rendered_length'],
+  [secret, 'unknown'],
+])('sanitizes length diagnostics for both repair and logging %#', async (raw, detail) => {
+  const check = expectWarning()
+  const error = new ConversationError('length', raw)
+  expect(JSON.stringify(error)).toBe(JSON.stringify({ reason: 'length', detail }))
+  expect(repairableFailure(error)).toEqual({ reason: 'length', detail })
+  const run = observed('dashboard', async () => {
+    throw error
+  })
+  await expect(run()).rejects.toThrow('length')
+  check('length', undefined, detail)
+})
+
+it('logs only allowlisted citation diagnostics', async () => {
+  const check = expectWarning()
+  const run = observed('dashboard', async () => withhold('claim_markup', { detail: 'markup_bidi' }))
+  await expect(run()).rejects.toThrow('Unverified citation')
+  check('claim_markup', undefined, 'markup_bidi')
+})
+
+it('limits repairs to recognized citation failures and typed length errors', () => {
+  const classify = (reason: Parameters<typeof withhold>[0]) => {
+    try {
+      withhold(reason, { detail: secret })
+    } catch (error) {
+      return repairableFailure(error)
+    }
+  }
+  for (const reason of repairableReasons) {
+    if (reason === 'length') expect(classify(reason)).toBeUndefined()
+    else expect(classify(reason)).toEqual({ reason, detail: 'unknown' })
+  }
+  for (const reason of [
+    'passage_changed',
+    'access',
+    'restart',
+    'limit',
+    'timeout',
+    'identity_recheck',
+    'broker_inspect',
+    'provider_abort',
+    'provider_error',
+    'tool_input',
+  ] as const)
+    expect(classify(reason)).toBeUndefined()
+  for (const error of [
+    new z.ZodError([]),
+    new DOMException(secret, 'AbortError'),
+    new Error(secret),
+    { reason: 'claim_url' },
+    new ConversationError('timeout'),
+  ])
+    expect(repairableFailure(error)).toBeUndefined()
 })

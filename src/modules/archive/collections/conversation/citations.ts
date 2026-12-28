@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { citationLimits, dashboardReplyLimit } from '../../model/conversation'
-import { containsVerbatimExcerpt } from '../../model/entry-text'
+import { containsVerbatimExcerpt, normalizeForExcerpt } from '../../model/entry-text'
 import { rereadOriginal } from '../access/read'
-import { ConversationError } from '../error'
-import { withhold } from './failure'
+import { bounded, rejectCitation as reject, rejectDraft } from './failure'
+import { extractPasted, type Pasted, prose, telegramProse } from './citations-prose'
 import { references } from './sources'
 import type { WebActions } from './web'
 
@@ -13,7 +13,7 @@ export const dashboardLimits = { draft: dashboardReplyLimit, answer: dashboardRe
 export const citationGuide = `Use plain conversation without tools for ordinary turns, including follow-ups that need no archive claims. Never make archive claims or supply references in that mode. Reopen evidence this turn even for a follow-up about an earlier reading.
 After any tool, answer only with JSON. If insufficient, return {"insufficient":true}. Otherwise return {"claims":[{"text":"one point in your own words","sources":[{"handle":"from reread_original","anchor":"exact distinctive words"}]}]}.
 Lead with a direct answer. Give each substantial point its own short paragraph without line breaks and just the passages that bear on it. Write as a conversation. Attribute reports, distinguish a quoted speaker from the writer and leave unknown speakers unknown. Signal your own interpretation and say what remains open. Preserve conditions, changes of mind and contrary accounts with their own evidence. Don't invent agreement or infer a negative from silence. A nearby mention is not support. Narrow or omit unsupported points.
-Copy a short unique phrase verbatim (up to 240 characters) from each relevant passage. Never cite search or browse results. The site adds references and dates. In claim text use plain prose. Counts and years are fine. Follow a prose colon with a space. No quotes, source labels, IDs, full numeric dates, links, markup or copied text.`
+Copy a short unique phrase verbatim (up to 240 characters) from each relevant passage. Never cite search or browse results. The site adds references and dates. In claim text use plain prose. Counts, years, ranges, dates, decimals, percentages, times and parentheses are fine. Follow a prose colon with a space. No attributed direct quotes, source labels, IDs, unprompted links, markup or copied text.`
 
 const source = z.strictObject({
   handle: z.uuid(),
@@ -42,112 +42,29 @@ function parseDraft(text: string) {
   try {
     value = JSON.parse(text)
   } catch {
-    return withhold('json_parse')
+    return reject('json_parse')
   }
   if (insufficient.safeParse(value).success) return null
   const result = draft.safeParse(value)
-  if (result.success) return result.data
-  for (const issue of result.error.issues) {
-    const field = issue.path.at(-1)
-    if (field === 'anchor') return withhold('anchor_missing')
-    if (field === 'handle') return withhold('handle_unknown')
-    if (issue.code === 'too_big')
-      return withhold(field === 'claims' ? 'claim_limit' : 'claim_source_limit')
+  return result.success ? result.data : rejectDraft(result.error.issues)
+}
+
+function hasCopiedSpan(text: string, passage: string) {
+  const words = normalizeForExcerpt(text).split(' ')
+  const original = normalizeForExcerpt(passage)
+  for (let start = 0; start + 8 <= words.length; start++) {
+    const phrase = words.slice(start, start + 8).join(' ')
+    if (phrase.length >= 40 && original.includes(phrase)) return true
   }
-  return withhold('draft_schema')
+  return false
 }
 
-const locator =
-  /(?:\b(?:entry|diary|note|source|citation|passage)\b|تدوين[هة]|يومي[هة]|يوميات|مدخل|مصدر|مقطع)\s*(?:(?:no\.?|number|id|رقم)\s*)?(?:[:=]|[-–—(]?\s*\p{N})/iu
-const reservedName =
-  /\b(?:entryId|writtenAt|occurredAt|reread_original|search_originals|browse_originals)\b/iu
-const citationMarkup = /[#\[\]{}【】]|^\s*>|:\s*["'“‘«]/mu
-
-const sectionHeading =
-  /(^|\n\n)#{2,3} ([A-Za-z]+(?: [A-Za-z]+)*|[ء-غف-ي]+(?: [ء-غف-ي]+)*)(?=\n\n\p{L})/gu
-const englishReference =
-  /\b(?:entr(?:y|ies)|diar(?:y|ies)|notes|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?|id)\b/iu
-const arabicReference =
-  /تدوين|بي?بليو[جغ]رافيا|(?:يومي(?:[هة]|ات)?|مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هةت]|حواشي)(?:ي|ك|ه|ها|نا|هم|كم)?(?= |$)/u
-const noteLabel = /\bnote\b/iu
-const inlineNote = /^note\b|\bnote(?:$| (?:no|number)\b)/iu
-
-function referenceLabel(text: string) {
-  return englishReference.test(text) || arabicReference.test(text)
-}
-
-function telegramProse(text: string) {
-  return text.replace(sectionHeading, (heading, gap: string, title: string) =>
-    referenceLabel(title) || noteLabel.test(title) || title.includes('يومي')
-      ? heading
-      : gap + title,
-  )
-}
-
-const scheme = /\b(?:https?|ftp|file|mailto|tel|sms|tg|data|javascript)\s*:/iu
-const domain = /[\p{L}\p{N}]\.(?:\p{L}{2}|\p{N})/u
-const identifier = /[\p{L}–—-]\p{N}|\p{N}[\p{L}–—-]/u
-const field =
-  /\b(?:claims?|handles?|ids?|urls?|offsets?|pages?|lines?|anchors?|keys?|locators?|links?|e)\b|صفحة|سطر|معرف|رابط/iu
-const contraction = /\bI['’]d(?= [A-Za-z])/gu
-const internalApostrophe = /(?<=\p{L})['’](?=\p{L})/gu
-
-function reservedLocator(plain: string) {
-  const tokens = plain.match(/\p{L}+|\p{N}+|:/gu) ?? []
-  return tokens.some((label, index) => {
-    const next = tokens[index + 1] ?? ''
-    const value = /^(?:no|number|id|رقم)$/iu.test(next) ? tokens[index + 2] : next
-    return (
-      /^[:\p{N}]/u.test(value ?? '') &&
-      (referenceLabel(label) || noteLabel.test(label) || field.test(label))
-    )
-  })
-}
-
-function checkColons(text: string, plain: string) {
-  if (!plain.includes(':')) return
-  if (/[^A-Za-zء-غف-ي0-9٠-٩ .,!?،؛؟…–—:-]/u.test(plain) || /[\p{Cf}：]|:(?! \S)/u.test(text))
-    return withhold('claim_markup')
-  const parts = plain.split(': ')
-  if (
-    referenceLabel(plain.replace(/[.,!?،؛؟…–—:-]/gu, ' ')) ||
-    parts.slice(0, -1).some((part) => noteLabel.test(part)) ||
-    inlineNote.test(parts.at(-1)!)
-  )
-    return withhold('claim_reserved_locator')
-}
-
-function checkReading(text: string, plain: string) {
-  if (scheme.test(plain) || domain.test(plain)) return withhold('claim_url')
-  if (identifier.test(plain) || reservedLocator(plain)) return withhold('claim_reserved_locator')
-  if (
-    !/^[\p{L}\p{Zs}0-9٠-٩:.,!?،؛؟…–—-]+$/u.test(plain) ||
-    !/\p{L}/u.test(plain) ||
-    /\p{Bidi_Control}/u.test(text)
-  )
-    return withhold('claim_markup')
-  checkColons(text, plain)
-}
-
-function prose(text: string, reading: boolean) {
-  const plain = (reading ? text.replace(contraction, 'I would') : text)
-    .normalize('NFKC')
-    .replace(/[\p{Cf}\p{M}ـ]/gu, '')
-    .replace(internalApostrophe, '')
-  if (locator.test(plain) || reservedName.test(plain)) return withhold('claim_reserved_locator')
-  if (citationMarkup.test(plain)) return withhold('claim_markup')
-  if (reading) checkReading(text, plain)
-  return text
-}
-
-function bounded(text: string, limit: number) {
-  if (text.length > limit) throw new ConversationError('length')
-  return text
+function copiesPassage(text: string, passage: string) {
+  return containsVerbatimExcerpt(text, passage) || hasCopiedSpan(text, passage)
 }
 
 export class Citations {
   private readonly opened = new Map<string, Passage>()
-
   readonly limits
 
   constructor(
@@ -165,14 +82,14 @@ export class Citations {
   }
 
   private locate(ref: z.infer<typeof source>, rows: Rows) {
-    const opened = this.opened.get(ref.handle) ?? withhold('handle_unknown')
+    const opened = this.opened.get(ref.handle) ?? reject('handle_not_opened')
     const row = rereadOriginal(rows, opened)
     const { offset, passage } = row
-    if (passage !== opened.passage) return withhold('passage_changed')
+    if (passage !== opened.passage) return reject('passage_changed')
     const { anchor } = ref
     const index = passage.indexOf(anchor)
-    if (index < 0 || /\p{Cs}/u.test(anchor)) return withhold('anchor_missing')
-    if (index !== passage.lastIndexOf(anchor)) return withhold('anchor_nonunique')
+    if (index < 0 || /\p{Cs}/u.test(anchor)) return reject('anchor_not_found')
+    if (index !== passage.lastIndexOf(anchor)) return reject('anchor_not_unique')
     const start = offset + Array.from(passage.slice(0, index)).length
     const end = start + Array.from(anchor).length
     return { row, start, end }
@@ -180,48 +97,45 @@ export class Citations {
 
   release(text: string, rows: Rows, usedTools: boolean, question: string) {
     if (!usedTools) {
-      const answer = bounded(text, this.limits.answer)
-      return { answer: prose(this.multipart ? telegramProse(answer) : answer, false) }
+      const answer = bounded(text, this.limits.answer, 'rendered_length')
+      return { answer: prose(this.multipart ? telegramProse(answer) : answer) }
     }
-    const result = parseDraft(bounded(text, this.limits.draft))
+    const result = parseDraft(bounded(text, this.limits.draft, 'draft_length'))
     const locale = /\p{Script=Arabic}/u.test(question) ? 'ar' : 'en'
     const arabic = locale === 'ar'
     const prefix = this.web?.notice(arabic)
-    if (!result)
-      return {
-        answer:
-          prefix ??
-          (arabic
-            ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
-            : 'I couldn’t find enough evidence to answer. Could we narrow the question?'),
-      }
-    const context = [prefix, this.external(result.external, arabic)].filter(Boolean).join('\n\n')
-    if (!result.claims) return { answer: bounded(context, this.limits.answer) }
-    return this.format(this.verify(result.claims, rows), locale, context)
-  }
-
-  private external(text: string | undefined, arabic: boolean) {
-    if (!text) return ''
-    if (!this.web?.available) return withhold('draft_schema')
-    for (const { passage } of this.opened.values()) {
-      if (containsVerbatimExcerpt(text, passage) || containsVerbatimExcerpt(passage, text))
-        return withhold('claim_excerpt')
+    if (!result) {
+      const answer = arabic
+        ? 'اللي قريته مش كفاية عشان أجاوب. ممكن نضيّق السؤال؟'
+        : 'I couldn’t find enough evidence to answer. Could we narrow the question?'
+      return { answer: prefix ?? answer }
     }
-    return (arabic ? 'من الويب' : 'External web context') + '\n' + prose(text, true)
+    const pasted = extractPasted(question)
+    const external = this.external(result.external, arabic, pasted)
+    const context = [prefix, external].filter(Boolean).join('\n\n')
+    if (!result.claims) return { answer: bounded(context, this.limits.answer, 'rendered_length') }
+    return this.format(this.verify(result.claims, rows, pasted), locale, context)
   }
 
-  private verify(claims: z.infer<typeof claim>[], rows: Rows) {
-    const sources = claims.flatMap((claim) => claim.sources)
-    if (sources.length > citationLimits.pairs) return withhold('source_pair_limit')
-    const reading = claims.map(({ text }) => prose(text, true)).join(' ')
-    if (sources.some(({ anchor }) => containsVerbatimExcerpt(reading, anchor)))
-      return withhold('claim_excerpt')
+  private external(text: string | undefined, arabic: boolean, pasted: Pasted) {
+    if (!text) return ''
+    if (!this.web?.available) return reject('external_unavailable')
     for (const { passage } of this.opened.values()) {
-      if (
-        containsVerbatimExcerpt(reading, passage) ||
-        claims.some(({ text }) => containsVerbatimExcerpt(passage, text))
-      )
-        return withhold('claim_excerpt')
+      if (copiesPassage(text, passage) || containsVerbatimExcerpt(passage, text))
+        return reject('external_copied')
+    }
+    return (arabic ? 'من الويب' : 'External web context') + '\n' + prose(text, pasted)
+  }
+
+  private verify(claims: z.infer<typeof claim>[], rows: Rows, pasted: Pasted) {
+    const sources = claims.flatMap((claim) => claim.sources)
+    if (sources.length > citationLimits.pairs) return reject('too_many_source_pairs')
+    const reading = claims.map(({ text }) => prose(text, pasted)).join(' ')
+    if (sources.some(({ anchor }) => containsVerbatimExcerpt(reading, anchor)))
+      return reject('source_copied')
+    for (const { passage } of this.opened.values()) {
+      const copied = claims.some(({ text }) => containsVerbatimExcerpt(passage, text))
+      if (copied || copiesPassage(reading, passage)) return reject('source_copied')
     }
     return claims.map(({ text, sources }) => ({
       text,
@@ -232,18 +146,13 @@ export class Citations {
   private format(claims: Parameters<typeof references>[0], locale: 'ar' | 'en', context: string) {
     const arabic = locale === 'ar'
     const { reading, lines, sources, locations } = references(claims, arabic)
-    if (sources.length > citationLimits.entries) return withhold('draft_schema')
+    if (sources.length > citationLimits.entries) return reject('too_many_originals')
     const intro = [context, reading, arabic ? 'المقاطع اللي راجعتها' : 'Passages checked']
       .filter(Boolean)
       .join('\n\n')
-    const answer = bounded([intro, ...lines].join('\n'), this.limits.answer)
+    const answer = bounded([intro, ...lines].join('\n'), this.limits.answer, 'rendered_length')
     const grouped = [intro, ...sources.map((s) => s.label + '\n' + s.detail)].join('\n')
     if (grouped.length > this.limits.answer) return { answer }
-    return {
-      answer,
-      grouped,
-      locations,
-      evidence: { intro, locale, sources },
-    }
+    return { answer, grouped, locations, evidence: { intro, locale, sources } }
   }
 }
