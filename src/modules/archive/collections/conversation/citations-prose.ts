@@ -26,7 +26,7 @@ export function telegramProse(text: string) {
 
 const structuralMarkup = /[\[\]{}【】<>]|^\s*>/mu
 const addresses =
-  /(?<![^\s(])(?:https?:\/\/[^\s<>"'«»]+|[a-z0-9-][a-z0-9.-]*[.,!?،؛؟)]*)(?=\s|$)/giu
+  /(?<![^\s("'“‘«])(?:https?:\/\/[^\s<>]+|[a-z0-9-][a-z0-9.,!?،؛؟)"'”’»-]*)(?=\s|$)/giu
 const bareHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/iu
 const urlStart = /^https?:\/\/(?!\S*\\)[^/?#\\@]+(?=[/?#]|$)/iu
 
@@ -36,7 +36,7 @@ function trimAddress(token: string) {
   while (end > 0) {
     const last = token[end - 1]!
     if (last === ')' && extra > 0) extra--
-    else if (!/[.,!?،؛؟]/u.test(last)) break
+    else if (!/[.,!?،؛؟"'”’»]/u.test(last)) break
     end--
   }
   return token.slice(0, end)
@@ -68,7 +68,9 @@ export type Pasted = ReturnType<typeof extractPasted>
 function matchesPasted(key: string, url: string) {
   if (!key.startsWith(url)) return false
   const tail = key.slice(url.length)
-  return /^[),!،؛؟]*\.?[),!،؛؟]*$/u.test(tail) && !(url.endsWith('/') && tail.startsWith('.'))
+  return (
+    /^[)"'”’»,!،؛؟]*\.?[)"'”’»,!،؛؟]*$/u.test(tail) && !(url.endsWith('/') && tail.startsWith('.'))
+  )
 }
 
 function maskPasted(text: string, { urls, hosts }: Pasted) {
@@ -99,18 +101,30 @@ const leadColonLabel =
   /^(?:(?:my|this|that|these|those|the|a|an|our|your)\s+)?(?:entr(?:y|ies)|diar(?:y|ies)|notes?|sources?|citations?|passages?|references?|originals?|bibliograph(?:y|ies)|footnotes?)\b/iu
 const arabicColonLabel =
   /^(?:(?:هذه|هذا)\s+)?(?:ال)?(?:تدوين|يومي(?:[هة]|ات)|مدخل|مداخل|مصدر|مصادر|مقطع|مقاطع|مرجع|مراجع|هامش|هوامش|حاشي[هةت]|حواشي|بي?بليو[جغ]رافيا)/u
-const attributedQuote =
-  /(?:\b(?:wrote|writes|written|said|says|quoted|quotes|stated|states)\b|(?:كتب|قال|قل|ذكر)(?:وا|[توا])?|تقول|يقول|تكتب|يكتب)\s*[,،:]?\s*["'“‘«]/iu
-const reversedQuote =
-  /["'”’»]\s*[,،.]?\s*(?:(?:you|i|he|she|they|we|it|the writer|إنت|انت|أنا|انا|هو|هي)\s+)?(?:\b(?:wrote|writes|said|says|quoted|stated)\b|(?:كتب|قال|قل|ذكر)(?:وا|[توا])?|تقول|يقول|تكتب|يكتب)/iu
+const attributionVerb =
+  /(?:\b(?:wrote|writes|written|said|says|quoted|quotes|stated|states)\b|(?<!\p{L})(?:(?:كتب|قال|ذكر)(?:وا|[توا])?|قل(?:ت|تم|تما|تن|نا)|تقول|يقول|تكتب|يكتب)(?!\p{L}))/iu
+const attributedQuote = new RegExp(
+  attributionVerb.source + String.raw`(?:\s+[\p{L}\p{N}-]+){0,3}\s*[,،:]?\s*["'“‘«]`,
+  'iu',
+)
+const reversedQuote = new RegExp(
+  String.raw`["'”’»]\s*[,،.]?\s*(?:(?:you|i|he|she|they|we|it|the writer|إنت|انت|أنا|انا|هو|هي)\s+)?` +
+    attributionVerb.source,
+  'iu',
+)
+
+function qualifierOffset(tokens: string[], pos: number) {
+  const token = tokens[pos] ?? ''
+  if (!/^(?:no|number|id|رقم)$/iu.test(token)) return 0
+  return token.toLowerCase() === 'no' && tokens[pos + 1] === '.' ? 2 : 1
+}
 
 function numberedLabel(tokens: string[], index: number, isRef: boolean) {
-  const [next = '', second = '', third = ''] = tokens.slice(index + 1, index + 4)
-  if (/^\p{N}/u.test(next)) return true
-  if (next === '(') return /^\p{N}/u.test(second) && third === ')'
-  if (!/^(?:no|number|id|رقم)$/iu.test(next)) return false
-  const after = next.toLowerCase() === 'no' && second === '.' ? third : second
-  return isRef ? /^[\p{N}\p{L}]/u.test(after) : /^\p{N}/u.test(after)
+  const step = qualifierOffset(tokens, index + 1)
+  const [value = '', inside = '', close = ''] = tokens.slice(index + 1 + step, index + 4 + step)
+  if (/^\p{N}/u.test(value)) return true
+  if (value === '(') return /^\p{N}/u.test(inside) && close === ')'
+  return step > 0 && isRef && /^\p{L}/u.test(value)
 }
 
 function reservedLocator(plain: string) {
@@ -180,8 +194,8 @@ function checkLocator(plain: string) {
 
 export function prose(text: string, pasted?: Pasted) {
   if (/\p{Bidi_Control}/u.test(text)) return reject('markup_bidi')
-  if (pasted && structuralMarkup.test(text)) return reject('markup_syntax')
   const maskedText = pasted ? maskPasted(text, pasted) : text
+  if (pasted && structuralMarkup.test(maskedText)) return reject('markup_syntax')
   const plain = (pasted ? maskedText.replace(contraction, 'I would') : maskedText)
     .normalize('NFKC')
     .replace(/[\p{Cf}\p{M}ـ]/gu, '')

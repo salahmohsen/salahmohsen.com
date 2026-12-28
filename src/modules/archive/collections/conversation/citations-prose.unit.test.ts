@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { Citations } from './citations'
+import { extractPasted } from './citations-prose'
 import { openedGarden, reading } from './citations.test-utils'
 import { WebActions } from './web'
 
@@ -24,6 +25,7 @@ it.each([
   'V2',
   'It happened on 2020-01-31.',
   'فكرة "التحول" واضحة.',
+  'الحقل "الصغير" جاف.',
   'It feels like a "reset" phase.',
   'This is a source. 3 points follow.',
   'تغيير يومي، 3 مرات.',
@@ -75,6 +77,11 @@ const url = 'https://x.com/example/status/123'
 it.each([
   [url, url],
   [url, url + '.'],
+  [url, '"' + url + '".'],
+  ['"' + url + '"', url],
+  ['x.com', '"x.com".'],
+  ['"' + safe + '"', '"' + safe + '".'],
+  ['https://example.com/search?tag[]=garden', 'https://example.com/search?tag[]=garden'],
   [wiki, wiki],
   ['(' + wiki + ').', wiki],
   [safe, '(' + safe + ').'],
@@ -98,6 +105,7 @@ it.each([
   [wiki, wiki.slice(0, -1)],
   [safe, safe + '.'],
   [safe, safe + '..'],
+  [safe, '"' + safe + '.."'],
   [url, url + '..'],
   ['x.com', url],
   ...['evil.x.com', 'x.com.evil.com', 'x.com/path', 'me@x.com', 'prefix' + url].map((ref) => [
@@ -124,6 +132,9 @@ const rejected = {
     'E (12)',
     'E(١٢)',
     'See footnote (12).',
+    'References no. (12)',
+    'Sources number (12)',
+    'مصادر رقم (١٢)',
     'راجع هامش (١٢)',
     'Footnotes 7:30',
     'راجع هامش ٧:٣٠',
@@ -150,7 +161,13 @@ const rejected = {
     'Read 127.0.0.1…',
     'Read 127.0.0.1...، please.',
   ],
-  markup_syntax: ['[x](' + url + ')', '<' + url + '>', JSON.stringify({ url }), '> quote'],
+  markup_syntax: [
+    '[x](' + url + ')',
+    '[label](https://example.com/search?tag[]=garden)',
+    '<' + url + '>',
+    JSON.stringify({ url }),
+    '> quote',
+  ],
   markup_quote: ['They said "yes".', 'كتبت «واضح».', 'It was: "here".'],
   markup_bidi: ['A\u202e'],
   markup_script: ['S\u043eurces'],
@@ -191,6 +208,8 @@ async function webReading() {
 
 it.each([
   'You wrote, “no”.',
+  'You wrote yesterday, “I will return.”',
+  'They said quietly "yes".',
   'قال، «نعم».',
   'قلت «لا».',
   '“no”, you wrote.',
@@ -226,4 +245,10 @@ it('keeps literal html allowed in plain replies while rejecting it in claims', (
   expect(new Citations(false).release(plain, new Map(), false, 'Themes?').answer).toBe(plain)
   for (const text of [html, '<' + url + '>'])
     expect(() => reading(url)(text)).toThrow(expect.objectContaining({ detail: 'markup_syntax' }))
+})
+
+it('scans long dotted input linearly in extractPasted', () => {
+  const start = performance.now()
+  expect(extractPasted('a' + '.'.repeat(20000) + '/')).toEqual({ urls: [], hosts: new Set() })
+  expect(performance.now() - start).toBeLessThan(100)
 })
