@@ -167,6 +167,7 @@ describe('invited evidence', () => {
   })
 
   it('traces both sides and exceptions through scoring without disclosing excluded evidence', async () => {
+    await archive.isolateSeedScoring()
     const early = await claim('early')
     const late = await claim('late')
     const first = await archive.entry('Before.\nNo access.\nAfter.', { occurredAt: '2020-01-01' })
