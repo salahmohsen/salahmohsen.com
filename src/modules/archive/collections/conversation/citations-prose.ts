@@ -6,7 +6,7 @@ const explicitLocator =
   /(?:\b(?:entry|diary|note|source|citation|passage)\b|تدوين[هة]|يومي[هة]|يوميات|مدخل|مصدر|مقطع)\s*(?:(?:no\.?|number|id|رقم)\s*)?(?:=|[-–—(]?\s*\p{N})/iu
 const reservedName =
   /(?<![\p{L}_])(?:entryId|writtenAt|occurredAt|reread_original|search_originals|browse_originals)(?![\p{L}_])/iu
-const citationMarkup = /[#\[\]{}【】<>]|^\s*>/mu
+const citationMarkup = /[#\[\]{}【】]|^\s*>/mu
 
 const sectionHeading =
   /(^|\n\n)#{2,3} ([A-Za-z]+(?: [A-Za-z]+)*|[ء-غف-ي]+(?: [ء-غف-ي]+)*)(?=\n\n\p{L})/gu
@@ -180,7 +180,7 @@ function checkLocator(plain: string) {
 
 export function prose(text: string, pasted?: Pasted) {
   if (/\p{Bidi_Control}/u.test(text)) return reject('markup_bidi')
-  if (structuralMarkup.test(text)) return reject('markup_syntax')
+  if (pasted && structuralMarkup.test(text)) return reject('markup_syntax')
   const maskedText = pasted ? maskPasted(text, pasted) : text
   const plain = (pasted ? maskedText.replace(contraction, 'I would') : maskedText)
     .normalize('NFKC')

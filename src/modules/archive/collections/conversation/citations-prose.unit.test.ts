@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { Citations } from './citations'
 import { openedGarden, reading } from './citations.test-utils'
 import { WebActions } from './web'
 
@@ -217,4 +218,12 @@ it.each([
   const { claim, external } = await webReading()
   expect(() => claim(text)).toThrow(expect.objectContaining({ detail: 'source_copied' }))
   expect(() => external(text)).toThrow(expect.objectContaining({ detail: 'external_copied' }))
+})
+
+it('keeps literal html allowed in plain replies while rejecting it in claims', () => {
+  const html = '<a href="https://example.invalid/">Read</a>'
+  const plain = 'Passages checked\nTry 3 themes on 2026-01-15. Source material might help. ' + html
+  expect(new Citations(false).release(plain, new Map(), false, 'Themes?').answer).toBe(plain)
+  for (const text of [html, '<' + url + '>'])
+    expect(() => reading(url)(text)).toThrow(expect.objectContaining({ detail: 'markup_syntax' }))
 })
