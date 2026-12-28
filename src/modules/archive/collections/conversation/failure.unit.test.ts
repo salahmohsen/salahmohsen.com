@@ -33,6 +33,8 @@ function expectWarning() {
 
 it.each([
   [new BrokerError('upstream_http_5xx'), 1, 'provider_error', 'upstream_http_5xx'],
+  [new BrokerError('stream_line_too_large'), 16, 'provider_error', 'stream_line_too_large'],
+  [new BrokerError('stream_bytes_too_large'), 15, 'provider_error', 'stream_bytes_too_large'],
   [new BrokerError('broker_http_502'), 2, 'provider_error', 'broker_http_502'],
   [new BrokerError(secret), 1, 'provider_error', 'unknown'],
   [new Error(secret), 2, 'provider_error', 'unknown'],

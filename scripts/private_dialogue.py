@@ -20,6 +20,7 @@ from telegram_transport import finite_seconds
 
 OPERATIONS = {"browse_originals", "search_originals", "reread_original"}
 TELEGRAM = "archive/conversation/telegram"
+CONVERSATION_REQUEST_LIMIT = 1024 * 1024
 INFER_TIMEOUT: ContextVar[float | None] = ContextVar("infer_timeout", default=None)
 
 
@@ -34,7 +35,8 @@ BROKER_ERROR_CODES = frozenset({
     "upstream_http_4xx",
     "upstream_network",
     "upstream_timeout",
-    "stream_too_large",
+    "stream_line_too_large",
+    "stream_bytes_too_large",
     "stream_incomplete",
     "stream_parse",
     "multi_decision",
@@ -426,7 +428,7 @@ class Dialogue:
         folder = path.parent.lstat()
         require(path.is_absolute() and stat.S_ISDIR(folder.st_mode)
                 and folder.st_uid == os.getuid() and not folder.st_mode & 0o027)
-        private = web.Application(client_max_size=400000)
+        private = web.Application(client_max_size=CONVERSATION_REQUEST_LIMIT)
         private.router.add_post("/conversation", self.handle)
         private.router.add_get("/health", self.health, allow_head=False)
         runner = web.AppRunner(private, access_log=None, handler_cancellation=True)

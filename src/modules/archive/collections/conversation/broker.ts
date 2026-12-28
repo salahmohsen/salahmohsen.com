@@ -7,6 +7,9 @@ import { environment, mode, question, type Environment } from '../../model/conve
 import { decision, type Inference } from './dialogue'
 import { BrokerError, brokerErrorCode } from './failure'
 
+const inferResponseLimit = 128000
+const inspectResponseLimit = 150000
+
 export const contact = z.strictObject({
   environment,
   owner: z.int().positive(),
@@ -104,7 +107,7 @@ async function exchange(socketPath: string, body: object, signal: AbortSignal) {
         res.on('error', fail)
         res.on('data', (chunk: string) => {
           data += chunk
-          if (data.length > ('input' in body ? 64000 : 150000)) {
+          if (data.length > ('input' in body ? inferResponseLimit : inspectResponseLimit)) {
             const error = new BrokerError('broker_response_too_large')
             reject(error)
             res.destroy(error)

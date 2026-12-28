@@ -166,6 +166,27 @@ it.each([
   expect(() => telegram.release(text, new Map(), false, 'Planting?')).toThrow('Unverified citation')
 })
 
+it('counts the Arabic Telegram draft and its rendered references independently', () => {
+  const rows = new Map([[7, garden()]])
+  const citations = new Citations(true)
+  const opened = citations.open(rereadOriginal(rows, { entryId: 7, offset: 0 }))
+  if (!('handle' in opened)) throw new Error('Missing handle')
+  const sources = [{ handle: opened.handle, anchor: 'before the storm' }]
+  const draft = (text: string) => JSON.stringify({ claims: [{ text, sources }] })
+  const release = (raw: string) => citations.release(raw, rows, true, 'نزرع إيه؟').answer
+  const suffix = release(draft('س')).slice(1)
+  const text = 'س'.repeat(32768 - suffix.length)
+  const base = draft(text)
+  const pad = (size: number) => base.slice(0, -1) + ' '.repeat(size - base.length) + '}'
+  const raw = pad(48000)
+  expect(raw.trim()).toHaveLength(48000)
+  const answer = release(raw)
+  expect(answer).toBe(text + suffix)
+  expect(answer).toHaveLength(32768)
+  expect(() => release(pad(48001))).toThrow('length')
+  expect(() => release(draft(text + 'س'))).toThrow('length')
+})
+
 it('checks the original size and keeps single-message readers unchanged', () => {
   const text = '## Planting\n\nTry mint.'
   const single = new Citations(false)

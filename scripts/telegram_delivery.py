@@ -7,6 +7,7 @@ from uuid import UUID
 from wcwidth import iter_graphemes
 
 MESSAGE_LIMIT = 4096
+ANSWER_LIMIT = 32768
 SOURCE_LIMIT = 16
 
 TOO_LONG = ("That paste exceeds 24,000 UTF-16 units. Send a shorter question.\n"
@@ -28,7 +29,7 @@ class DeliveryUnknown(Exception):
 
 
 def parts(text):
-    if not text or len(text.encode("utf-16-le")) > 65536:
+    if not text or len(text.encode("utf-16-le")) > ANSWER_LIMIT * 2:
         raise ValueError("Invalid answer")
     chunks = []
     while len(text) > MESSAGE_LIMIT:

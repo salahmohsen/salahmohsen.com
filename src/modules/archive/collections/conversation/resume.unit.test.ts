@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
+import { Citations } from './citations'
 import { inference } from './dialogue'
 import { selectResume } from './resume'
 import { turnTime } from './time'
@@ -218,7 +219,28 @@ it('keeps maximum multibyte dashboard pairs intact and refuses overlong or parti
   }
 })
 
-it('counts the full UTF-8 frame including fresh steps at 300000 bytes and one byte over', () => {
+it('keeps fifteen Arabic reads and a full paste intact on the final Telegram step', () => {
+  const paste = 'المتحف '.repeat(3500).slice(0, 24000)
+  const messages = Array.from({ length: 3 }, () => [
+    { role: 'user' as const, text: paste },
+    { role: 'assistant' as const, text: 'المراكب '.repeat(4000) },
+  ]).flat()
+  messages.push({ role: 'user', text: paste })
+  const steps = Array.from({ length: 15 }, (_, index) => ({
+    call: randomUUID(),
+    name: 'reread_original',
+    input: { entryId: index + 1, offset: 0 },
+    result: { handle: randomUUID(), passage: 'الجزيرة '.repeat(500), nextOffset: null },
+  }))
+  const frame = inference(messages, steps, 'writing', {
+    time: turnTime(Date.now()),
+    limits: new Citations(true).limits,
+  })
+  expect(Buffer.byteLength(JSON.stringify(frame))).toBeGreaterThan(450000)
+  expect(frame).toMatchObject({ final: true, tools: [], messages, steps })
+})
+
+it('counts the full UTF-8 frame including fresh steps at 900000 bytes and one byte over', () => {
   const time = turnTime(Date.UTC(2026, 0, 6))
   const frame = (result: string) =>
     inference(
@@ -227,8 +249,8 @@ it('counts the full UTF-8 frame including fresh steps at 300000 bytes and one by
       'writing',
       { time },
     )
-  const remaining = 300000 - Buffer.byteLength(JSON.stringify(frame('')))
+  const remaining = 900000 - Buffer.byteLength(JSON.stringify(frame('')))
   const padding = 'س'.repeat(Math.floor(remaining / 2)) + 'x'.repeat(remaining % 2)
-  expect(Buffer.byteLength(JSON.stringify(frame(padding)))).toBe(300000)
+  expect(Buffer.byteLength(JSON.stringify(frame(padding)))).toBe(900000)
   expect(() => frame(padding + 'x')).toThrow('limit')
 })

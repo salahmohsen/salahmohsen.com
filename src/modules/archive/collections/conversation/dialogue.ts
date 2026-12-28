@@ -56,6 +56,7 @@ type Reading = Awaited<ReturnType<typeof trustedRead>>
 
 export const maxExchanges = 3
 const maxSteps = 16
+const inferenceFrameLimit = 900000
 
 export function inference(
   messages: Message[],
@@ -87,7 +88,7 @@ export function inference(
       '\nState any gaps in coverage. ' +
       instruction,
   }
-  const remaining = 300000 - Buffer.byteLength(JSON.stringify(input))
+  const remaining = inferenceFrameLimit - Buffer.byteLength(JSON.stringify(input))
   if (remaining < 0) throw new ConversationError('limit')
   if (web.used) input.messages = [...messages, ...web.messages(remaining)]
   return input
